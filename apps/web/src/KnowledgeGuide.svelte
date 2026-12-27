@@ -43,6 +43,7 @@
     {#if open || set}
     <div class="guide-body">
       <p class="guide-model"><MathText text={current.model} /></p>
+      {#if current.tools}<p class="guide-tools"><MathText text={current.tools} /></p>{/if}
       <p><MathText text={current.summary} /></p>
       {#each current.ideas as idea (idea.title)}
         <section>

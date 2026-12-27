@@ -121,7 +121,7 @@ export interface SemicircleObject { id: number; label?: string; hidden?: boolean
 export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_tangents'; data: { lines: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number; inner?: boolean } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
-export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot'; targets: number[] } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot' | 'quadrance'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
@@ -204,6 +204,25 @@ export function isCurveObject(object: GeometryObject): boolean {
 }
 
 export type FlowKind = 'turn' | 'spiral' | 'stretch';
+/** The domain of a Hilbert geometry; `polygon` is one shaped by hand. */
+export type DomainKind = 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon';
+
+export type PolyhedronKind = 'box' | 'tetrahedron' | 'octahedron';
+
+/** The net of a solid. Each cut is an edge of the solid that is twice in the net: `first[0]` is glued to `second[0]`, and `first[1]` to `second[1]`. */
+export interface PolyhedronNet {
+  kind: PolyhedronKind;
+  /** The length, width and height of a box. */
+  size?: [number, number, number];
+  /** The corners of every face, anticlockwise. */
+  faces: Vec2[][];
+  /** The edges the faces are folded about. */
+  folds: [Vec2, Vec2][];
+  cuts: { first: [Vec2, Vec2]; second: [Vec2, Vec2] }[];
+}
+
+/** What is added to the id of an object of the plane among the items of the space of a spherical document (see `space_json`). */
+export const PLANE_FIGURE = 2 ** 31;
 
 export interface Construction {
   schema_version: number;
@@ -211,7 +230,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'; model: string; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a drawn unit circle. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[] }; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon'; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring'; size: number }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean } };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite'; model: string; /** The prime a finite plane counts by, from 3 to 23. */ finite?: { p: number }; /** The solid whose surface the plane is, and the length, width and height of a box. */ polyhedron?: { kind: PolyhedronKind; size?: [number, number, number] }; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** Whether cosmic strings stand in a Riemannian plane, and not black holes. */ strings?: boolean; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring' | 'wheel'; size: number; /** The outline of a potter's wheel. */ outline?: Vec2[] }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean }; /** Whether a spherical document is shown in 3D as space, the 3-sphere, rather than as the globe. */ space?: boolean };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -222,14 +241,14 @@ export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
   | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'conic_tangents' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
   | 'text' | 'perspectivity' | 'involution' | 'tangent_line' | 'horocycle' | 'hypercycle' | 'measure_parallel_angle'
-  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio'
+  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio' | 'measure_quadrance'
   | 'inversion' | 'circumcentre' | 'incentre' | 'orthocentre' | 'centroid'
   | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
-  | 'boost' | 'light_cone' | 'hole' | 'beam'
+  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam'
   | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
@@ -332,6 +351,10 @@ export interface PnmEngine {
   add_locus(tracer: number, mover: number): number;
   add_envelope(path: number, mover: number): number;
   conic_geometries(): Float64Array;
+  /** The dual of a projective figure, under the numbers of its objects: a count and `id, x, y` of the points, a count and the straights, then the curves. */
+  projective_dual(): Float64Array;
+  /** Whether the 3D view shows it too. */
+  set_dual(on: boolean): void;
   solids_json(): string;
   solid_checkpoint(): void;
   add_solid(kindJson: string): number;
@@ -399,7 +422,7 @@ export interface PnmEngine {
   surface_to_plane(ray: Float64Array, near: Float64Array): Float64Array;
   /** The heights `[from, to]` between which the surface shown fades out; empty when all of it is there. */
   surface_fade(): Float64Array;
-  /** The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane or of spacetime dissolves; empty elsewhere. */
+  /** The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane or of spacetime, or the space of a spherical document, dissolves; empty elsewhere. */
   surface_reach(): Float64Array;
   /** Shows the flat sheets of a plane at K = 0 in a unit that brings the figure into what is seen of them. */
   fit_surface(): void;
@@ -487,29 +510,75 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle'): void;
-  /** Gives a normed plane another norm (`polygon` names the polygon a drawn unit circle is made from); returns how many lengths could not be kept. */
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite'): void;
+  /** Gives a normed plane another norm; returns how many lengths could not be kept. */
   /** `share` below 1 is that part of the way from the norm it had. */
-  set_gauge(kind: 'lp' | 'hexagon' | 'polygon', q: number, polygon: number | undefined, share: number): number;
-  /** Gives a Hilbert geometry another domain, or Funk's distance. */
-  set_domain(kind: 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon', funk: boolean, polygon: number | undefined, share: number): void;
+  set_gauge(kind: 'lp' | 'hexagon', q: number, share: number): number;
+  /** Lets the wind of a normed plane die down; `share` and the result as in `set_gauge`. */
+  still_air(share: number): number;
+  /** Gives a Hilbert geometry another domain (`polygon`: the one shaped by hand), or Funk's distance. */
+  set_domain(kind: DomainKind, funk: boolean, share: number): void;
+  /** Where the unit circle about `(cx, cy)` with radius `r`, or the domain (for 0, 0, 1), can be taken hold of: `[x, y, kind, ...]`, 0 a corner, 1 the middle of a side, 2 the place that says what `p` is. */
+  shape_handles(cx: number, cy: number, r: number): Float64Array;
+  /** Drags one of them to `(x, y)`; one `begin_action` is one undo step. Returns where it is then. */
+  drag_shape(handle: number, cx: number, cy: number, r: number, x: number, y: number): Float64Array;
+  /** The unit circle of a normed plane about `(cx, cy)` with radius `r`, closed. */
+  unit_circle(cx: number, cy: number, r: number, pixelsPerUnit: number): Float64Array;
   /** The edge of a Hilbert geometry's domain as a closed polyline. */
   metric_boundary(): Float64Array;
   /** The circle of a normed plane or Hilbert geometry about `(cx, cy)` through `(x, y)` as a closed polyline; empty where there is none. */
   metric_circle_preview(cx: number, cy: number, x: number, y: number, pixelsPerUnit: number): Float64Array;
   /** The points of a Hilbert geometry outside its domain. */
   metric_outside(): Uint32Array;
-  /** Among black holes: a hole of a given mass at a free point; a fan of light from a point. */
+  /** Among black holes: a hole of a given mass at a free point, or a string round which that part of a turn is missing; a fan of light from a point. */
   add_hole(center: number, mass: number): number;
   add_beam(source: number, toward: number): number;
   /** A hole at the free point `center`, or at `(x, y)`, still without a mass; the masses set next belong to the same undo step. */
   place_hole(center: number | undefined, x: number, y: number): number;
   /** Gives holes another mass; one drag is one undo step. */
   set_masses(holes: Uint32Array | number[], mass: number): void;
-  /** Takes the plane to a curved surface, or to the plane of the black holes; the size given next belongs to the same undo step. */
-  enter_surface(kind: 'holes' | 'wormhole' | 'saddle' | 'ring', size: number, remove: boolean): BendReport;
+  /** Takes the plane to a curved surface, or to the plane of the black holes or of the cosmic strings; the size given next belongs to the same undo step. */
+  enter_surface(kind: 'holes' | 'strings' | 'wormhole' | 'saddle' | 'ring' | 'wheel', size: number, remove: boolean): BendReport;
+  /** Shows a spherical document in 3D as space, the 3-sphere, or as the globe; one undo step. Solids are in the way of the globe. */
+  set_sphere_space(space: boolean, remove: boolean): BendReport;
+  /** Turns that space in the 3D view by an angle in radians, π for its far half; places in space are given and taken as seen then. */
+  set_space_turn(angle: number): void;
+  /** The place the document keeps for one seen in that space, to drag a point of the plane (`z = 0`) there; empty when there is none. */
+  kept_in_space(x: number, y: number, z: number): Float64Array;
+  /** Where a place the document keeps is seen in that space; empty when it is out of sight. */
+  seen_in_space(x: number, y: number, z: number): Float64Array;
   /** Gives the surface another size; one drag is one undo step. */
   set_surface_size(size: number): void;
+  /** Gives the potter's wheel one of the outlines to begin with, in one undo step with the sizes given before and after. */
+  set_outline(name: string): void;
+  /** Which of those the outline is; empty when it has been shaped by hand. */
+  outline_name(): string;
+  /** The outline, `r` from the axis and `z` up: how many points the curve has, `r, z` of each, then `[r, z, kind, ...]` of the places it can be taken hold of, as in `shape_handles`. */
+  outline(): Float64Array;
+  /** Drags one of them to `(r, z)`; one `begin_action` is one undo step. Returns where it is then. */
+  drag_outline(handle: number, r: number, z: number): Float64Array;
+  /** The `(r, z)` under a ray of the 3D view, in the plane through the axis that faces it. */
+  outline_under(ray: Float64Array): Float64Array;
+  /** Takes the plane to the surface of a solid, drawn as its net, or from one solid to another; `size` is the length, width and height of a box, or empty for the usual ones. */
+  enter_polyhedron(kind: PolyhedronKind, size: Float64Array | number[], remove: boolean): BendReport;
+  /** Gives a box other edges, each from 0.5 to 6; one drag is one undo step. */
+  set_box_size(length: number, width: number, height: number): void;
+  /** Folds the solid of the 3D view, from its net (0) to closed (1); it belongs to the view. */
+  set_fold(fold: number): void;
+  /** The net of the solid; nothing in another geometry. */
+  polyhedron_net(): PolyhedronNet | undefined;
+  /** The place on the net nearest `(x, y)`, and how far `(x, y)` is from the net; empty in another geometry. */
+  polyhedron_place(x: number, y: number): Float64Array;
+  /** Where else in the net the points are that lie on an edge it is cut along: `id, x, y` of each such place. */
+  polyhedron_twins(): Float64Array;
+  /** Lets a finite plane count by another prime from 3 to 23; one drag of the slider is one undo step. */
+  set_modulus(p: number): void;
+  /** `[id, count of numbers, x0, y0, x1, y1, ...]` of every line, circle and conic of a finite plane: its points. The strokes of the lines are in `hyperbolic_curves`. */
+  finite_dots(): Float64Array;
+  /** The line through two places of a finite plane, or the circle about the first through the second: how many numbers its strokes have, those, then its points. */
+  finite_preview(circle: boolean, x0: number, y0: number, x1: number, y1: number): Float64Array;
+  /** The point `[x, y]` of a finite plane nearest to a place; empty elsewhere. */
+  finite_nearest(x: number, y: number): Float64Array;
   /** Repeats the figure in the kaleidoscope of two numbers, with its mirrors or only its turns, and its tiles drawn or not (`plain`); `p = 0` ends it. */
   set_symmetry(p: number, q: number, turns: boolean, plain: boolean): void;
   /** The curvature such a kaleidoscope needs: 1, 0 or -1. */
@@ -542,7 +611,7 @@ export interface PnmEngine {
   set_twist(twist: number): void;
   /** The curvature over the view `[x0, y0, x1, y1]` from -1 to 1, `rows` of `columns` from the lower left. */
   riemann_tint(view: Float64Array | number[], columns: number, rows: number): Float64Array;
-  /** `[kind, size, twist]` of the curved surface of the 3D view; empty when there is none. */
+  /** `[kind, size, twist, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none. */
   surface_state(): Float64Array;
   /** That surface as a grid: how many places are in a row and in a turn, then `x, y, z` and the curvature of each, turn by turn. */
   surface_mesh(): Float64Array;
@@ -594,7 +663,7 @@ export interface PnmEngine {
   /** Bends the plane to curvature `k`; what has no meaning there stops it, unless `remove` deletes it. */
   bend(k: number, elliptic: boolean, remove: boolean): BendReport;
   /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
-  switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle', remove: boolean): BendReport;
+  switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'finite', remove: boolean): BendReport;
   /** At the ends of the Time slider: keeps a Cayley–Klein plane as the ordinary one it is there, or an ordinary one as a Cayley–Klein plane. */
   cross_time(elliptic: boolean, remove: boolean): BendReport;
   /** Cayley–Klein planes: chooses the signature (one drag is one undo step); reads it (`[k1, k2]`, empty elsewhere). */
@@ -645,6 +714,6 @@ export interface PnmEngine {
 }
 
 export interface PnmWasmModule {
-  default(): Promise<unknown>;
+  default(from: { module_or_path: Promise<Response> }): Promise<unknown>;
   PnmEngine: new () => PnmEngine;
 }

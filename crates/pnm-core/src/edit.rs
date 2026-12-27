@@ -328,9 +328,30 @@ impl Construction {
         };
         if holes(&self.objects) + holes(&originals) > crate::gconstruct::MAX_HOLES {
             return Err(GeometryError::InvalidProject(
-                "a plane can have at most 8 black holes".into(),
+                "a plane can have at most 8 black holes or cosmic strings".into(),
             ));
         }
+        let missing = |objects: &[GeometryObject]| -> f64 {
+            let part = |o: &GeometryObject| match o.kind {
+                ObjectKind::Hole { mass, .. } => mass,
+                _ => 0.0,
+            };
+            objects.iter().map(part).sum()
+        };
+        if self.geometry.strings
+            && missing(&self.objects) + missing(&originals) > crate::gconstruct::MAX_DEFICITS
+        {
+            return Err(GeometryError::InvalidProject(
+                "too much of a turn would be missing round these cosmic strings together".into(),
+            ));
+        }
+        // A finite plane has whole steps only, and a copy is at least one away.
+        let step = |by: f64| by.abs().ceil().copysign(by);
+        let offset = if self.is_finite_plane() {
+            Vec2::new(step(offset.x), step(offset.y))
+        } else {
+            offset
+        };
         let offset = self.usable_offset(&originals, offset);
         let mut renamed: HashMap<ObjectId, ObjectId> = HashMap::new();
         let mut objects = Vec::with_capacity(originals.len());
@@ -419,12 +440,13 @@ impl Construction {
                     moved.is_valid()
                         && match self.geometry.family {
                             GeometryFamily::Hyperbolic => self.admit_position(moved).is_some(),
-                            GeometryFamily::Curvature | GeometryFamily::Mobius => {
-                                self.admit_position(moved).is_some()
-                            }
+                            GeometryFamily::Curvature
+                            | GeometryFamily::Mobius
+                            | GeometryFamily::Polyhedral => self.admit_position(moved).is_some(),
                             GeometryFamily::Spherical => {
                                 moved.y.abs() <= std::f64::consts::FRAC_PI_2
                             }
+                            GeometryFamily::Finite => self.admit_position(moved) == Some(moved),
                             _ => true,
                         }
                 }

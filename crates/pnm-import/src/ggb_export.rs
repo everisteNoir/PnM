@@ -379,6 +379,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                         skipped.push(format!("{tag}: GeoGebra has no angle of parallelism"));
                         continue;
                     }
+                    Quantity::Quadrance => {
+                        skipped.push(format!("{tag}: GeoGebra has no quadrance"));
+                        continue;
+                    }
                 };
                 Some(cmd(command, ins(targets), "numeric"))
             }

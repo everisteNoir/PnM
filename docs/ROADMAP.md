@@ -101,6 +101,9 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] The nine Cayley–Klein planes, with a 3×3 Geometry table, a Time slider and the absolute: Galilean, co-Euclidean, co-Minkowski, de Sitter and anti-de Sitter join the planes already there (2026-12-18).
 - [x] Normed planes (ℓp from taxicab to Chebyshev with a p slider, hexagonal, drawn unit circle) and Hilbert / Funk geometry in a triangle, square, hexagon or polygon (2026-12-19).
 - [x] Riemann: a plane whose curvature changes from place to place, that of light among black holes, with rays, circles, areas and photon rings (2026-12-23).
+- [x] Riemann: cosmic strings, a flat plane with the tips of cones in it (2026-12-26).
+- [x] Riemann: the surface of a box, a tetrahedron or an octahedron, laid flat as its net and folded up in 3D, with the shortest ways over its faces (2026-12-26).
+- [x] Riemann: a potter's wheel, a surface turned about an axis whose outline is shaped by hand, in the plane and in 3D (2026-12-26).
 - [x] Riemann: a wormhole and a round torus, in the plane and in 3D, coloured by curvature, the wormhole twisted into a helicoid; the flat torus, the Möbius strip and the Klein bottle are chosen in the same row (2026-12-24).
 - [x] Symmetry: a kaleidoscope {p, q} on the sphere, the Euclidean and the hyperbolic plane, in 2D and 3D, whose copies can all be dragged (2026-12-24).
 - [x] Inversive geometry: circles and lines as one kind, Möbius maps, touching circles, chains and packings, a flow between two poles, and the Riemann sphere (2026-12-24).
@@ -117,6 +120,9 @@ Not scheduled; each item needs its own construction, tests and UI. A tool is onl
 - [x] Projective complete quadrangle tool (2026-12-12): six sides and three diagonal points from four points; the harmonic property is tested.
 - [x] Projective: perspectivity and involution tools, two conics meeting in up to four points (2026-12-16).
 - [x] Projective: conics given by five tangents (duality), and the line at infinity drawn round the edge of the chart (2026-12-23).
+- [x] Projective: the dual of the figure beside it, in the chart, the disk and on the half sphere (2026-12-26).
+- [x] Spherical space, the 3-sphere, in 3D beside the globe: lines, planes, spheres, circles, polygons, pyramids, cubes, motions and measurements, with a slider that turns the far half near (2026-12-27).
+- [x] The finite plane: points, lines, circles and conics mod a prime from 3 to 23, on a square and on a torus in 3D (2026-12-27).
 
 **Constant-curvature plane, bending and the curved tools (2026-12-18)**
 - [x] Bending keeps the measure of lengths (segments, polygon sides, radii, measured distances, distance from the origin) with the new plane's ruler; lengths that do not fit are loosened and counted in the status line.

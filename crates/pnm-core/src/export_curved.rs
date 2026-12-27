@@ -122,6 +122,10 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
         .map(|p| Vec2::new(p[0], p[1]))
         .collect();
     domain.iter().for_each(|p| grow(&mut lo, &mut hi, *p));
+    // So is all of the net of a solid.
+    let net = construction.polyhedron_net();
+    let corners = net.iter().flat_map(|n| n.faces.iter().flatten());
+    corners.for_each(|p| grow(&mut lo, &mut hi, *p));
     if rim.is_some() && !bent {
         grow(&mut lo, &mut hi, Vec2::new(-size, -size));
         grow(&mut lo, &mut hi, Vec2::new(size, size));
@@ -252,6 +256,23 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
                 ..Style::default()
             },
         });
+    }
+    if let Some(net) = &net {
+        let edge = |runs: Vec<Vec<Vec2>>, dash: Dash| ScenePath {
+            runs,
+            filled: false,
+            style: Style {
+                width: Some(1.6),
+                dash,
+                opacity: Some(0.6),
+                ..Style::default()
+            },
+        };
+        let cuts = net.cuts.iter().flat_map(|c| [c.first, c.second]);
+        let cuts = cuts.map(|c| c.to_vec()).collect();
+        scene.paths.push(edge(cuts, Dash::default()));
+        let folds = net.folds.iter().map(|f| f.to_vec()).collect();
+        scene.paths.push(edge(folds, Dash::Dashed));
     }
     let ideal_ids = construction.ideal_points();
     // The point at infinity of an inversive plane stands at the edge.

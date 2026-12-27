@@ -5,18 +5,79 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#f5f4ef" />
     <meta name="description" content="PnM — a lightweight geometry workspace for points, lines and motion." />
-    <!-- Start fetching the geometry engine while the page scripts load, instead of after them. -->
-    <link rel="modulepreload" href="%BASE_URL%wasm/pnm_core.js" />
-    <link rel="preload" as="fetch" type="application/wasm" crossorigin href="%BASE_URL%wasm/pnm_core_bg.wasm" />
+    <!-- The two files of the geometry engine, named here and nowhere else; vite.config.ts writes in their hash and the size. Both are fetched while
+         the scripts of the app load, not after them: the code by the script below, as WebKit would fetch it again after a preload. -->
+    <link id="engine" rel="modulepreload" href="%BASE_URL%wasm/pnm_core.js?v=%ENGINE_HASH%" data-code="%BASE_URL%wasm/pnm_core_bg.wasm?v=%ENGINE_HASH%" data-size="%ENGINE_SIZE%" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%icon.svg" />
-    <!-- In a frame with a colour of its own (see docs/EMBEDDING.md), no black shows while the scripts load. -->
+    <!-- Known before anything is painted: the colour of a frame that has one of its own (see docs/EMBEDDING.md), the look,
+         and whether the engine's circle is shown. It is not for figures that a link opens, benchmarks, `?skip` and development. -->
     <script>
-      { const query = new URLSearchParams(location.search), bg = query.get('bg');
-        if (query.get('embed') === '1' && /^[0-9a-f]{6}$/i.test(bg)) document.documentElement.style.setProperty('--bg', `#${bg}`); }
+      { const query = new URLSearchParams(location.search), root = document.documentElement, bg = query.get('bg'), embed = query.get('embed') === '1';
+        if (embed && /^[0-9a-f]{6}$/i.test(bg)) root.style.setProperty('--bg', `#${bg}`);
+        if (!embed && !query.has('src')) {
+          try { if (localStorage.getItem('pnm-theme') === 'manim') root.dataset.theme = 'manim'; } catch { /* Storage may be unavailable. */ }
+          if (!query.has('skip') && !(query.get('bench') > 0) && '%DEV%' !== 'true') root.dataset.loading = '';
+        } }
     </script>
+    <!-- The circle that is swept while the engine loads, about the origin of the landing page (`.origin` in app.css), at `--oy`.
+         With a nonce of its own Tauri adds none: one in its policy would forbid every style attribute, and formulas need them. -->
+    <style nonce="">
+      :root { --bg: #000; --oy: 60%; --sweep: #fff; --pen: #7fd4ff; --pen-width: 2px; }
+      /* On the body: a video of the presentation takes `--bg` from the root, and stays black. */
+      html[data-theme='manim']:not([data-ground]) body { --bg: #111111; --sweep: #e9dcc3; --pen: #e3912f; --pen-width: 3px; }
+      @media (max-width: 620px) { :root { --oy: 62%; } }
+      body { margin: 0; background: var(--bg); }
+      #loading { display: none; position: absolute; inset: 0; min-width: 320px; min-height: 420px; z-index: 31; pointer-events: none; }
+      [data-loading] #loading { display: block; }
+      /* Turned over, so that it is swept as angles are: from the axis Ox, anticlockwise. */
+      #loading svg { position: absolute; left: 50%; top: var(--oy); width: 140px; height: 140px; margin: -70px 0 0 -70px; transform: scaleY(-1); overflow: visible; fill: none; stroke: none; }
+      #loading .track, #loading .sweep { stroke: var(--sweep); stroke-width: var(--pen-width); vector-effect: non-scaling-stroke; }
+      #loading .track { opacity: .12; stroke-width: 1px; }
+      #loading .sweep { stroke-dasharray: 1; stroke-dashoffset: 1; }
+      #loading .pen { fill: var(--pen); }
+      #loading .halo { opacity: .28; }
+      /* Closed, it shrinks to the size of the dot at the origin, which grows meanwhile (`origin-in` in app.css). */
+      #loading.closing .sweep { stroke-dasharray: none; animation: close-in .5s cubic-bezier(.6, 0, .3, 1) forwards; }
+      #loading.closing .track, #loading.closing .pen, #loading.failed { animation: go-out .5s ease-out forwards; }
+      @keyframes close-in { to { transform: scale(.075); stroke: #fff; } }
+      @keyframes go-out { 60%, to { opacity: 0; } }
+    </style>
     <title>PnM — Punctum et Motus</title>
   </head>
   <body>
+    <div id="loading" role="progressbar" aria-label="Loading PnM">
+      <svg viewBox="-70 -70 140 140"><circle class="track" r="52" /><circle class="sweep" r="52" pathLength="1" /><g class="pen"><circle class="halo" cx="52" r="9" /><circle cx="52" r="4" /></g></svg>
+    </div>
+    <script>
+      { const circle = document.getElementById('loading'), { code, size: bytes } = document.getElementById('engine').dataset;
+        let size = +bytes, got = 0, goal = 0, shown = 0, last = performance.now(), closed;
+        /** Counts the bytes of a copy as they come. The engine is given the answer itself, and compiles it meanwhile. */
+        const count = (answer) => {
+          const reader = answer.ok && answer.clone().body?.getReader();
+          if (!reader) size = 0;
+          else void (async () => { for (let part; !(part = await reader.read()).done;) got += part.value.length; })().catch(() => {});
+          return answer;
+        };
+        const step = (now) => {
+          const dt = Math.min(34, Math.max(0, now - last)), [sweep, pen] = circle.querySelectorAll('.sweep, .pen');
+          last = now;
+          // The bytes are nine tenths of the way. After them, or when their number is not known, it creeps on until the app is ready.
+          goal = closed ? 1 : got < size ? .9 * got / size : goal + (.98 - goal) * dt / 4000;
+          shown = Math.min(goal, shown + dt * Math.min(1 / 400, closed ? Math.max((1 - shown) / 120, 1 / 700) : (goal - shown) / 200));
+          sweep.style.strokeDashoffset = 1 - shown;
+          pen.style.transform = `rotate(${shown}turn)`;
+          if (shown < 1) { if (circle.isConnected) requestAnimationFrame(step); return; }
+          circle.className = 'closing';
+          closed();
+        };
+        const loading = 'loading' in document.documentElement.dataset;
+        if (loading) requestAnimationFrame(step); else circle.remove();
+        circle.addEventListener('animationend', () => circle.remove());
+        window.pnmLoad = {
+          code: loading ? fetch(code).then(count) : fetch(code),
+          close: () => new Promise((done) => { closed = done; }),
+        }; }
+    </script>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

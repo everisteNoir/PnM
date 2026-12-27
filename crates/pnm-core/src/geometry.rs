@@ -45,6 +45,10 @@ pub enum GeometryFamily {
     Riemannian,
     /// The plane with a point at infinity, where lines are circles (see `inversive`).
     Inversive,
+    /// The surface of a solid with flat faces, drawn as its net and chosen by its `polyhedron` (see `polyhedron`).
+    Polyhedral,
+    /// The plane whose coordinates are the integers mod a prime, its `finite` config (see `finite`).
+    Finite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -88,6 +92,10 @@ pub enum GeometryModel {
     ConformalPlane,
     /// The plane of inversive geometry.
     InversivePlane,
+    /// The surface of a solid cut open along some of its edges and laid flat.
+    PolyhedronNet,
+    /// A finite plane as the square grid of its points, zero in the middle.
+    FiniteGrid,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -99,14 +107,16 @@ pub struct Corners {
 
 impl Default for Corners {
     fn default() -> Self {
-        Self {
-            len: 0,
-            at: [crate::Vec2::ZERO; crate::norm::MAX_CORNERS],
-        }
+        Self::NONE
     }
 }
 
 impl Corners {
+    pub const NONE: Self = Self {
+        len: 0,
+        at: [crate::Vec2::ZERO; crate::norm::MAX_CORNERS],
+    };
+
     /// `None` when there are more corners than a document keeps.
     pub fn new(corners: &[crate::Vec2]) -> Option<Self> {
         let mut out = Self::default();
@@ -162,10 +172,17 @@ pub struct GaugeConfig {
     pub q: f64,
     #[serde(default, skip_serializing_if = "Corners::is_empty")]
     pub corners: Corners,
+    /// How far the unit circle is carried off by a wind; none when it is still.
+    #[serde(default, skip_serializing_if = "is_still")]
+    pub wind: crate::Vec2,
 }
 
 fn is_zero(value: &f64) -> bool {
     *value == 0.0
+}
+
+fn is_still(wind: &crate::Vec2) -> bool {
+    *wind == crate::Vec2::ZERO
 }
 
 impl GaugeConfig {
@@ -174,11 +191,31 @@ impl GaugeConfig {
             kind: GaugeKind::Lp,
             q,
             corners: Corners::default(),
+            wind: crate::Vec2::ZERO,
         }
     }
 
     /// The norm itself; `None` for a description that is not one.
     pub fn gauge(&self) -> Option<crate::norm::Gauge> {
+        let still = self.still()?;
+        // One that was as strong as may be stays so.
+        let most = crate::norm::STRONGEST_WIND * (1.0 + crate::PARAMETER_TOLERANCE);
+        (self.wind.is_finite() && still.norm(self.wind) <= most)
+            .then(|| still.clone().in_wind(self.wind))
+    }
+
+    /// The same in this wind, or in as much of it as one still gets on against.
+    pub fn in_wind(self, wind: crate::Vec2) -> Self {
+        let strength = self.still().map_or(0.0, |still| still.norm(wind));
+        let share = (crate::norm::STRONGEST_WIND / strength).min(1.0);
+        Self {
+            wind: if share < 1.0 { wind * share } else { wind },
+            ..self
+        }
+    }
+
+    /// The same without the wind.
+    pub fn still(&self) -> Option<crate::norm::Gauge> {
         match self.kind {
             GaugeKind::Lp => ((0.0..=1.0).contains(&self.q) && self.corners.is_empty())
                 .then_some(crate::norm::Gauge::Lp(self.q)),
@@ -285,6 +322,8 @@ pub enum SurfaceKind {
     Saddle,
     /// The torus of revolution.
     Ring,
+    /// The potter's wheel: an outline turned about an axis (see `wheel`).
+    Wheel,
 }
 
 /// Which surface it is, and how much it is curved.
@@ -293,6 +332,59 @@ pub enum SurfaceKind {
 pub struct SurfaceConfig {
     pub kind: SurfaceKind,
     pub size: f64,
+    /// The nodes of the outline on a potter's wheel; only that surface has one.
+    #[serde(default, skip_serializing_if = "Corners::is_empty")]
+    pub outline: Corners,
+}
+
+/// Which solid a polyhedral document is the surface of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolyhedronKind {
+    /// A box, with three edges to choose.
+    Box,
+    /// The regular tetrahedron.
+    Tetrahedron,
+    /// The regular octahedron.
+    Octahedron,
+}
+
+/// The solid of a polyhedral document.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolyhedronConfig {
+    pub kind: PolyhedronKind,
+    /// The length, width and height of a box; the regular solids come in one size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
+}
+
+impl PolyhedronConfig {
+    /// The solid in its usual size.
+    pub fn of(kind: PolyhedronKind) -> Self {
+        Self {
+            kind,
+            size: (kind == PolyhedronKind::Box).then_some([4.0, 3.0, 2.0]),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        use crate::polyhedron::{MAX_EDGE, MIN_EDGE};
+        match self.size {
+            Some(edges) => {
+                self.kind == PolyhedronKind::Box
+                    && edges.iter().all(|e| (MIN_EDGE..=MAX_EDGE).contains(e))
+            }
+            None => self.kind != PolyhedronKind::Box,
+        }
+    }
+}
+
+/// The prime a finite plane counts by (see `finite`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FiniteConfig {
+    pub p: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -322,12 +414,24 @@ pub struct GeometryConfig {
     /// The surface of a Riemannian plane; without one it is flat, with the black holes put into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<SurfaceConfig>,
+    /// Whether cosmic strings stand in that flat plane, and not black holes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strings: bool,
     /// The kaleidoscope the figure is repeated in (see `symmetry`), on the sphere, the flat or the hyperbolic plane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symmetry: Option<crate::symmetry::SymmetryConfig>,
     /// How the picture of an inversive plane is moved; none while it is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<crate::inversive::MotionConfig>,
+    /// The solid whose surface is the plane; only a polyhedral document has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polyhedron: Option<PolyhedronConfig>,
+    /// Whether the 3D side of a spherical document is space, the 3-sphere (see `ssolid`), rather than the globe.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space: bool,
+    /// The prime of a finite plane; only that family has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finite: Option<FiniteConfig>,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -352,6 +456,13 @@ impl Passing {
     }
 }
 
+impl GeometryConfig {
+    /// Whether the distance back is another than the distance there: in a wind, and with Funk's distance.
+    pub fn one_way(&self) -> bool {
+        self.gauge.is_some_and(|g| !is_still(&g.wind)) || self.domain.is_some_and(|d| d.funk)
+    }
+}
+
 impl GeometryFamily {
     /// Gaussian curvature of the constant-curvature families; `None` for projective geometry.
     pub fn curvature(self) -> Option<f64> {
@@ -367,13 +478,15 @@ impl GeometryFamily {
             | Self::Normed
             | Self::Hilbert
             | Self::Riemannian
-            | Self::Inversive => None,
+            | Self::Inversive
+            | Self::Polyhedral
+            | Self::Finite => None,
         }
     }
 
     /// Whether lengths and angles mean something in this family.
     pub fn has_metric(self) -> bool {
-        !matches!(self, Self::Projective | Self::Inversive)
+        !matches!(self, Self::Projective | Self::Inversive | Self::Finite)
     }
 
     /// The model a family uses unless the document says otherwise.
@@ -394,6 +507,8 @@ impl GeometryFamily {
             Self::Hilbert => GeometryModel::HilbertDomain,
             Self::Riemannian => GeometryModel::ConformalPlane,
             Self::Inversive => GeometryModel::InversivePlane,
+            Self::Polyhedral => GeometryModel::PolyhedronNet,
+            Self::Finite => GeometryModel::FiniteGrid,
         }
     }
 }
@@ -411,8 +526,15 @@ impl GeometryConfig {
             domain: (family == GeometryFamily::Hilbert)
                 .then(|| DomainConfig::of(DomainKind::Triangle)),
             surface: None,
+            strings: false,
             symmetry: None,
             motion: None,
+            polyhedron: (family == GeometryFamily::Polyhedral)
+                .then(|| PolyhedronConfig::of(PolyhedronKind::Box)),
+            space: false,
+            finite: (family == GeometryFamily::Finite).then_some(FiniteConfig {
+                p: crate::finite::DEFAULT_MODULUS,
+            }),
             passing: None,
         }
     }
@@ -473,10 +595,23 @@ impl GeometryConfig {
         let surface = self
             .surface
             .is_none_or(|s| self.family == GeometryFamily::Riemannian && s.is_valid());
+        let strings =
+            !self.strings || self.family == GeometryFamily::Riemannian && self.surface.is_none();
         let symmetry = self.symmetry.is_none_or(|s| s.is_valid(self.family));
         let motion = self
             .motion
             .is_none_or(|m| self.family == GeometryFamily::Inversive && m.is_valid());
+        let polyhedron = match (self.family, self.polyhedron) {
+            (GeometryFamily::Polyhedral, Some(p)) => p.is_valid(),
+            (GeometryFamily::Polyhedral, None) => false,
+            (_, polyhedron) => polyhedron.is_none(),
+        };
+        let space = !self.space || self.family == GeometryFamily::Spherical;
+        let finite = match (self.family, self.finite) {
+            (GeometryFamily::Finite, Some(f)) => crate::finite::is_modulus(f.p),
+            (GeometryFamily::Finite, None) => false,
+            (_, finite) => finite.is_none(),
+        };
         let measured =
             !matches!(
                 self.family,
@@ -484,6 +619,8 @@ impl GeometryConfig {
                     | GeometryFamily::Hilbert
                     | GeometryFamily::Riemannian
                     | GeometryFamily::Inversive
+                    | GeometryFamily::Polyhedral
+                    | GeometryFamily::Finite
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature
             || !unit
@@ -491,8 +628,12 @@ impl GeometryConfig {
             || !gauge
             || !domain
             || !surface
+            || !strings
             || !symmetry
             || !motion
+            || !polyhedron
+            || !space
+            || !finite
             || !measured
         {
             return Err(GeometryError::InvalidProject(
@@ -543,6 +684,7 @@ mod tests {
             GeometryFamily::Normed,
             GeometryFamily::Hilbert,
             GeometryFamily::Inversive,
+            GeometryFamily::Finite,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }

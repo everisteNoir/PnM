@@ -5,10 +5,12 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
+  /** One line: its toolbar against the one of the Euclidean plane, which is the same everywhere else. */
+  tools?: string;
   /** What is different from the flat plane, in one paragraph. */
   summary: string;
   ideas: Idea[];
@@ -23,6 +25,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'hyperbolic',
     name: 'Hyperbolic',
     model: 'Poincaré disk · curvature $K = -1$',
+    tools: 'The tools of the Euclidean plane, less the one parallel, scaling, sums of vectors, slopes and functions; more limiting parallels, common perpendiculars, horocycles, hypercycles and the angle of parallelism.',
     summary: 'The whole hyperbolic plane is drawn inside the open unit disk. The boundary circle is infinitely far away: no point of it belongs to the plane, but lines can end on it (ideal points).',
     ideas: [
       { title: 'The Klein disk', body: 'The same plane, drawn so that lines are straight chords: $k = 2p/(1 + |p|^2)$. Which points are on which lines, and every distance and angle, stay what they were, but the picture no longer keeps angles, so a right angle need not look like one, and circles are drawn as ellipses. The button in the top bar names the model on screen; click it to turn one picture into the other.' },
@@ -50,6 +53,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'spherical',
     name: 'Spherical',
     model: 'Stereographic sphere · curvature $K = +1$',
+    tools: 'The tools of the Euclidean plane, less parallels, scaling, sums of vectors, slopes and functions; more antipodes, poles, polars and turning the sphere.',
     summary: 'The plane you build in is the unit sphere seen through stereographic projection: the origin is the north pole, the unit circle is the equator and the south pole is the one point at infinity. The globe (3D button) shows the same figure on the sphere itself.',
     ideas: [
       { title: 'Stereographic projection', body: 'A plane point $p = (x, y)$ is sent to the sphere point $(2x,\\ 2y,\\ 1 - |p|^2)/(1 + |p|^2)$. It keeps angles and turns circles into circles, so the picture can be panned and zoomed like any plane.' },
@@ -60,10 +64,12 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Isometries are rotations', body: 'Reflections, rotations and translations are elements of $\\mathrm{O}(3)$. Turning the sphere to put a point at the centre is one of them, so all distances, angles and areas stay the same.' },
       { title: 'Area from angles', body: 'A polygon has area $\\textstyle\\sum$ (its angles) $- (n - 2)\\pi$ (Girard\'s theorem, the excess); the whole sphere has area $4\\pi$.' },
       { title: 'Poles and polars', body: 'Every point has an antipode and every great circle a pair of poles; the polar of a point is the great circle perpendicular to it.' },
+      { title: 'Spherical space', body: 'Choose 3D space in the list of models: all points at distance 1 from the middle of a space of four dimensions. It is finite and has no edge. A straight line closes after $2\\pi$, a plane is a sphere of area $4\\pi$, and two planes always meet in a line. The picture is stereographic, so angles are true, and what is far away grows large and dissolves: Turn moves the whole space along itself and brings its far half near.' },
+      { title: 'Volume', body: 'A ball of radius $r$ has volume $\\pi(2r - \\sin 2r)$, and with $r = \\pi$ it is the whole space, $2\\pi^2 \\approx 19.74$. The angles of a cube are above 90° and grow with it: with edges of 60° they are 120° and eight cubes fill the space, and the largest, with edges of 70.5°, fills half of it.' },
       { title: 'Conics are cones', body: 'A conic of the sphere is where it meets a cone with its apex at the centre, $v^{\\mathsf T} M v = 0$. Through five points there is one such cone. It has two opposite nappes, so the conic is two ovals, each the antipode of the other, and a line can cross it four times.' },
     ],
-    missing: 'No parallels and no dilation. A great circle through the south pole is drawn as a straight line. 3D objects other than the globe and GeoGebra export are not offered.',
-    code: 'crates/pnm-core: spherical.rs (kernel), sconstruct.rs (constructions and the globe), sconic.rs and scone.rs (conics).',
+    missing: 'No parallels and no dilation. A great circle through the south pole is drawn as a straight line. In 3D space there are no rays, prisms, vectors or cones either. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: spherical.rs (kernel), sconstruct.rs (constructions and the globe), sconic.rs and scone.rs (conics), ssolid.rs (space).',
   },
   {
     id: 'curvature',
@@ -99,6 +105,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'minkowski',
     name: 'Minkowski spacetime',
     model: 'One space and one time dimension · $s^2 = \\Delta x^2 - \\Delta t^2$',
+    tools: 'The tools of the Euclidean plane, less turns, arcs, tangents, loci, constraints and functions; more the light cone and the boost, which takes the place of the turn.',
     summary: 'The geometry of special relativity, with space across and time upwards. Lines, midpoints, parallels and areas are those of the ordinary plane; what changes is what needs a metric: lengths, right angles, circles, angles and turns.',
     ideas: [
       { title: 'Three kinds of interval', body: 'Between two events the interval is a proper distance $\\sigma$ (space-like), a proper time $\\tau$ (time-like) or zero (along light, the dashed lines at $45^\\circ$).' },
@@ -113,6 +120,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'cayley_klein',
     name: 'Cayley–Klein',
     model: 'Nine planes in one chart · $1 + \\kappa_1\\kappa_2 x^2 + \\kappa_1 y^2$ · $K = \\kappa_1$ across, $\\mathrm{Time} = \\kappa_2$ down',
+    tools: 'The tools of the Euclidean plane, less what is not there in all nine planes: scaling, bisectors, tangents, parabolas, constraints and functions; more limiting parallels.',
     summary: 'Every plane geometry with a measure of distance and a measure of angle, each elliptic, parabolic or hyperbolic, is one of nine. Two numbers decide how far apart points are: K, the curvature (distances), and Time (angles: a turn, a Galilean shear or a Lorentz boost). Moving them keeps the lengths drawn where the new plane has room for them. The Geometry table at the foot of the screen chooses a cell; both sliders move between them, so the Euclidean plane turns into Galilean and then Minkowski spacetime without a jump.',
     ideas: [
       { title: 'The table', body: 'Columns: $K < 0$, $K = 0$, $K > 0$. Rows: rotation ($\\mathrm{Time} = +1$) — hyperbolic, Euclidean, sphere; Galilean ($\\mathrm{Time} = 0$) — co-Minkowski, Galilean, co-Euclidean (the expanding and oscillating Newton–Hooke spacetimes); boost ($\\mathrm{Time} = -1$) — de Sitter, Minkowski, anti-de Sitter. Names follow Herranz, Ortega and Santander (1999), with time up the screen.' },
@@ -130,21 +138,24 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'normed',
     name: 'Normed planes',
     model: 'The flat plane with another unit circle · $d(a, b) = \\lVert b - a \\rVert$',
-    summary: 'Lines are straight and translations keep every distance, but the circle of radius one is another convex shape symmetric about its centre: a diamond for taxicab distance ($\\ell_1$), a square for Chebyshev distance ($\\ell_\\infty$), a rounded square for $\\ell_p$ in between, a regular hexagon, or a polygon you draw. Every circle is a copy of it. The p slider moves from taxicab through Euclid to Chebyshev, keeping the lengths drawn where it can.',
+    tools: 'The tools of the Euclidean plane, less whatever needs an angle: turns, reflections in a line, arcs and conics; and less constraints and functions. The perpendicular is the nearest way to the line.',
+    summary: 'Lines are straight and translations keep every distance, but the circle of radius one is another convex shape symmetric about its centre: a diamond for taxicab distance ($\\ell_1$), a square for Chebyshev distance ($\\ell_\\infty$), a rounded square for $\\ell_p$ in between, a regular hexagon, or the polygon you make of it by its corners. Every circle is a copy of it. The p slider moves from taxicab through Euclid to Chebyshev, keeping the lengths drawn where it can. Drag the middle of the marked circle off, and a wind blows.',
     ideas: [
       { title: 'The shape of distance', body: 'With the grid on, circles at equal steps spread out from the point you select, or from the middle. They are what distance looks like in this plane: a step in any direction takes you from one to the next.' },
       { title: 'Perpendicular means nearest', body: 'With no angles, a line is perpendicular to another in the sense of Birkhoff when its foot is the nearest point of the other line. Its direction is where the unit circle touches a line parallel to the other one. Only for the Euclidean norm, and in Radon planes such as the hexagonal one, does this go both ways.' },
       { title: 'Bisectors bend', body: 'The points as far from a as from b form a curve that is straight only for the Euclidean norm. Where the unit circle has a straight edge, a whole region can be equally far, and the curve drawn runs through its middle.' },
+      { title: 'In a wind', body: 'Distance is the time of a journey at speed one, and with a steady wind it is shorter one way than the other. The places reached in the same time still make a copy of the unit circle, carried off by the wind. Perpendicular is the quickest way to the line, another one from each side of it, and a bisector holds the places reached at the same time from both points.' },
       { title: '$\\pi$ is not $\\pi$', body: 'Measured with its own norm, the circumference of a unit circle is between 6 (the hexagon) and 8 (the square and the diamond): $2\\pi$ only for the Euclidean circle.' },
     ],
     missing: 'No angles, rotations other than a half turn, reflections in a line, arcs, conics, constraints or 3D view. Area is that of the coordinates. GeoGebra export is not offered.',
-    code: 'crates/pnm-core: norm.rs (norms, Birkhoff normals, bisectors), nconstruct.rs (constructions).',
+    code: 'crates/pnm-core: norm.rs (norms, Birkhoff normals, bisectors), nconstruct.rs (constructions), shape.rs (shaping it by hand).',
   },
   {
     id: 'hilbert',
     name: 'Hilbert and Funk',
     model: 'Inside a convex domain · $d = \\tfrac12 \\ln$ of a cross-ratio along the chord',
-    summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In a disk this is the Klein model of the hyperbolic plane, which has a place of its own, so the disk is not offered here; in a triangle its circles are hexagons; in a polygon, polygons. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
+    tools: 'The tools of the Euclidean plane, less angles, perpendiculars, parallels, areas, everything that moves a figure, conics, constraints and functions.',
+    summary: 'Only the inside of the domain is there, and its edge is infinitely far away. The distance of two points is half the logarithm of the cross-ratio of the two points and the two places where their line leaves the domain. In a disk this is the Klein model of the hyperbolic plane, which has a place of its own, so the disk is not offered here; in a triangle its circles are hexagons; in a polygon, polygons. Drag the corners of the domain, or pull out its sides, to make it another. Funk\'s distance uses one end of the chord only and is not symmetric: Hilbert\'s is the mean of the two ways.',
     ideas: [
       { title: 'The edge is infinitely far', body: 'With the grid on, circles at equal steps spread out from the point you select, or from the middle, and the lines of the grid follow one another at equal distances. Both crowd towards the edge without end: zoom in on it, and there are always more.' },
       { title: 'Lines are chords', body: 'A line is the chord of the domain through two points, and a segment or ray must stay inside it. The midpoint lies halfway along the chord by distance, so it slides towards the nearer edge.' },
@@ -154,15 +165,20 @@ export const KNOWLEDGE: Knowledge[] = [
   },
   {
     id: 'riemannian',
-    name: 'Riemann: black holes, curved and glued surfaces',
+    name: 'Riemann: black holes, cosmic strings, solids, curved and glued surfaces',
     model: 'Curved from place to place · $ds = \\lambda(x)\\,|dx|$',
-    summary: 'Lengths are stretched by a factor that changes from place to place, and equally in every direction, so angles are true. The row at the bottom chooses the space: that round black holes, a wormhole, or a rectangle whose sides are glued to make a torus, a Möbius strip or a Klein bottle. The wormhole, the torus and the strip can also be seen and built on in 3D. Among black holes $\\lambda = \\left(1 + \\sum_i m_i / r_i\\right)^2$: every hole of mass $m$ stretches the plane round it, and what is measured is the time light takes. A line is a ray of light, a segment the quickest way between two points. This is space as light sees it, not the whole spacetime. The holes are those of Majumdar and Papapetrou, an exact solution of general relativity in which several black holes with electric charge stand still: their repulsion balances their gravity.',
+    tools: 'The tools of the Euclidean plane, less parallels, everything that moves a figure, arcs, conics, constraints and functions; more black holes or cosmic strings, and fans of light. On the solids there are no polygons either. The flat glued surfaces keep all but slopes, conics and functions.',
+    summary: 'Lengths are stretched by a factor that changes from place to place, and equally in every direction, so angles are true. The row at the bottom chooses the space: that round black holes, a wormhole, a surface turned like pottery whose outline is yours to shape, the flat plane with cosmic strings, the surface of a solid cut open and laid flat, or a rectangle whose sides are glued to make a torus, a Möbius strip or a Klein bottle. The wormhole, the pottery, the solids, the torus and the strip can also be seen and built on in 3D. Among black holes $\\lambda = \\left(1 + \\sum_i m_i / r_i\\right)^2$: every hole of mass $m$ stretches the plane round it, and what is measured is the time light takes. A line is a ray of light, a segment the quickest way between two points. This is space as light sees it, not the whole spacetime. The holes are those of Majumdar and Papapetrou, an exact solution of general relativity in which several black holes with electric charge stand still: their repulsion balances their gravity.',
     ideas: [
       { title: 'The photon ring', body: 'Round one hole of mass $m$ light can circle for ever at the distance $r = m$ on the picture, the photon ring drawn round each hole. A ray that comes any closer is swallowed; one that passes a little farther out goes round once or more and leaves again. Send a Light fan past a hole to see both.' },
       { title: 'One line for every way round', body: 'Among black holes the curvature is negative everywhere, so for each way of passing them there is exactly one line between two points. A segment takes the quickest of them. Drag a point behind a hole and the segment goes over to the other side.' },
       { title: 'Triangles', body: 'The angles of a triangle add up to less than $\\pi$, by the curvature inside it. A triangle drawn round a hole or a neck has no area: its inside is infinitely large.' },
       { title: 'Circles', body: 'The points that light reaches at the same time. Behind a hole the two parts of the wave run into one another, so the circle has a corner there, and the hole itself is never reached.' },
       { title: 'The wormhole', body: 'Two planes joined by a neck, the catenoid: $\\lambda = 1 + a^2/r^2$. The bright circle $r = a$ is the neck, and what is drawn inside it lies on the other plane. A line can go through, turn back, or circle the neck. In 3D, Twist opens it into a helicoid, a spiral staircase, without changing one length or angle on it.' },
+      { title: 'The potter’s wheel', body: 'An outline turned about an axis. Drag the dots on it, in the panel or on the rim of the body in 3D; pull the small ones between them out to make more, and push one onto its neighbour to be rid of it. The picture keeps angles: a circle of the length $2\\pi r$ round the axis is drawn with the radius $\\rho$, where $d\\ln\\rho = ds / r$ along the outline, so $\\lambda = r / \\rho$. A line keeps $r \\sin\\alpha$ the same all along, with $\\alpha$ its angle to the outline (Clairaut), so it turns back where $r$ is too small for it. Over a bulge ($K > 0$) lines come together again; at a neck ($K < 0$) they drift apart, and the circle round the neck is itself a line. The slider rolls the surface out into the flat plane.' },
+      { title: 'Cosmic strings', body: 'A straight string of very dense matter, seen from its end, leaves space flat but takes a part $\\delta$ of the full turn away round it, as when a wedge is cut out of paper and its edges are joined to a cone. On the picture $\\lambda = \\prod_i r_i^{-\\delta_i}$, which is exact in general relativity for any number of parallel strings. Nothing pulls: rays stay straight. But two that start side by side and pass a string on either side of it meet at the angle that is missing, so a thing behind a string is seen twice, and a triangle round it has $180^\\circ$ and what is missing inside. The mark of a string is a ring that is open by that angle.' },
+      { title: 'A solid unfolded', body: 'Polyhedra: the canvas shows the net of a box, a tetrahedron or an octahedron, and that is all there is. Dashed edges are folds; along the others it is cut, and pointing at one lights up the edge it is glued to. A line goes straight on over every edge, as on paper, and ends when it hits a corner. A segment takes the shortest way of all, found by unfolding every row of faces it might cross: the riddle of the ant on the box. In 3D, Fold closes the net to the solid without changing a length.' },
+      { title: 'Curved only at the corners', body: 'A face is flat, and so is an edge, since it can be unfolded. All the curvature sits in the corners: at a corner of a box the three right angles leave $90^\\circ$ of the full turn out, at one of the tetrahedron $180^\\circ$ are missing, at one of the octahedron $120^\\circ$. For every solid without holes it adds up to $720^\\circ$ (Descartes). A triangle has $180^\\circ$ and what is missing at the corners inside it.' },
       { title: 'Glued sides', body: 'The canvas shows the rectangle, which is all there is: what leaves one side comes in on the one it is glued to. Torus: $(x, y)$ is the same point as $(x + 12, y)$ and $(x, y + 8)$. Möbius strip: $(x, y)$ is $(x + 12, -y)$, and the other two sides are its edge. Klein bottle: $(x + 12, -y)$ and $(x, y + 8)$. All three are flat, $\\lambda = 1$ and $K = 0$ everywhere, so near any point they are the ordinary plane. Going from one to another leaves every point in its place in the rectangle.' },
       { title: 'The torus, flat or round', body: 'The same rectangle, measured in two ways. The flat torus cannot sit in space without stretching, so its picture in 3D keeps which point is where but not lengths. The round one is the torus of space, with a true size at every place: its outside is curved like a ball ($K > 0$) and its inside like a saddle ($K < 0$), and the two balance exactly, so that the curvature adds up to $0$, as on the flat one. The middle line of the rectangle is the outer rim.' },
       { title: 'The shortest way round', body: 'On a glued surface a segment takes the shortest way, which may leave through one side and enter through another. A straight line comes back again and again, so two lines can meet many times; Intersect makes the meeting nearest your click. A line is followed for about 30 units each way, or once round when it closes. Constraints count the shortest way too, so a distance may be kept through a side.' },
@@ -170,13 +186,14 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Colour', body: 'Blue where the curvature is negative, orange where it is positive. The sum of the angles of a triangle differs from $\\pi$ by exactly the curvature inside it.' },
       { title: 'The mass', body: 'With all masses at $0$ this is the Euclidean plane, distances and angles too. The slider makes the chosen hole heavier, or all of them when none is chosen.' },
     ],
-    missing: 'Among black holes, on the wormhole and on the round torus: no parallels, reflections, rotations, arcs, conics or constraints, since a plane that is curved differently in every place has no motions that keep distances. On the flat glued surfaces: no slope and no conics. Black holes have no 3D view, and there are at most 8, of mass up to 4; the Klein bottle has none either, since it cannot sit in space without crossing itself. GeoGebra export is not offered.',
-    code: 'crates/pnm-core: conformal.rs (rays, shortest ways, areas), gconstruct.rs (constructions), surfaces.rs (the surfaces in space), quotient.rs (flat rectangles with sides glued).',
+    missing: 'Among black holes and strings, on the wormhole, the pottery, the solids and the round torus: no parallels, reflections, rotations, arcs, conics or constraints, since a plane that is curved differently in every place has no motions that keep distances. On the flat glued surfaces: no slope and no conics. Black holes and strings have no 3D view, and there are at most 8, of mass up to 4 or with up to half a turn missing, and $342^\\circ$ in all; the Klein bottle has none either, since it cannot sit in space without crossing itself. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: conformal.rs (rays, shortest ways, areas), gconstruct.rs (constructions), surfaces.rs (the surfaces in space), wheel.rs (the outline that is turned), polyhedron.rs (nets, shortest ways over their faces, folding), quotient.rs (flat rectangles with sides glued).',
   },
   {
     id: 'inversive',
     name: 'Inversive',
     model: 'The plane and one point at infinity · $a|z|^2 + 2\\operatorname{Re}(\\bar b z) + d = 0$',
+    tools: 'The tools of the Euclidean plane, less whatever measures or has a centre: distances, midpoints, perpendiculars, arcs, conics, constraints and functions; more the point at infinity, circles that touch or cross three others, chains and packings, cross-ratios, Möbius maps and flows.',
     summary: 'Circles and lines are one kind of thing here: a line is a circle through the point at infinity. Its maps are the Möbius maps, $z \\mapsto (az + b)/(cz + d)$, and mirror images in circles. They keep angles, circles and what touches what, but no distance and no centre. The Flow slider carries the whole plane along such a map, and the 3D button shows it as the Riemann sphere.',
     ideas: [
       { title: 'Infinity is a point', body: 'Every line passes through it, and two lines meet there. The tool Point at infinity marks it at the edge of the picture; choose it wherever a tool asks for a point. Slide Flow and it comes into the picture, where all lines of the grid meet.' },
@@ -197,6 +214,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'elliptic',
     name: 'Elliptic',
     model: 'Sphere with opposite points counted as one · curvature $K = +1$',
+    tools: 'The tools of the Euclidean plane, less rays, half circles, translations, parallels, scaling, sums of vectors, slopes and functions; more poles and polars.',
     summary: 'Two opposite points of the sphere are taken to be a single point, so the whole plane fits in one hemisphere: the unit disk seen by stereographic projection. The rim of the disk is not an edge. Its opposite points are one point, and what leaves on one side comes back on the other. The 3D button shows the same figure on the hemisphere.',
     ideas: [
       { title: 'One line through two points', body: 'On the sphere two great circles meet twice, at opposite points. Once those are one point, two lines meet exactly once and two points lie on exactly one line: the sphere without its doubling.' },
@@ -215,6 +233,7 @@ export const KNOWLEDGE: Knowledge[] = [
     id: 'projective',
     name: 'Projective',
     model: 'Real projective plane · no curvature',
+    tools: 'The tools of the Euclidean plane, less everything but points, lines, where they meet, and conics; more points at infinity, harmonic conjugates, cross-ratios and projective maps.',
     summary: 'Projective geometry keeps only incidence: points on lines. There is no distance, angle, circle or "between". The whole plane is shown as a disk whose rim is the line at infinity; the Disk button switches to an ordinary affine chart of the same document, and the 3D button shows it on the closed half sphere it comes from.',
     ideas: [
       { title: 'Homogeneous coordinates', body: 'A point is a triple $(x : y : z)$ up to scale, a line a triple $(a : b : c)$; the point lies on the line when $ax + by + cz = 0$. The chart is $z = 1$, so $(x : y : 1)$ is the plane point $(x, y)$.' },
@@ -223,6 +242,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Cross-ratio', body: 'Four collinear points have the number $(A, B; C, D) = (AC \\cdot BD)/(BC \\cdot AD)$, which no projective map changes. Cross-ratio $-1$ makes C and D harmonic conjugates with respect to A and B.' },
       { title: 'Projective maps', body: 'A map is a $3 \\times 3$ matrix, defined up to scale. Four points (no three collinear) and their four images fix it completely; the engine solves it with Cramer\'s rule. Lines and incidence are preserved, distances and parallelism are not.' },
       { title: 'Conics, poles and polars', body: 'A conic is the set of points with $p^{\\mathsf T} M p = 0$ for a symmetric matrix $M$; five points no three collinear determine it. The polar of $p$ is the line $Mp$ and the pole of a line is $M^{-1}$ times it. Ellipse, parabola and hyperbola are one curve here, told apart only by how they meet the line at infinity. The dual holds too: five lines, no three through one point, determine the conic that touches them all; with the line at infinity among them it is a parabola.' },
+      { title: 'Points and lines change places', body: 'The numbers $(a : b : c)$ can be read as a point or as a line, and "the point lies on the line" reads the same both ways. So every theorem here has a second one, with point and line exchanged. The switch Dual draws that second figure, in rose: three points on one line become three lines through one point, points of a conic become lines that touch a conic. On the half sphere the line of a point is the half great circle at right angles to it.' },
       { title: 'The half-sphere model', body: 'A point of the plane is a line through the centre O of the unit sphere, and that line meets the sphere in two opposite points $P$ and $-P$. So the plane is the sphere with $P \\sim -P$, and it is enough to keep the closed upper hemisphere $z \\ge 0$. A point with $z > 0$ is an ordinary point and appears once; a point on the rim $z = 0$ is a point at infinity and is the pair of opposite rim points. A line is the cut of a plane through O: a half great circle whose two ends are opposite rim points, so it closes up into a circle. The rim itself is the line at infinity.' },
       { title: 'The complete quadrangle', body: 'Four points, no three on a line, are joined in pairs by six lines. Opposite sides (AB and CD, AC and BD, AD and BC) meet in the three diagonal points. The line through two of them cuts a side through the third in the harmonic conjugate of that third point, a fact that needs no distance, only incidence.' },
       { title: 'Why two lines always meet', body: 'Two different planes through O share exactly one line through O. It meets the hemisphere in one point, or on the rim in a pair of opposite points, when the two lines of the plane are parallel in the chart.' },
@@ -230,5 +250,22 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No distance, angle, midpoint, circle, ray, segment or transformation other than projective maps, and no constraints or 3D objects. Export to GeoGebra is refused. The disk shows angles and shapes distorted: only the incidences are meaningful.',
     code: 'crates/pnm-core: projective.rs (kernel), pconstruct.rs (constructions and the sphere model).',
+  },
+  {
+    id: 'finite',
+    name: 'Finite',
+    model: 'Whole numbers mod a prime $p$ · $p^2$ points in all',
+    tools: 'The tools of the Euclidean plane, less whatever needs one point to be between two others: segments, rays, polygons, angles, lengths and areas; and less transformations, constraints and functions. More the quadrance, which takes the place of the distance.',
+    summary: 'The coordinates are the whole numbers mod a prime, so after $p - 1$ comes 0 again, the way 1 o\'clock comes after 12. The dots of the square are all the points there are, and there is nothing between them. Yet the rules of the school plane hold: two points have one line through them, two lines meet once or are parallel, and the three heights of a triangle meet in one point. The slider chooses the prime, from 3 to 23.',
+    ideas: [
+      { title: 'A line comes back', body: 'A line is $ax + by = c$, worked out mod $p$. It has exactly $p$ points, as many as a row of the square. Where it leaves the square it comes back on the opposite side, for $x$ and $x + p$ are one number. The thin strokes only lead the eye from one point to the next: no point lies on them in between.' },
+      { title: 'Parallels', body: 'There are $p + 1$ directions, and $p$ lines in each. Those of one direction share no point, and together they have every point of the plane once. Two lines of different directions meet exactly once, even where their strokes seem to cross elsewhere.' },
+      { title: 'Quadrance', body: 'A length would need a square root, and only half of the numbers have one here. Its square needs none: $Q = (\\Delta x)^2 + (\\Delta y)^2$ mod $p$. The midpoint is $(A + B)/2$, and since 2 can be divided by, it is always a point of the plane, though rarely one that looks to be halfway.' },
+      { title: 'Circles', body: 'A circle is every point with the same quadrance from the centre: a pattern of dots with the mirrors of a square. It has $p + 1$ points, or $p - 1$ when $p$ leaves 1 on division by 4. A line still meets it in two points, one or none.' },
+      { title: 'Perpendicular to itself', body: 'Directions are perpendicular when $u_x v_x + u_y v_y = 0$ mod $p$. For $p$ = 5, 13 and 17 the number $-1$ has a square root, and two directions are perpendicular to themselves. Different points on such a line have the quadrance 0, as events on a ray of light do in spacetime.' },
+      { title: 'On a torus', body: 'Both pairs of opposite sides of the square are one, so in 3D it is rolled up into a torus. There nothing breaks off: every line is one closed curve that winds round and passes its $p$ points.' },
+    ],
+    missing: 'No order, so no segments, rays, polygons, angles, lengths, areas or arcs. No transformations, constraints or functions, and a point goes from place to place in whole steps. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: finite.rs. Every number in it is a whole one, so nothing is rounded.',
   },
 ];

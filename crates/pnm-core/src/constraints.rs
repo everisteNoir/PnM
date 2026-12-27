@@ -181,7 +181,9 @@ impl Constraint {
             | GeometryFamily::Normed
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
-            | GeometryFamily::Inversive => false,
+            | GeometryFamily::Inversive
+            | GeometryFamily::Polyhedral
+            | GeometryFamily::Finite => false,
             // Flat, and gluing keeps what is level and what is upright. They have no conics.
             GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
                 !matches!(

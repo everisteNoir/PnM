@@ -24,10 +24,12 @@ export function glide(node: Element, { y = 10, from = 0.96, duration = 260 }: Gl
  * space the row puts between its places, which closes with it. */
 export function unfold(node: Element, { duration = 320, gap = 0 }: { duration?: number; gap?: number } = {}) {
   const width = (node as HTMLElement).offsetWidth;
+  const style = getComputedStyle(node);
+  const [left, right] = [parseFloat(style.paddingLeft), parseFloat(style.paddingRight)];
   return {
     duration,
     easing: cubicOut,
-    css: (t: number, u: number) => `width:${t * width}px;margin-right:${-u * gap}px;min-width:0;opacity:${t};scale:${.5 + .5 * t};${t < 1 ? 'overflow:clip;' : ''}`,
+    css: (t: number, u: number) => `width:${t * width}px;padding-inline:${t * left}px ${t * right}px;margin-right:${-u * gap}px;min-width:0;opacity:${t};scale:${.5 + .5 * t};${t < 1 ? 'overflow:clip;' : ''}`,
   };
 }
 

@@ -1,12 +1,15 @@
 use pnm_core::geometry::{
-    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, SurfaceConfig,
-    SurfaceKind,
+    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, PolyhedronConfig,
+    PolyhedronKind, SurfaceConfig, SurfaceKind,
 };
 use pnm_core::inversive::{FlowKind, MotionConfig};
 use pnm_core::places::Drawn;
 use pnm_core::space::{Item, ItemKind, Space};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
-use pnm_core::{Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, Vec2};
+use pnm_core::{
+    Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, StraightGeometry, Vec2,
+};
+use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -25,6 +28,8 @@ pub struct PnmEngine {
     surface: Option<pnm_core::Lift>,
     /// Whether the 3D view wants the skin of its surfaces, to shade them (the Manim stage).
     skin: bool,
+    /// Whether the 3D view shows the dual of a projective figure too.
+    dual: bool,
     /// The points left out of the last [`Self::space_json`], for [`Self::space_lines`].
     lines: Vec<f64>,
     /// The round solids as they were last given to the page, for [`Self::space_edges`].
@@ -35,6 +40,10 @@ pub struct PnmEngine {
     unit: f64,
     /// How far the wormhole of the 3D view is twisted, from the catenoid (0) to the helicoid (1).
     twist: f64,
+    /// How far the solid of the 3D view is folded, from its net (0) to closed (1).
+    fold: f64,
+    /// The angle by which the 3D view turns the space of a spherical document.
+    space_turn: f64,
     /// How far from the figure the 3D view shows the copies of a kaleidoscope.
     front: f64,
     /// How the picture of an inversive plane was moved while it goes back.
@@ -44,6 +53,21 @@ pub struct PnmEngine {
     /// Undo and redo for live 3D objects: snapshots of the object list.
     solid_undo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
     solid_redo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
+}
+
+/// The straight lines as numbers: `id, origin, direction, min, max` of each.
+fn flat_straights(straights: BTreeMap<ObjectId, StraightGeometry>) -> Vec<f64> {
+    let flat = |(id, g): (ObjectId, StraightGeometry)| {
+        let (o, d) = (g.origin, g.direction);
+        [f64::from(id.0), o.x, o.y, d.x, d.y, g.min, g.max]
+    };
+    straights.into_iter().flat_map(flat).collect()
+}
+
+/// A curve as numbers: its `id`, how many points it has, and they.
+fn push_run(out: &mut Vec<f64>, id: ObjectId, run: &[Vec2]) {
+    out.extend([f64::from(id.0), run.len() as f64]);
+    out.extend(run.iter().flat_map(|p| [p.x, p.y]));
 }
 
 #[wasm_bindgen]
@@ -59,11 +83,14 @@ impl PnmEngine {
             show_stored: false,
             surface: None,
             skin: false,
+            dual: false,
             drawn: Vec::new(),
             lines: Vec::new(),
             round: Vec::new(),
             unit: 1.0,
             twist: 0.0,
+            fold: 1.0,
+            space_turn: 0.0,
             front: f64::MAX,
             motion_base: None,
             export_time: None,
@@ -214,20 +241,7 @@ impl PnmEngine {
         } else {
             self.construction.straight_geometries()
         };
-        straights
-            .into_iter()
-            .flat_map(|(id, g)| {
-                [
-                    f64::from(id.0),
-                    g.origin.x,
-                    g.origin.y,
-                    g.direction.x,
-                    g.direction.y,
-                    g.min,
-                    g.max,
-                ]
-            })
-            .collect()
+        flat_straights(straights)
     }
 
     /// IDs of the objects `id` is directly built from.
@@ -297,7 +311,7 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// On a glued surface: the meeting of two curves nearest to `(x, y)`.
+    /// On a glued surface, a solid or in a finite plane: the meeting of two curves nearest to `(x, y)`.
     pub fn add_intersection_near(
         &mut self,
         first: u32,
@@ -319,7 +333,8 @@ impl PnmEngine {
         self.construction.glued_domain()
     }
 
-    /// The point of a glued surface at `(x, y)` of the plane; empty beyond the edge of the strip.
+    /// The point of a glued surface at `(x, y)` of the plane; empty beyond the edge of the strip. On a solid, the place a
+    /// point of its net is kept in; empty beside the net.
     pub fn glued_wrap(&self, x: f64, y: f64) -> Vec<f64> {
         self.construction
             .glued_wrap(pnm_core::Vec2::new(x, y))
@@ -333,14 +348,14 @@ impl PnmEngine {
             .map_or_else(|| vec![bx, by], |p| vec![p.x, p.y])
     }
 
-    /// The place halfway along the short way from `(ax, ay)` to `(bx, by)` on a glued surface.
+    /// The place halfway along the short way from `(ax, ay)` to `(bx, by)` on a glued surface or a solid.
     pub fn glued_middle(&self, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
         self.construction
             .glued_middle(pnm_core::Vec2::new(ax, ay), pnm_core::Vec2::new(bx, by))
             .map_or_else(Vec::new, |p| vec![p.x, p.y])
     }
 
-    /// The rubber band of a two-point tool on a glued surface.
+    /// The rubber band of a two-point tool on a glued surface or a solid.
     pub fn glued_preview(&self, kind: &str, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
         self.construction.glued_preview(
             kind,
@@ -384,6 +399,8 @@ impl PnmEngine {
                 .map_err(js_error)?,
             "riemannian" => Construction::new_riemannian(),
             "inversive" => Construction::new_inversive(),
+            "polyhedral" => Construction::new_polyhedral(),
+            "finite" => Construction::new_finite(),
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -443,6 +460,7 @@ impl PnmEngine {
             "hilbert" => GeometryFamily::Hilbert,
             "riemannian" => GeometryFamily::Riemannian,
             "inversive" => GeometryFamily::Inversive,
+            "finite" => GeometryFamily::Finite,
             _ => return Err(JsValue::from_str("unknown plane")),
         };
         self.end_turn();
@@ -518,39 +536,16 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// Gives a normed plane another norm: `"lp"` with `q = 1/p` in `[0, 1]`, `"hexagon"`, or `"polygon"`, the
-    /// unit ball made from the polygon `polygon` of the document (see `norm::Gauge::from_polygon`). One drag
-    /// is one undo step; the lengths drawn keep their measures where they can. Returns how many could not.
-    /// `share` below 1 is that part of the way from the norm it had; calls after one `begin_action` are one undo step.
-    pub fn set_gauge(
-        &mut self,
-        kind: &str,
-        q: f64,
-        polygon: Option<u32>,
-        share: f64,
-    ) -> Result<u32, JsValue> {
+    /// Gives a normed plane another norm: `"lp"` with `q = 1/p` in `[0, 1]`, or `"hexagon"`. One drag is one undo step; the
+    /// lengths drawn keep their measures where they can. Returns how many could not. `share` below 1 is that part of the way
+    /// from the norm it had; calls after one `begin_action` are one undo step.
+    pub fn set_gauge(&mut self, kind: &str, q: f64, share: f64) -> Result<u32, JsValue> {
         let gauge = match kind {
             "lp" => GaugeConfig::lp(q),
             "hexagon" => GaugeConfig {
                 kind: GaugeKind::Hexagon,
                 ..GaugeConfig::lp(0.0)
             },
-            "polygon" => {
-                let corners = self.polygon_corners(polygon)?;
-                let Some(pnm_core::norm::Gauge::Polygon(ball)) =
-                    pnm_core::norm::Gauge::from_polygon(&corners)
-                else {
-                    return Err(JsValue::from_str(
-                        "this polygon makes no unit ball (it needs an area and at most 16 corners when mirrored)",
-                    ));
-                };
-                GaugeConfig {
-                    kind: GaugeKind::Polygon,
-                    corners: Corners::new(&ball)
-                        .ok_or_else(|| JsValue::from_str("too many corners"))?,
-                    ..GaugeConfig::lp(0.0)
-                }
-            }
             _ => return Err(JsValue::from_str("unknown norm")),
         };
         self.end_turn();
@@ -560,17 +555,19 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// Gives a Hilbert geometry another domain (`"triangle"`, `"square"`, `"hexagon"`, `"disk"`, or `"polygon"`,
-    /// the convex hull of the polygon `polygon` of the document), measured by Funk's distance when `funk`. `share` as in
-    /// `set_gauge`.
-    pub fn set_domain(
-        &mut self,
-        kind: &str,
-        funk: bool,
-        polygon: Option<u32>,
-        share: f64,
-    ) -> Result<(), JsValue> {
-        let kind_of = match kind {
+    /// Lets the wind of a normed plane die down; `share` and the result as in `set_gauge`.
+    pub fn still_air(&mut self, share: f64) -> Result<u32, JsValue> {
+        self.end_turn();
+        self.history
+            .still_air(&mut self.construction, share)
+            .map(|loosened| loosened.try_into().unwrap_or(u32::MAX))
+            .map_err(js_error)
+    }
+
+    /// Gives a Hilbert geometry another domain (`"triangle"`, `"square"`, `"hexagon"`, `"disk"`, or `"polygon"`, the one it
+    /// has been given by hand), measured by Funk's distance when `funk`. `share` as in `set_gauge`.
+    pub fn set_domain(&mut self, kind: &str, funk: bool, share: f64) -> Result<(), JsValue> {
+        let kind = match kind {
             "triangle" => DomainKind::Triangle,
             "square" => DomainKind::Square,
             "hexagon" => DomainKind::Hexagon,
@@ -578,25 +575,18 @@ impl PnmEngine {
             "polygon" => DomainKind::Polygon,
             _ => return Err(JsValue::from_str("unknown domain")),
         };
-        let corners = if kind_of == DomainKind::Polygon {
-            let hull = pnm_core::norm::convex_hull(&self.polygon_corners(polygon)?);
-            Corners::new(&hull)
-                .filter(|_| hull.len() >= 3)
-                .ok_or_else(|| JsValue::from_str("the domain needs 3 to 16 corners"))?
-        } else {
-            Corners::default()
+        let corners = match self.construction.geometry.domain {
+            Some(now) if kind == DomainKind::Polygon => now.corners,
+            _ => Corners::default(),
+        };
+        let domain = DomainConfig {
+            kind,
+            funk,
+            corners,
         };
         self.end_turn();
         self.history
-            .set_domain(
-                &mut self.construction,
-                DomainConfig {
-                    kind: kind_of,
-                    funk,
-                    corners,
-                },
-                share,
-            )
+            .set_domain(&mut self.construction, domain, share)
             .map_err(js_error)
     }
 
@@ -619,27 +609,38 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
-    /// Takes the plane to a curved surface (`"wormhole"`, `"saddle"` or `"ring"`) of the given size, or to the plane of the
-    /// black holes (`"holes"`); reports what stands in the way as [`Self::switch_plane`] does.
+    /// Takes the plane to a curved surface (`"wormhole"`, `"saddle"`, `"ring"` or `"wheel"`) of the given size, or to the plane of the
+    /// black holes (`"holes"`) or of the cosmic strings (`"strings"`); reports what stands in the way as [`Self::switch_plane`] does.
     pub fn enter_surface(
         &mut self,
         kind: &str,
         size: f64,
         remove: bool,
     ) -> Result<JsValue, JsValue> {
+        let strings = kind == "strings";
         let kind = match kind {
-            "holes" => None,
+            "holes" | "strings" => None,
             "wormhole" => Some(SurfaceKind::Wormhole),
             "saddle" => Some(SurfaceKind::Saddle),
             "ring" => Some(SurfaceKind::Ring),
+            "wheel" => Some(SurfaceKind::Wheel),
             _ => return Err(JsValue::from_str("unknown surface")),
         };
         self.end_turn();
         let solids = self.construction.solids.clone();
-        let surface = kind.map(|kind| SurfaceConfig { kind, size });
+        let first = pnm_core::wheel::outline("vase").unwrap_or_default();
+        let surface = kind.map(|kind| SurfaceConfig {
+            kind,
+            size,
+            outline: if kind == SurfaceKind::Wheel {
+                first
+            } else {
+                Default::default()
+            },
+        });
         let report = self
             .history
-            .enter_surface(&mut self.construction, surface, remove)
+            .enter_surface(&mut self.construction, surface, strings, remove)
             .map_err(js_error)?;
         if self.construction.solids != solids {
             self.solid_undo.clear();
@@ -648,12 +649,153 @@ impl PnmEngine {
         serde_wasm_bindgen::to_value(&report).map_err(js_error)
     }
 
+    /// Shows a spherical document as space, the 3-sphere, or as the globe; one undo step. Returns what `bend` returns:
+    /// objects of the space are in the way of the globe and leave the document as it was, unless `remove` deletes them.
+    pub fn set_sphere_space(&mut self, space: bool, remove: bool) -> Result<JsValue, JsValue> {
+        self.end_turn();
+        let was = self.construction.is_sphere_space();
+        let report = self
+            .history
+            .set_sphere_space(&mut self.construction, space, remove)
+            .map_err(js_error)?;
+        // What was built in one of them has no place in the other.
+        if self.construction.is_sphere_space() != was {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Turns the space of a spherical document in the 3D view by an angle in radians, `π` to have its far half in the
+    /// middle. It is no change of the document. Places in space are given and taken as they are seen then.
+    pub fn set_space_turn(&mut self, angle: f64) {
+        self.space_turn = if angle.is_finite() { angle } else { 0.0 };
+    }
+
+    /// Where the place `(x, y, z)` that the document keeps is seen in the space so turned; empty when it is out of sight.
+    pub fn seen_in_space(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        let place = pnm_core::space::Vec3::new(x, y, z);
+        Construction::sphere_space_seen(place, self.space_turn)
+            .map_or_else(Vec::new, |p| vec![p.x, p.y, p.z])
+    }
+
+    /// The place `[x, y, z]` the document keeps for what is seen at `(x, y, z)` in the space so turned; a place of the
+    /// plane, `z = 0`, is one of the plane. Empty when there is none. Functions that take places in space do this already.
+    pub fn kept_in_space(&self, x: f64, y: f64, z: f64) -> Vec<f64> {
+        let p = self.place_in_space(x, y, z);
+        if p.is_valid() {
+            vec![p.x, p.y, p.z]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Gives the surface another size; one drag of the slider is one undo step.
     pub fn set_surface_size(&mut self, size: f64) -> Result<(), JsValue> {
         self.end_turn();
         self.history
             .set_surface_size(&mut self.construction, size)
             .map_err(js_error)
+    }
+
+    /// Takes the plane to the surface of a solid, drawn as its net: `"box"` with its length, width and height (or none, for
+    /// the usual ones), `"tetrahedron"` or `"octahedron"`; also from one solid to another. Reports what stands in the way as
+    /// [`Self::switch_plane`] does.
+    pub fn enter_polyhedron(
+        &mut self,
+        kind: &str,
+        size: &[f64],
+        remove: bool,
+    ) -> Result<JsValue, JsValue> {
+        let mut config = PolyhedronConfig::of(match kind {
+            "box" => PolyhedronKind::Box,
+            "tetrahedron" => PolyhedronKind::Tetrahedron,
+            "octahedron" => PolyhedronKind::Octahedron,
+            _ => return Err(JsValue::from_str("unknown polyhedron")),
+        });
+        if !size.is_empty() {
+            let edges = size.try_into();
+            config.size = Some(edges.map_err(|_| JsValue::from_str("a box has three edges"))?);
+        }
+        self.end_turn();
+        let solids = self.construction.solids.clone();
+        let report = self
+            .history
+            .enter_polyhedron(&mut self.construction, config, remove)
+            .map_err(js_error)?;
+        if self.construction.solids != solids {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Gives the box another length, width and height; one drag of a slider is one undo step.
+    pub fn set_box_size(&mut self, length: f64, width: f64, height: f64) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_box_size(&mut self.construction, [length, width, height])
+            .map_err(js_error)
+    }
+
+    /// Folds the solid of the 3D view, from its net (0) to closed (1). Every length on it stays, so it belongs to the view
+    /// and not to the document.
+    pub fn set_fold(&mut self, fold: f64) {
+        self.fold = fold.clamp(0.0, 1.0);
+    }
+
+    /// The net of the solid: its kind and edges, the corners of its faces, the edges it is folded about, and the edges it is
+    /// cut along with the edge each of them is glued to. Undefined in another geometry.
+    pub fn polyhedron_net(&self) -> Result<JsValue, JsValue> {
+        serde_wasm_bindgen::to_value(&self.construction.polyhedron_net()).map_err(js_error)
+    }
+
+    /// The place on the net nearest to `(x, y)`, for a point that is dragged beside it, and how far `(x, y)` is from the net;
+    /// empty in another geometry.
+    pub fn polyhedron_place(&self, x: f64, y: f64) -> Vec<f64> {
+        self.construction
+            .polyhedron_place(Vec2::new(x, y))
+            .map_or_else(Vec::new, |(p, away)| vec![p.x, p.y, away])
+    }
+
+    /// Where else in the net the points are that lie on an edge it is cut along: `id, x, y` of each such place.
+    pub fn polyhedron_twins(&self) -> Vec<f64> {
+        let twins = self.construction.polyhedron_twins();
+        let flat = |(id, p): (ObjectId, Vec2)| [f64::from(id.0), p.x, p.y];
+        twins.into_iter().flat_map(flat).collect()
+    }
+
+    /// Lets a finite plane count by the prime `p`, from 3 to 23; one drag of the slider is one undo step. Free points outside
+    /// the new square go to its side, and come back when the same drag makes it larger again.
+    pub fn set_modulus(&mut self, p: u32) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_modulus(&mut self.construction, i64::from(p))
+            .map_err(js_error)
+    }
+
+    /// The points of the lines, circles and conics of a finite plane: `[id, count of numbers, x0, y0, x1, y1, ..., id,
+    /// ...]`. The strokes of the lines are in [`Self::hyperbolic_curves`]. Empty in other geometries.
+    pub fn finite_dots(&self) -> Vec<f64> {
+        packed(self.construction.finite_dots())
+    }
+
+    /// The line through two places of a finite plane, or the circle about the first through the second, while the second is
+    /// still being chosen: how many numbers its strokes have, those as in [`Self::hyperbolic_curves`], then its points.
+    pub fn finite_preview(&self, circle: bool, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<f64> {
+        let [strokes, points] =
+            self.construction
+                .finite_preview(circle, Vec2::new(x0, y0), Vec2::new(x1, y1));
+        [vec![strokes.len() as f64], strokes, points].concat()
+    }
+
+    /// The point `[x, y]` of a finite plane nearest to `(x, y)`, where a point put there goes; empty in other geometries.
+    pub fn finite_nearest(&self, x: f64, y: f64) -> Vec<f64> {
+        if !self.construction.is_finite_plane() {
+            return Vec::new();
+        }
+        let p = self.construction.finite_nearest(Vec2::new(x, y));
+        vec![p.x, p.y]
     }
 
     /// Repeats the figure in the kaleidoscope of the numbers `p` and `q`, with its mirrors or only its turns, and its tiles
@@ -800,7 +942,59 @@ impl PnmEngine {
         )
     }
 
-    /// `[kind, size, twist]` of the curved surface of the 3D view; empty when there is none.
+    /// Gives the potter's wheel one of the outlines to begin with: `"cone"`, `"bowl"`, `"bell"`, `"vase"` or `"horn"`. It belongs
+    /// to one undo step with the sizes given before and after.
+    pub fn set_outline(&mut self, name: &str) -> Result<(), JsValue> {
+        self.end_turn();
+        self.history
+            .set_outline(&mut self.construction, name)
+            .map_err(js_error)
+    }
+
+    /// Which of those the outline is; empty when it has been shaped by hand.
+    pub fn outline_name(&self) -> String {
+        self.construction.outline_name().unwrap_or_default().into()
+    }
+
+    /// The outline of the potter's wheel in units of the picture in space, `r` from the axis and `z` up: how many points the curve
+    /// has, then `r, z` of each, then `r, z, kind` of each place it can be taken hold of, as in [`Self::shape_handles`].
+    pub fn outline(&self) -> Vec<f64> {
+        let Some((curve, handles)) = self.construction.outline() else {
+            return Vec::new();
+        };
+        let points = curve.iter().flat_map(|p| [p.x, p.y]);
+        let places = handles
+            .iter()
+            .flat_map(|h| [h.at.x, h.at.y, h.kind as u8 as f64]);
+        std::iter::once(curve.len() as f64)
+            .chain(points)
+            .chain(places)
+            .collect()
+    }
+
+    /// Drags one of those places to `(r, z)`; returns where it is then, empty when there is none.
+    pub fn drag_outline(&mut self, handle: u32, r: f64, z: f64) -> Vec<f64> {
+        self.end_turn();
+        self.history
+            .drag_outline(&mut self.construction, handle as usize, Vec2::new(r, z))
+            .map_or_else(Vec::new, |at| vec![at.x, at.y])
+    }
+
+    /// The `(r, z)` under a ray of the 3D view, in the plane through the axis that faces it; empty when it looks along the axis.
+    pub fn outline_under(&self, ray: &[f64]) -> Vec<f64> {
+        let [ox, oy, oz, dx, dy, dz] = *ray else {
+            return Vec::new();
+        };
+        let (origin, direction) = (
+            pnm_core::space::Vec3::new(ox, oy, oz),
+            pnm_core::space::Vec3::new(dx, dy, dz),
+        );
+        self.construction
+            .outline_under(origin, direction)
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
+    /// `[kind, size, twist, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none.
     pub fn surface_state(&self) -> Vec<f64> {
         self.construction.curved_surface_state(self.twist)
     }
@@ -1030,6 +1224,48 @@ impl PnmEngine {
         self.construction.metric_boundary()
     }
 
+    /// Where the shape of a normed plane or of a Hilbert geometry can be taken hold of, as `[x, y, kind, ...]`: 0 a corner,
+    /// 1 the middle of a side, 2 the place that says what `p` is. The unit circle is the one drawn about `(cx, cy)` with the
+    /// radius `r`; a domain is where it is, for `(0, 0)` and 1.
+    pub fn shape_handles(&self, cx: f64, cy: f64, r: f64) -> Vec<f64> {
+        self.construction
+            .shape_handles()
+            .into_iter()
+            .flat_map(|h| [cx + r * h.at.x, cy + r * h.at.y, h.kind as u8 as f64])
+            .collect()
+    }
+
+    /// Drags one of those handles to `(x, y)` (see `History::drag_shape`); returns where it is then, empty when there is no
+    /// such handle.
+    pub fn drag_shape(
+        &mut self,
+        handle: u32,
+        cx: f64,
+        cy: f64,
+        r: f64,
+        x: f64,
+        y: f64,
+    ) -> Vec<f64> {
+        self.end_turn();
+        let to = Vec2::new((x - cx) / r, (y - cy) / r);
+        self.history
+            .drag_shape(&mut self.construction, handle as usize, to)
+            .map(|at| vec![cx + r * at.x, cy + r * at.y])
+            .unwrap_or_default()
+    }
+
+    /// The unit circle of a normed plane drawn about `(cx, cy)` with the radius `r`, closed: `[x0, y0, ...]`.
+    pub fn unit_circle(&self, cx: f64, cy: f64, r: f64, pixels_per_unit: f64) -> Vec<f64> {
+        let gauge = self.construction.geometry.gauge.and_then(|g| g.gauge());
+        gauge.map_or_else(Vec::new, |gauge| {
+            gauge
+                .outline(r * pixels_per_unit, 0.25)
+                .into_iter()
+                .flat_map(|p| [cx + r * p.x, cy + r * p.y])
+                .collect()
+        })
+    }
+
     /// The circle of a normed plane or Hilbert geometry with centre `(cx, cy)` through `(x, y)`, as a closed
     /// polyline `[x0, y0, ...]`; empty where there is none.
     pub fn metric_circle_preview(
@@ -1051,21 +1287,6 @@ impl PnmEngine {
             .into_iter()
             .map(|id| id.0)
             .collect()
-    }
-
-    fn polygon_corners(&self, polygon: Option<u32>) -> Result<Vec<Vec2>, JsValue> {
-        let id = polygon.ok_or_else(|| JsValue::from_str("select a polygon first"))?;
-        let Some(ObjectKind::Polygon { vertices }) =
-            self.construction.get(ObjectId(id)).map(|o| &o.kind)
-        else {
-            return Err(JsValue::from_str("select a polygon first"));
-        };
-        let positions = self.construction.positions();
-        vertices
-            .iter()
-            .map(|v| positions.get(v).copied())
-            .collect::<Option<Vec<Vec2>>>()
-            .ok_or_else(|| JsValue::from_str("the polygon is not defined"))
     }
 
     /// `[k1, k2]` of a Cayley–Klein document; empty for any other.
@@ -1801,14 +2022,33 @@ impl PnmEngine {
     pub fn conic_geometries(&self) -> Vec<f64> {
         let mut out = Vec::new();
         for (id, run) in self.construction.view_conics(self.view()) {
-            out.push(f64::from(id.0));
-            out.push(run.len() as f64);
-            for p in run {
-                out.push(p.x);
-                out.push(p.y);
-            }
+            push_run(&mut out, id, &run);
         }
         out
+    }
+
+    /// The dual of a projective figure, each part under the number of the object it is of: how many points there are, then
+    /// `id, x, y` of each; how many lines of the chart, each as in [`Self::straight_geometries`]; then its curves, as in
+    /// [`Self::conic_geometries`].
+    pub fn projective_dual(&self) -> Vec<f64> {
+        let dual = self.construction.projective_dual();
+        let mut out = vec![dual.points.len() as f64];
+        out.extend(
+            dual.points
+                .iter()
+                .flat_map(|(id, p)| [f64::from(id.0), p.x, p.y]),
+        );
+        out.push(dual.straights.len() as f64);
+        out.extend(flat_straights(dual.straights));
+        for (id, run) in &dual.curves {
+            push_run(&mut out, *id, run);
+        }
+        out
+    }
+
+    /// Whether the 3D view shows the dual of a projective figure too.
+    pub fn set_dual(&mut self, on: bool) {
+        self.dual = on;
     }
 
     /// A regular polygon on the side `a` to `b` with `sides` sides.
@@ -2069,11 +2309,22 @@ impl PnmEngine {
             items.extend(self.construction.riemann_sphere_shadow());
             return items;
         }
+        if self.construction.is_finite_plane() {
+            return self.construction.finite_items();
+        }
         if curved {
             return self.construction.curved_surface_items(self.twist);
         }
+        if self.construction.is_polyhedral() {
+            return self.construction.polyhedron_items(self.fold);
+        }
         if self.construction.on_quadric() {
             return self.construction.ck_surface_items(self.unit);
+        }
+        if self.construction.is_sphere_space() {
+            let mut items = self.construction.sphere_solid_items(self.space_turn);
+            items.extend(self.construction.sphere_plane_items(self.space_turn));
+            return items;
         }
         let mut items = self.construction.space.items.clone();
         let reach = 1.0e5; // lines are cut to the screen by the viewer, so they can be as long as they like
@@ -2093,7 +2344,7 @@ impl PnmEngine {
             items.extend(self.construction.elliptic_items());
         } else if self.construction.geometry.family == GeometryFamily::Projective {
             // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
-            items.extend(self.construction.projective_items());
+            items.extend(self.construction.projective_items(self.dual));
         }
         items
     }
@@ -2101,7 +2352,11 @@ impl PnmEngine {
     /// The copies of a kaleidoscope on the surface shown, for the graphics card: how many groups there are, for each its ID
     /// (0 for the mirrors), its size beside the figure, its strength, 1 for points or 0 for curves and the number of its
     /// places, and then the places of them all: `x, y, z`, and 1 where a curve runs on to it from the place before.
+    /// They are on the globe, so that the space of a spherical document has none.
     pub fn space_copies(&self) -> Vec<f32> {
+        if self.construction.is_sphere_space() {
+            return vec![0.0];
+        }
         let disk = pnm_core::Surface::Disk;
         let lift = self.lift();
         let lift = lift.unwrap_or_else(|| pnm_core::Lift::between(disk, disk, 1.0));
@@ -2208,6 +2463,22 @@ impl PnmEngine {
                 .glued_under(origin, direction)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_polyhedral()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .polyhedron_under(origin, direction, self.fold)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_finite_plane()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .finite_under(origin, direction)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.on_quadric()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
@@ -2236,12 +2507,13 @@ impl PnmEngine {
             .map_or_else(Vec::new, |(from, to)| vec![from, to])
     }
 
-    /// The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane dissolves;
-    /// empty elsewhere.
+    /// The distances `[from, to]` from the centre between which the quadric of a Cayley–Klein plane dissolves, or the
+    /// space of a spherical document; empty elsewhere.
     pub fn surface_reach(&self) -> Vec<f64> {
         self.construction
             .ck_surface_fade()
             .or_else(|| self.construction.curved_surface_fade())
+            .or_else(|| self.construction.sphere_space_fade())
             .map_or_else(Vec::new, |(from, to)| vec![from, to])
     }
 
@@ -2279,6 +2551,8 @@ impl PnmEngine {
             || self.construction.on_quadric()
             || self.construction.on_curved_surface()
             || self.construction.is_inversive()
+            || self.construction.is_polyhedral()
+            || self.construction.is_finite_plane()
         {
             // The plane on a surface: what is built in it, counted without laying it there.
             let shown = self.construction.objects().iter().filter(|o| !o.hidden);
@@ -2288,7 +2562,7 @@ impl PnmEngine {
             + self.construction.solids.len()
             + match self.construction.geometry.family {
                 GeometryFamily::Spherical => self.construction.spherical_items().len(),
-                GeometryFamily::Projective => self.construction.projective_items().len(),
+                GeometryFamily::Projective => self.construction.projective_items(false).len(),
                 GeometryFamily::Elliptic => self.construction.elliptic_items().len(),
                 _ => 0,
             }
@@ -2297,6 +2571,10 @@ impl PnmEngine {
     /// `[x, y, z]` of a live 3D point, or an empty array when `id` is not a visible point. Replaces
     /// parsing the whole scene as JSON on every pointer move.
     pub fn space_point(&self, id: u32) -> Vec<f64> {
+        if self.construction.is_sphere_space() {
+            let seen = self.construction.sphere_point_seen(id, self.space_turn);
+            return seen.map_or_else(Vec::new, |p| vec![p.x, p.y, p.z]);
+        }
         self.construction
             .solid_items(1.0e5)
             .iter()
@@ -2340,7 +2618,8 @@ impl PnmEngine {
     }
 
     pub fn add_solid_point(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsValue> {
-        self.solid_edit(|c| c.add_solid_point(pnm_core::space::Vec3::new(x, y, z)))
+        let position = self.place_in_space(x, y, z);
+        self.solid_edit(|c| c.add_solid_point(position))
     }
 
     /// A point on a 3D object where the viewing ray from `(ex, ey, ez)` along `(dx, dy, dz)` points.
@@ -2356,9 +2635,12 @@ impl PnmEngine {
         dz: f64,
     ) -> Result<u32, JsValue> {
         use pnm_core::space::Vec3;
-        self.solid_edit(|c| {
-            c.add_solid_point_on(object, Vec3::new(ex, ey, ez), Vec3::new(dx, dy, dz))
-        })
+        let (eye, look, turn) = (
+            Vec3::new(ex, ey, ez),
+            Vec3::new(dx, dy, dz),
+            self.space_turn,
+        );
+        self.solid_edit(|c| c.add_turned_point_on(object, eye, look, turn))
     }
 
     /// Slides a point on a 3D object; call `solid_checkpoint` once when the drag starts.
@@ -2375,14 +2657,20 @@ impl PnmEngine {
     ) -> Result<(), JsValue> {
         use pnm_core::space::Vec3;
         self.construction
-            .slide_solid_point(id, Vec3::new(ex, ey, ez), Vec3::new(dx, dy, dz))
+            .slide_turned_point(
+                id,
+                Vec3::new(ex, ey, ez),
+                Vec3::new(dx, dy, dz),
+                self.space_turn,
+            )
             .map_err(js_error)
     }
 
     /// Moves a free 3D point; call `solid_checkpoint` once when the drag starts.
     pub fn move_solid_point(&mut self, id: u32, x: f64, y: f64, z: f64) -> Result<(), JsValue> {
+        let position = self.place_in_space(x, y, z);
         self.construction
-            .move_solid_point(id, pnm_core::space::Vec3::new(x, y, z))
+            .move_solid_point(id, position)
             .map_err(js_error)
     }
 
@@ -3165,6 +3453,16 @@ impl PnmEngine {
         };
         let shown = source.shown().into_owned();
         shown
+    }
+
+    /// The place in space seen at `(x, y, z)`, as the document keeps it.
+    fn place_in_space(&self, x: f64, y: f64, z: f64) -> pnm_core::space::Vec3 {
+        let p = pnm_core::space::Vec3::new(x, y, z);
+        if self.construction.is_sphere_space() {
+            Construction::sphere_space_kept(p, self.space_turn)
+        } else {
+            p
+        }
     }
 
     fn solid_edit<T>(

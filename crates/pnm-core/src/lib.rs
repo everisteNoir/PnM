@@ -18,6 +18,7 @@ pub mod export;
 mod export_curved;
 mod export_marks;
 pub mod expr;
+pub mod finite;
 pub mod gconstruct;
 pub mod geometry;
 pub mod graph_area;
@@ -44,6 +45,7 @@ mod pconstruct;
 pub mod pdf_font;
 pub mod picture;
 pub mod places;
+mod polyhedron;
 pub mod projective;
 mod quotient;
 mod region;
@@ -51,10 +53,12 @@ mod round_cone;
 mod scone;
 mod sconic;
 mod sconstruct;
+pub mod shape;
 pub mod solid;
 pub mod space;
 mod sparse;
 pub mod spherical;
+mod ssolid;
 pub mod style;
 mod surfaces;
 pub mod symmetry;
@@ -65,6 +69,7 @@ pub mod typeset;
 pub mod vecexpr;
 mod vectors;
 mod view;
+pub mod wheel;
 pub use bend::{Blockers, MIN_CURVATURE};
 pub use elliptic::{PEN_DOWN, PEN_UP, RING};
 pub use hsurface::{ball_skin, hyperbolic_boundary, Lift, Surface};
@@ -75,6 +80,7 @@ pub use history::{BendReport, History};
 pub use meet::Meeting;
 pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use nconstruct::Ruling;
+pub use ssolid::PLANE_FIGURE;
 pub use style::{Dash, Style, MAX_NAME_OFFSET, MAX_PARALLEL};
 
 use serde::{Deserialize, Serialize};
@@ -97,7 +103,7 @@ pub const MAX_TRANSFORM_PARAMETER: f64 = 1_000_000.0;
 /// Most steps in a presentation timeline.
 pub const MAX_TIMELINE_STEPS: usize = 2_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Vec2 {
     pub x: f64,
@@ -566,7 +572,8 @@ pub enum ObjectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
-    /// Among black holes only: one of the given mass at the free point `center`, which bends the plane.
+    /// Among black holes only: one of the given mass at the free point `center`, which bends the plane. In a plane of cosmic
+    /// strings it is one of those, and its mass the part of a full turn that is missing round it.
     Hole {
         center: ObjectId,
         mass: f64,
@@ -1428,7 +1435,12 @@ impl Construction {
         length: f64,
         degrees: f64,
     ) -> Result<ObjectId, GeometryError> {
-        let engines = self.is_hyperbolic() || self.is_spherical() || self.is_elliptic();
+        let engines = self.is_hyperbolic()
+            || self.is_spherical()
+            || self.is_elliptic()
+            || self.is_metric_plane()
+            || self.is_riemannian()
+            || self.glue().is_some();
         if self.is_curved() && !engines {
             return Err(GeometryError::InvalidProject(
                 "a point at a given distance is not supported in this geometry".into(),
@@ -1984,6 +1996,8 @@ impl Construction {
             self.elliptic_object_defined(id)
         } else if self.is_ck() {
             self.ck_object_defined(id)
+        } else if self.is_finite_plane() {
+            self.finite_object_defined(id)
         } else {
             self.conic_geometries().contains_key(&id)
         }
@@ -2207,7 +2221,13 @@ impl Construction {
         if self.is_projective() {
             return self.projective_conics();
         }
-        if self.is_ck() || self.is_metric_plane() || self.is_riemannian() || self.is_inversive() {
+        if self.is_ck()
+            || self.is_metric_plane()
+            || self.is_riemannian()
+            || self.is_inversive()
+            || self.is_polyhedral()
+            || self.is_finite_plane()
+        {
             return BTreeMap::new();
         }
         if self.is_minkowski() {
@@ -2568,6 +2588,8 @@ impl Construction {
             || self.is_metric_plane()
             || self.is_riemannian()
             || self.is_inversive()
+            || self.is_polyhedral()
+            || self.is_finite_plane()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -2897,6 +2919,15 @@ impl Construction {
     /// In a hyperbolic document, takes back the object just pushed if it has no geometry (a circle
     /// that would leave the disk, a polygon that crosses itself, an angle at a point at infinity).
     fn refuse_if_empty_in_hyperbolic(&mut self, id: ObjectId) -> Result<(), GeometryError> {
+        // Most kinds of objects have no meaning mod p, which is another thing than points that do not suit.
+        let unknown = |o: &GeometryObject| !Self::finite_kind_supported(&o.kind);
+        if self.is_finite_plane() && self.get(id).is_some_and(unknown) {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::Refused(
+                "this object has no meaning in a finite plane".into(),
+            ));
+        }
         if (self.is_curved() && !self.curved_object_defined(id))
             || (self.is_minkowski() && !self.minkowski_object_defined(id))
         {
@@ -3034,6 +3065,27 @@ impl Construction {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             if first == second || !self.inversive_curves_meet(first, second, index) {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if self.is_polyhedral() {
+            if usize::from(index) >= quotient::MOST_MEETINGS {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if first == second
+                || self.polyhedron_meetings(first, second).len() <= usize::from(index)
+            {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if self.is_finite_plane() {
+            // As many as two conics have, or a line or circle with anything but a conic.
+            if index > if conics { 3 } else { 1 } {
+                return Err(GeometryError::InvalidIntersectionIndex);
+            }
+            if usize::from(index) >= self.finite_meetings(first, second).len() {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -3400,6 +3452,8 @@ impl Construction {
             || self.is_metric_plane()
             || self.is_riemannian()
             || self.is_inversive()
+            || self.is_polyhedral()
+            || self.is_finite_plane()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3448,6 +3502,12 @@ impl Construction {
         }
         if self.is_inversive() {
             return self.inversive_positions(inversive::Mobius::IDENTITY);
+        }
+        if self.is_polyhedral() {
+            return self.polyhedron_positions();
+        }
+        if self.is_finite_plane() {
+            return self.finite_positions();
         }
         if self.is_metric_plane() {
             return self.metric_positions();
@@ -3673,6 +3733,8 @@ impl Construction {
             }
             geometry::GeometryFamily::Riemannian => self.validate_riemannian()?,
             geometry::GeometryFamily::Inversive => self.validate_inversive()?,
+            geometry::GeometryFamily::Polyhedral => self.validate_polyhedral()?,
+            geometry::GeometryFamily::Finite => self.validate_finite()?,
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,
@@ -4176,6 +4238,7 @@ impl Construction {
                     let most = match self.glue() {
                         _ if graph && near.is_none() => meet::MOST_MEETINGS as u8 - 1,
                         Some(_) => quotient::MOST_MEETINGS as u8 - 1,
+                        None if self.is_polyhedral() => quotient::MOST_MEETINGS as u8 - 1,
                         // As many as `add_intersection` offers.
                         None if conic_involved && (self.is_spherical() || self.is_elliptic()) => {
                             scone::MOST_MEETINGS as u8 - 1
@@ -4183,6 +4246,7 @@ impl Construction {
                         None if conic_involved && self.is_hyperbolic() => {
                             hconic::MOST_MEETINGS as u8 - 1
                         }
+                        None if self.is_riemannian() => gconstruct::MOST_MEETINGS as u8 - 1,
                         None if conic_involved || self.is_elliptic() || self.is_ck() => 3,
                         None => 1,
                     };
@@ -5427,6 +5491,7 @@ mod tests {
             F::KleinBottle,
             F::Riemannian,
             F::Inversive,
+            F::Polyhedral,
             F::Minkowski,
             F::CayleyKlein,
         ] {

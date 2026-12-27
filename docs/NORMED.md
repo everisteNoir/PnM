@@ -19,12 +19,34 @@ A norm is fixed by its **unit circle**, the points at distance 1 from the origin
 | **ℓp**, p = 2 | round circle | the Euclidean distance |
 | **ℓp**, p = ∞ | square | the Chebyshev distance `max(|Δx|, |Δy|)` |
 | **ℓp**, other p | rounded square | `(|Δx|^p + |Δy|^p)^(1/p)` |
-| **Hexagonal** | regular hexagon | the distance of a hexagonal grid; a Radon plane, where perpendicularity goes both ways |
-| **Drawn** | the selected polygon | mirrored through its centre, made convex, and scaled to the area of the round unit circle |
+| **Hexagonal** | regular hexagon, or the polygon you make of it | the distance of a hexagonal grid; a Radon plane, where perpendicularity goes both ways |
 
 In an ℓp plane the bottom panel has a **p** slider. Its marks are **1 taxicab**, **2 Euclid** and **∞ Chebyshev**. The slider is linear in 1/p, so ∞ sits at its right end. Circles change shape as it moves. As with the K and Time sliders, the lengths drawn keep their measures where the new norm allows it, and the points move as little as they must. One drag is one undo step.
 
-To draw your own unit circle, draw a polygon in the flat plane, select it by one of its sides, and choose **Drawn**. A triangle becomes a hexagon, since a unit circle must be symmetric. The result has at most 16 corners.
+**Shape it on the canvas.** With the Select tool in hand one circle is marked, about the selected point or the origin, of a size that is easy to reach round at any zoom. Its corners are faint dots that light up as the pointer comes near:
+
+- Drag a corner, and the one across from it follows, since a unit circle must be symmetric.
+- Pull out the middle of a side to make a corner there (and one across), up to 16.
+- Push a corner onto the line between its neighbours, and it is gone (down to four).
+- On an ℓp circle there is one dot, on the diagonal: dragged in or out it changes p.
+
+The shape stays convex. A corner that can go no further stops there and slides along the limit. Points keep their places while the circles, the distances and the grid change; one drag is one undo step, and a point, name or text that lies on a dot is taken before it. **Regular hexagon** in the panel goes back. (The p slider moves the points instead, to keep the lengths drawn.)
+
+### Wind
+
+Drag the **middle** of the marked circle off, and there is a wind that way. Distance is then the time of a journey at speed one through air that moves along evenly (Zermelo's problem): `t` is the least time with
+
+```
+‖(b − a) − t·w‖ = t
+```
+
+for the wind `w`. In a unit of time one gets anywhere in the unit ball carried off by `w`, so circles are still copies of one shape, but they are no longer centred on their centres, and from `a` to `b` and back again take different times. Over the round unit circle this is the metric of Randers.
+
+- The arrow is the wind. It is never stronger than 0.9 of the speed, so one gets on against it too. A unit circle that is made too small for its wind takes the wind down with it.
+- Lines stay straight, and midpoints, translations and dilations are the usual ones.
+- A **distance** counts from the first point to the second, a segment from its start to its end, and a circle from its centre outwards. Its dimension line has one arrow, and stands on the right of the way, so there and back can be seen side by side. (Funk's distance is drawn so too.)
+- The **perpendicular** is the quickest way from the point to the line, another direction from each side of it. The **bisector** holds the places reached at the same time from both points.
+- The p slider and **Regular hexagon** leave the wind; **Still air** in the panel lets it die down. While a point lies in the middle of the marked circle, the mark hangs below it.
 
 Between two unit circles that are not both of the ℓp kind, the plane goes through shapes that are a mean of the two (Minkowski's sum of the convex shapes, each scaled by its share), so every one on the way is a norm too. The lengths drawn are kept on the way as well.
 
@@ -42,7 +64,9 @@ Angles, rotations other than a half turn, reflections in a line, arcs, conics an
 
 ## Hilbert and Funk geometry
 
-Choose **Hilbert** under *More*. Only the inside of the **domain** is the geometry, and its edge is infinitely far away. The domains are a triangle, a square, a hexagon, or a convex polygon of the document (*Selected polygon*).
+Choose **Hilbert** under *More*. Only the inside of the **domain** is the geometry, and its edge is infinitely far away. The domains to choose from are a triangle, a square and a hexagon.
+
+**Shape it on the canvas** as a unit circle: drag a corner, pull out the middle of a side to make another (up to 16), push a corner onto the line between its neighbours to be rid of it (down to three). The domain stays convex, keeps some room inside, and reaches at most 4 units from the origin; **Fit** shows all of it. Choosing a domain from the row goes back to that one.
 
 For two points `a` and `b` inside, let the line through them leave the domain at `a⁻` beyond `a` and at `b⁺` beyond `b`. Then
 
@@ -65,9 +89,10 @@ Lines are the chords of the domain. A segment or ray must stay inside it. Points
 
 ## In the engine
 
-- `crates/pnm-core/src/norm.rs`: the norms, their unit circles, Birkhoff normals and bisectors, and the shapes between two of them.
+- `crates/pnm-core/src/norm.rs`: the norms, still or in a wind, their unit circles, Birkhoff normals and bisectors, and the shapes between two of them.
 - `crates/pnm-core/src/hilbert.rs`: domains, their distances and their grid.
 - `crates/pnm-core/src/nconstruct.rs`: constructions and measures in both, and the circles at equal steps.
+- `crates/pnm-core/src/shape.rs`: where a unit circle or a domain can be taken hold of, and what a drag makes of it: every condition on a corner is linear in its place, so the nearest allowed place is found exactly.
 
 In a `.pnm.json` document the geometry is stored as follows:
 
@@ -76,4 +101,4 @@ In a `.pnm.json` document the geometry is stored as follows:
 "geometry": { "family": "hilbert", "model": "hilbert_domain", "domain": { "kind": "hexagon", "funk": true } }
 ```
 
-`q = 1/p` runs from 1 (taxicab) to 0 (Chebyshev, left out of the file). A drawn norm or domain lists its `corners`.
+`q = 1/p` runs from 1 (taxicab) to 0 (Chebyshev, left out of the file). A `gauge` in a wind has `"wind": { "x": 0.5, "y": 0 }` as well. A norm or domain shaped by hand is a `"polygon"` and lists its `corners`; files with a *Drawn* unit circle or a *Selected polygon*, which earlier versions had, open as such.

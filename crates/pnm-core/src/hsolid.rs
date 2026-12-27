@@ -314,7 +314,7 @@ enum HValue {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Part {
+pub(crate) enum Part {
     Circle,
     Arc,
     /// An arc with its two radii, filled.
@@ -409,6 +409,16 @@ fn beside(u: Vec3, n: Vec3) -> Option<Vec3> {
     (rest.length() > RELATIVE_TOLERANCE.sqrt()).then(|| rest.normalized())?
 }
 
+/// The corners of the faces of a cube, where corner `i` is on the far side along each axis whose bit it has.
+pub(crate) const CUBE_FACES: [[usize; 4]; 6] = [
+    [0, 2, 6, 4],
+    [1, 5, 7, 3],
+    [0, 4, 5, 1],
+    [2, 3, 7, 6],
+    [0, 1, 3, 2],
+    [4, 6, 7, 5],
+];
+
 /// The cube of hyperbolic space on the edge `a b` that stands on the plane `a b c`, on the side of `c`: all edges are as
 /// long and all angles between faces are equal, and smaller than 90°.
 fn cube(a: Vec3, b: Vec3, c: Vec3) -> Option<HValue> {
@@ -442,53 +452,48 @@ fn cube(a: Vec3, b: Vec3, c: Vec3) -> Option<HValue> {
             x.scale(sign(0)).add(y.scale(sign(1))).add(z.scale(sign(2))),
         )
     };
-    const FACES: [[usize; 4]; 6] = [
-        [0, 2, 6, 4],
-        [1, 5, 7, 3],
-        [0, 4, 5, 1],
-        [2, 3, 7, 6],
-        [0, 1, 3, 2],
-        [4, 6, 7, 5],
-    ];
-    let faces = FACES.map(|face| face.map(corner).to_vec()).to_vec();
+    let faces = CUBE_FACES.map(|face| face.map(corner).to_vec()).to_vec();
     Some(body(faces, middle))
 }
 
-/// The volume between `peak` and the flat triangle `a b c`, negative where they are seen the other way round.
+/// The volume between a point and the flat triangle with these corners, negative where they are seen the other way round.
+/// They are where they are seen from the point on the picture on which lines are straight: with `sign` 1 the Klein model of
+/// hyperbolic space, with -1 the gnomonic one of spherical space.
 ///
-/// With `peak` in the middle of the ball it is `∫ r² dr / (1 - r²)²` along each ray of the Klein model, over the triangle.
-/// Both that and the way out from the foot of `peak` in the plane of the triangle have closed forms, which leaves a smooth
-/// integral along each side: of the slope of `atanh(r) / r`, as it depends on `r²`, between the foot and the side.
-fn wedge(peak: Vec3, corners: [Vec3; 3]) -> f64 {
+/// It is `∫ r² dr / (1 - sign r²)²` along each ray, over the triangle. Both that and the way out from the foot of the point in
+/// the plane of the triangle have closed forms, which leaves a smooth integral along each side: of the slope of
+/// `atanh(r) / r` or `atan(r) / r`, as it depends on `sign r²`, between the foot and the side.
+pub(crate) fn wedge(corners: [Vec3; 3], sign: f64) -> f64 {
+    let height = |w: f64| {
+        let r = w.abs().sqrt();
+        if w > 0.0 {
+            r.atanh() / r
+        } else if w < 0.0 {
+            r.atan() / r
+        } else {
+            1.0
+        }
+    };
     let slope = |w: f64| {
-        if w < 1.0e-2 {
+        if w.abs() < 1.0e-2 {
             // The closed form loses its digits there.
             (0..9).rev().fold(0.0, |sum, n| {
                 sum * w + f64::from(n + 1) / f64::from(2 * n + 3)
             })
         } else {
-            let r = w.sqrt();
-            (1.0 / (1.0 - w) - r.atanh() / r) / (2.0 * w)
+            (1.0 / (1.0 - w) - height(w)) / (2.0 * w)
         }
     };
-    let height = |w: f64| {
-        if w > 0.0 {
-            w.sqrt().atanh() / w.sqrt()
-        } else {
-            1.0
-        }
-    };
-    let corners = corners.map(|p| to_klein(add(peak.scale(-1.0), p)));
     let [a, b, c] = corners;
     let Some(normal) = b.sub(a).cross(c.sub(a)).normalized() else {
         return 0.0;
     };
     let up = normal.dot(a);
-    let low = up * up;
+    let low = sign * up * up;
     let foot = normal.scale(up);
     let between = |out: Vec3| {
-        let w = out.dot(out);
-        if w < 1.0e-4 * (1.0 - low) {
+        let w = sign * out.dot(out);
+        if w.abs() < 1.0e-4 * (1.0 - low) {
             slope(low + w / 2.0)
         } else {
             (height(low + w) - height(low)) / w
@@ -546,9 +551,10 @@ fn body(mut faces: Vec<Vec<Vec3>>, middle: Vec3) -> HValue {
 
 /// The volume of a solid with these faces, whose corners go the same way round, counted from a place near it.
 fn volume(faces: &[Vec<Vec3>], from: Vec3) -> f64 {
+    let seen = |p: Vec3| to_klein(add(from.scale(-1.0), p));
     let sides = |f: &Vec<Vec3>| -> f64 {
         (1..f.len() - 1)
-            .map(|i| wedge(from, [f[0], f[i], f[i + 1]]))
+            .map(|i| wedge([f[0], f[i], f[i + 1]].map(seen), 1.0))
             .sum()
     };
     faces.iter().map(sides).sum::<f64>().abs()
@@ -1142,7 +1148,7 @@ fn worked_out(kind: &SolidKind, at: &HashMap<SolidId, HValue>, scale: f64) -> Op
     }
 }
 
-fn item(solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
+pub(crate) fn item(solid: &Solid, kind: ItemKind, opacity: f64) -> Item {
     Item {
         id: Some(solid.id),
         label: solid.label.clone(),

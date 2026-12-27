@@ -16,6 +16,9 @@ if (asked.ground) {
 }
 // Set before the first paint so the Manim theme does not flash the Space one.
 loadTheme(asked.theme ?? (embedded ? 'space' : null));
+// The browser paints the loading circle without waiting for the style sheet (`circleFirst` in vite.config.ts), and WebKit would start the app without it too.
+const sheet = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]');
+if (sheet && !sheet.sheet) await new Promise((done) => { sheet.onload = sheet.onerror = done; });
 const app = mount(App, {
   target: document.getElementById('app')!,
 });

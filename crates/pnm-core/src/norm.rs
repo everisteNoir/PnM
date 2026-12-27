@@ -8,12 +8,19 @@
 //! perpendicularity, which is taken in the sense of Birkhoff: the foot of the perpendicular from a point to a
 //! line is the nearest point of the line to it. A perpendicular bisector is in general not straight, and where
 //! the unit ball has an edge it can be a whole region; the curve drawn then runs through the middle of it.
+//!
+//! With a **wind** the distance is the time a journey takes at speed one in air that moves along evenly (Zermelo's
+//! problem): in a unit of time one gets anywhere in the unit ball carried off by the wind. That is the unit ball then, no
+//! longer symmetric, and neither is the distance, but all the rest holds with it, the triangle inequality too. A
+//! perpendicular is the quickest way to a line, and a bisector the places reached at the same time from two points.
 
-use crate::Vec2;
+use crate::{Vec2, RELATIVE_TOLERANCE};
 use std::f64::consts::{FRAC_PI_3, PI, TAU};
 
 /// The most corners a polygonal unit ball keeps.
 pub const MAX_CORNERS: usize = 16;
+/// The strongest wind, as a share of the speed of the one who travels: against it one still gets on.
+pub const STRONGEST_WIND: f64 = 0.9;
 
 /// A norm of the plane.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,9 +28,14 @@ pub enum Gauge {
     /// `(|x|^p + |y|^p)^(1/p)`, held as `q = 1/p` in `[0, 1]`: `q = 1` is the taxicab norm, `q = ½` the
     /// Euclidean one, `q = 0` the Chebyshev norm (`p = ∞`).
     Lp(f64),
-    /// The norm whose unit ball is this convex polygon, symmetric about the origin, anticlockwise.
+    /// ℓp, by its `q`, in a wind.
+    Drift(f64, Vec2),
+    /// The norm whose unit ball is this convex polygon, anticlockwise; symmetric about the origin unless there is a wind.
     Polygon(Vec<Vec2>),
 }
+
+/// The most steps of a search that comes near quickly.
+const STEPS: usize = 64;
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
     a.x * b.y - a.y * b.x
@@ -67,6 +79,18 @@ impl Gauge {
         Some(Self::Polygon(hull.into_iter().map(|c| c * scale).collect()))
     }
 
+    /// This norm in the given wind on top of the one it has.
+    pub fn in_wind(self, wind: Vec2) -> Self {
+        match self {
+            still if wind == Vec2::ZERO => still,
+            Self::Lp(q) => Self::Drift(q, wind),
+            Self::Drift(q, there) => Self::Drift(q, there + wind),
+            Self::Polygon(corners) => {
+                Self::Polygon(corners.into_iter().map(|c| c + wind).collect())
+            }
+        }
+    }
+
     /// The norm a share of the way from this one to another.
     pub fn towards(&self, other: &Self, share: f64) -> Self {
         if self == other {
@@ -95,6 +119,22 @@ impl Gauge {
                 let p = 1.0 / q;
                 m * ((x / m).powf(p) + (y / m).powf(p)).powf(*q)
             }
+            Self::Drift(q, wind) => {
+                // After the time t the air has moved by t·wind, and v is reached when what is left of it is t long.
+                let still = Self::Lp(*q);
+                let mut t = 0.0;
+                for _ in 0..STEPS {
+                    let rest = v - *wind * t;
+                    let left = still.norm(rest) - t;
+                    // What is left falls ever less steeply, so each step stops short of the place, and the last is on it.
+                    let step = left / (1.0 + still.slope(rest, *wind));
+                    t += step;
+                    if step.is_nan() || step <= RELATIVE_TOLERANCE * t {
+                        break;
+                    }
+                }
+                t
+            }
             Self::Polygon(corners) => {
                 // The gauge of a convex body containing the origin: the largest of the supporting functionals.
                 let mut best = 0.0f64;
@@ -108,6 +148,27 @@ impl Gauge {
                 best
             }
         }
+    }
+
+    /// How fast the ℓp length of `v` grows on the way in the direction `along`.
+    fn slope(&self, v: Vec2, along: Vec2) -> f64 {
+        let Self::Lp(q) = self else { return 0.0 };
+        let (x, y) = (v.x.abs(), v.y.abs());
+        let m = x.max(y);
+        if m == 0.0 {
+            return 0.0;
+        }
+        let part = |c: f64| {
+            if *q <= 0.0 {
+                f64::from(u8::from(c == m))
+            } else {
+                (c / m).powf(1.0 / q - 1.0)
+            }
+        };
+        let (px, py) = (part(x), part(y));
+        // The gradient, scaled so that along `v` itself the length grows by the length of `v`.
+        let size = self.norm(v) / (px * x + py * y);
+        size * (px * v.x.signum() * along.x + py * v.y.signum() * along.y)
     }
 
     /// The distance from `a` to `b`.
@@ -125,6 +186,11 @@ impl Gauge {
     /// points as keep it within `tolerance_px` when its radius is drawn `radius_px` long.
     pub fn outline(&self, radius_px: f64, tolerance_px: f64) -> Vec<Vec2> {
         match self {
+            Self::Drift(q, wind) => Self::Lp(*q)
+                .outline(radius_px, tolerance_px)
+                .into_iter()
+                .map(|p| p + *wind)
+                .collect(),
             Self::Polygon(corners) => {
                 let mut out = corners.clone();
                 out.push(corners[0]);
@@ -163,6 +229,7 @@ impl Gauge {
         }
         let nu = nu * (1.0 / size);
         let n = match self {
+            Self::Drift(q, wind) => Self::Lp(*q).birkhoff_normal(d)? + *wind,
             Self::Lp(q) => {
                 // The gradient of the dual norm: `x_i = sign(ν_i) |ν_i|^(1/(p−1))`, scaled so the largest is one.
                 let m = nu.x.abs().max(nu.y.abs());
@@ -199,6 +266,16 @@ impl Gauge {
         (length > 0.0 && length.is_finite()).then(|| n * (1.0 / length))
     }
 
+    /// The direction of the quickest way to a line of direction `d` from a place on the left of it, or on the right; turned
+    /// so that it points to the left either way. Without a wind the two are one.
+    pub fn way_across(&self, d: Vec2, from_left: bool) -> Option<Vec2> {
+        if from_left {
+            Some(self.birkhoff_normal(d * -1.0)? * -1.0)
+        } else {
+            self.birkhoff_normal(d)
+        }
+    }
+
     /// The perpendicular bisector of `a` and `b`, the points as far from both, as a polyline: one point on each
     /// line parallel to `ab` that is `offsets` (in units of `|ab|`, signed, in order) to the side of the
     /// midpoint. Along every such line the difference of the two distances only grows, so each meets the
@@ -216,7 +293,7 @@ impl Gauge {
         let gap = |x: Vec2| self.distance(a, x) - self.distance(b, x);
         let (mut out, span) = (
             Vec::with_capacity(offsets.len()),
-            reach * 4.0 * self.reach(),
+            reach * 4.0 * self.reach() / self.least_reach(),
         );
         for s in offsets {
             let base = middle + side * (s * length);
@@ -265,7 +342,26 @@ impl Gauge {
     pub fn reach(&self) -> f64 {
         match self {
             Self::Lp(q) => 2f64.powf(0.5 - q.min(0.5)).max(1.0),
+            Self::Drift(q, wind) => Self::Lp(*q).reach() + wind.length(),
             Self::Polygon(corners) => corners.iter().map(|c| c.length()).fold(0.0, f64::max),
+        }
+    }
+
+    /// The least Euclidean distance from the origin to the unit ball, or a little less.
+    fn least_reach(&self) -> f64 {
+        match self {
+            Self::Lp(q) => 2f64.powf(0.5 - q.max(0.5)).min(1.0),
+            // No way takes longer than the one straight against the wind.
+            Self::Drift(q, wind) => {
+                let still = Self::Lp(*q);
+                still.least_reach() * (1.0 - still.norm(*wind))
+            }
+            Self::Polygon(corners) => (0..corners.len())
+                .map(|i| {
+                    let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+                    cross(a, b) / (b - a).length()
+                })
+                .fold(f64::INFINITY, f64::min),
         }
     }
 }
@@ -439,6 +535,94 @@ mod tests {
             assert_eq!(curve.len(), 41);
             for p in curve {
                 assert!((g.distance(a, p) - g.distance(b, p)).abs() < 1e-6, "{g:?}");
+            }
+        }
+    }
+
+    /// The gauges above, each in winds from every side, some of them strong.
+    fn windy() -> Vec<(Gauge, Vec2, Gauge)> {
+        let mut out = Vec::new();
+        for (i, still) in gauges().into_iter().enumerate() {
+            for (k, strength) in [0.0, 0.3, 0.75, STRONGEST_WIND].into_iter().enumerate() {
+                let u = still.ray(1.3 * i as f64 + 0.7 * k as f64);
+                let wind = u * strength;
+                out.push((still.clone(), wind, still.clone().in_wind(wind)));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn in_a_wind_the_distance_is_the_time_of_the_journey() {
+        let places: Vec<Vec2> = (0..40)
+            .map(f64::from)
+            .map(|i| {
+                Vec2::new(
+                    (i * 1.7).sin() * (1.0 + i),
+                    (i * 2.3 + 0.4).cos() * (1.0 + 0.5 * i),
+                )
+            })
+            .collect();
+        for (still, wind, gauge) in windy() {
+            for (i, v) in places.iter().enumerate() {
+                let t = gauge.norm(*v);
+                // In that time the traveller has gone t in the air, and the air t·wind.
+                let own = still.norm(*v - wind * t);
+                assert!((own - t).abs() < 1e-9 * t, "{gauge:?} {v:?}: {own} in {t}");
+                if wind == Vec2::ZERO {
+                    assert_eq!(t, still.norm(*v));
+                }
+                let w = places[(i * 7 + 3) % places.len()];
+                assert!(gauge.norm(*v + w) <= (t + gauge.norm(w)) * (1.0 + 1e-9));
+                assert!((gauge.norm(*v * 3.5) - 3.5 * t).abs() < 1e-9 * t);
+            }
+            for p in gauge.outline(200.0, 0.1) {
+                assert!((gauge.norm(p) - 1.0).abs() < 1e-9);
+                assert!(p.length() >= gauge.least_reach() * (1.0 - 1e-9));
+                assert!(p.length() <= gauge.reach() * (1.0 + 1e-9));
+            }
+        }
+        // Over the round unit circle it is the metric of Randers.
+        let w = Vec2::new(0.5, -0.4);
+        let round = Gauge::Lp(0.5).in_wind(w);
+        for v in places {
+            let (along, rest) = (dot(w, v), 1.0 - dot(w, w));
+            let randers = ((along * along + rest * dot(v, v)).sqrt() - along) / rest;
+            assert!((round.norm(v) - randers).abs() < 1e-9 * randers);
+        }
+    }
+
+    #[test]
+    fn in_a_wind_a_perpendicular_is_the_quickest_way_and_a_bisector_is_reached_at_once() {
+        let d = Vec2::new(2.0, 0.7);
+        for (_, _, gauge) in windy() {
+            for from_left in [false, true] {
+                let up = gauge.way_across(d, from_left).unwrap();
+                assert!(cross(d, up) > 0.0);
+                // From a place beside the line through the origin.
+                let p = Vec2::new(-0.35, 1.0) * if from_left { 3.0 } else { -3.0 };
+                let s = cross(p, d) / cross(d, up);
+                let foot = p + up * s;
+                assert!(cross(foot, d).abs() < 1e-9);
+                let quickest = gauge.distance(p, foot);
+                for k in -60..=60 {
+                    let other = foot + d * (f64::from(k) * 0.1);
+                    assert!(
+                        gauge.distance(p, other) >= quickest * (1.0 - 1e-9),
+                        "{gauge:?}"
+                    );
+                }
+            }
+            let (a, b) = (Vec2::new(-1.0, 0.4), Vec2::new(0.8, -0.2));
+            let offsets: Vec<f64> = (-20..=20).map(|k| f64::from(k) * 1.7).collect();
+            let curve = gauge.bisector(a, b, &offsets);
+            assert_eq!(curve.len(), offsets.len());
+            for x in curve {
+                let (from_a, from_b) = (gauge.distance(a, x), gauge.distance(b, x));
+                assert!(
+                    (from_a - from_b).abs() < 1e-7 * from_a,
+                    "{gauge:?} at {x:?}"
+                );
             }
         }
     }

@@ -7,6 +7,8 @@ export interface Example {
   blurb: string;
   /** Which view it opens in, shown on its card. */
   kind: '2D' | '3D';
+  /** Of a projective figure: opened with its dual beside it. */
+  dual?: true;
   build: (engine: PnmEngine) => void;
 }
 
@@ -146,6 +148,25 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'wind',
+    title: 'There and back in a wind',
+    blurb: 'The way against the wind takes longer than the way with it, and the places reached in the same time make circles that are carried off. Drag the middle of the marked circle to turn the wind.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('normed');
+      engine.set_gauge('lp', .5, 1);
+      engine.drag_shape(engine.shape_handles(0, 0, 1).length / 3 - 1, 0, 0, 1, .5, 0);
+      const [a, b] = [engine.add_point(-3, 0), engine.add_point(3, 0)];
+      const circles = [1, 2, 3].map((time) => engine.add_circle_radius(a, time));
+      const [there, back] = [engine.add_measure('distance', [a, b]), engine.add_measure('distance', [b, a])];
+      steps(engine, [
+        { action: 'draw', targets: circles, duration_ms: 2400, caption: 'Where one gets to in 1, 2 and 3 units of time' },
+        { action: 'indicate', targets: [there], duration_ms: 1300, caption: 'With the wind: speed 1.5' },
+        { action: 'indicate', targets: [back], duration_ms: 1300, caption: 'Against it: speed 0.5, three times as long' },
+      ]);
+    },
+  },
+  {
     id: 'lensing',
     title: 'Light past a black hole',
     blurb: 'A fan of light meets a hole: some rays are swallowed, some go round it, the rest are bent. Drag the hole, or make it heavier with the mass slider.',
@@ -175,6 +196,57 @@ export const EXAMPLES: readonly Example[] = [
         { action: 'draw', targets: [hole], duration_ms: 1200, caption: 'A black hole' },
         { action: 'draw', targets: [triangle], duration_ms: 2600, caption: 'The quickest ways between three points round it' },
         { action: 'indicate', targets: angles, duration_ms: 1500, caption: 'The curvature inside takes most of the 180° away' },
+      ]);
+    },
+  },
+  {
+    id: 'string-light',
+    title: 'Seen twice: a cosmic string',
+    blurb: 'The plane is flat, but 60° are missing round the string. Light that goes by on both sides crosses behind it, so whoever stands there sees every star twice. Drag the string through the light.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('strings', 0, false);
+      const string = engine.add_hole(engine.add_point(-1, 0), 1 / 6);
+      const fan = engine.add_beam(engine.add_point(-6.5, 0), engine.add_point(-3.5, .04));
+      steps(engine, [
+        { action: 'draw', targets: [string], duration_ms: 1300, caption: 'Round this string 60° are missing' },
+        { action: 'draw', targets: [fan], duration_ms: 3600, caption: 'Both halves of the light go straight on, and cross' },
+      ]);
+    },
+  },
+  {
+    id: 'string-triangle',
+    title: 'A triangle round a cosmic string',
+    blurb: 'All its sides are straight and nothing inside is curved, but its angles add up to 180° and what is missing round the string. Drag a corner until the string is outside.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('strings', 0, false);
+      const string = engine.add_hole(engine.add_point(0, 0), .125);
+      const [a, b, c] = [engine.add_point(-3.4, -2), engine.add_point(3.4, -2), engine.add_point(0, 3.2)];
+      const triangle = engine.add_polygon([a, b, c]);
+      const angles = [engine.add_angle(b, a, c, true), engine.add_angle(c, b, a, true), engine.add_angle(a, c, b, true)];
+      steps(engine, [
+        { action: 'draw', targets: [string], duration_ms: 1200, caption: 'Round this string 45° are missing' },
+        { action: 'draw', targets: [triangle], duration_ms: 2600, caption: 'Three straight sides round it' },
+        { action: 'indicate', targets: angles, duration_ms: 1500, caption: '225° in all: 180° and the 45° of the string' },
+      ]);
+    },
+  },
+  {
+    id: 'hill',
+    title: 'On the potter’s wheel: a hill is a lens',
+    blurb: 'Light that starts side by side comes together again behind the round hill, without being bent anywhere: every ray goes straight on. Drag the dots on the outline and watch, then press 3D.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('riemannian');
+      engine.enter_surface('wheel', 1, false);
+      engine.set_outline('bell');
+      const fan = engine.add_beam(engine.add_point(-6, 0), engine.add_point(-3, 0)), meeting = engine.add_point(1.57, 0);
+      steps(engine, [
+        { action: 'draw', targets: [fan], duration_ms: 4200, caption: 'Over the hill light comes together again' },
+        { action: 'indicate', targets: [meeting], duration_ms: 1200, caption: 'Nearly all of it meets in one place' },
       ]);
     },
   },
@@ -214,6 +286,98 @@ export const EXAMPLES: readonly Example[] = [
         { action: 'indicate', targets: wide, duration_ms: 1300, caption: 'The angles add up to 257°' },
         { action: 'draw', targets: [inner], duration_ms: 1600, caption: 'On the inside it is curved like a saddle' },
         { action: 'indicate', targets: narrow, duration_ms: 1300, caption: 'Here they stay under 180°' },
+      ]);
+    },
+  },
+  {
+    id: 'spider',
+    title: 'The spider and the fly',
+    blurb: 'A riddle of Dudeney’s: a room is 30 feet long, 12 wide and 12 high. The spider sits on one end wall, a foot below the ceiling, the fly on the other, a foot above the floor. The shortest way is not 42 feet but 40, over five of the six sides. Press 3D to fold the room, and drag the fly.',
+    kind: '2D',
+    build: (engine) => {
+      engine.enter_polyhedron('box', [6, 2.4, 2.4], false);
+      const [spider, fly] = [engine.add_point(-5.2, 0), engine.add_point(3.2, 0)];
+      const way = engine.add_segment(spider, fly);
+      engine.set_label(spider, 'spider');
+      engine.set_label(fly, 'fly');
+      steps(engine, [
+        { action: 'draw', targets: [way], duration_ms: 3200, caption: 'Straight over five walls: 40 feet' },
+      ]);
+    },
+  },
+  {
+    id: 'corner',
+    title: 'Three right angles at a corner',
+    blurb: 'All sides are the straightest there are, and yet this triangle has three right angles: the corner of the box inside it has a quarter of the full turn too little. Drag a point until the corner is outside, and it is 180° again.',
+    kind: '2D',
+    build: (engine) => {
+      engine.enter_polyhedron('box', [], false);
+      const corners = [engine.add_point(1, .5), engine.add_point(3, .5), engine.add_point(1, 2.5)];
+      const next = (i: number) => corners[i % 3];
+      const sides = corners.map((_, i) => engine.add_segment(next(i), next(i + 1)));
+      const angles = corners.map((_, i) => engine.add_angle(next(i + 1), next(i), next(i + 2), true));
+      steps(engine, [
+        { action: 'draw', targets: sides, duration_ms: 2600, caption: 'Round a corner of the box, on three of its sides' },
+        { action: 'indicate', targets: angles, duration_ms: 1500, caption: '270°: 180° and the 90° that are missing at the corner' },
+      ]);
+    },
+  },
+  {
+    id: 'dual',
+    title: 'Points and lines change places',
+    blurb: 'Every point has a rose line, and every line a rose point. Three points on one line give three lines through one point, and five points of a conic five lines that touch another. Drag the points, then press 3D.',
+    kind: '2D',
+    dual: true,
+    build: (engine) => {
+      engine.new_document('projective');
+      engine.set_model('projective_homogeneous');
+      const five = [[-1.6, .3], [1.5, .7], [.4, 1.3], [-.9, -1.1], [1.1, -.9]].map(([x, y]) => engine.add_point(x, y));
+      const conic = engine.add_conic_five(five), line = engine.add_line(five[0], five[1]), third = engine.add_point_on(line, 3.2, .92);
+      steps(engine, [
+        { action: 'draw', targets: [line, third], duration_ms: 1600, caption: 'Three points on a line, three lines through a point' },
+        { action: 'draw', targets: [conic], duration_ms: 2400, caption: 'Points of a conic, lines that touch a conic' },
+      ]);
+    },
+  },
+  {
+    id: 'parallels',
+    title: 'Seven lines, every point once',
+    blurb: 'A plane of only 49 points. The seven lines are parallel, one color each: no two share a point, and together they have them all. Drag the point marked “way” to turn them, slide p for another plane, or press 3D.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('finite');
+      const [middle, way] = [engine.add_point(0, 0), engine.add_point(2, 1)];
+      engine.set_label(way, 'way');
+      const first = engine.add_line(middle, way);
+      const through = [-3, -2, -1, 1, 2, 3].map((y) => engine.add_point(0, y));
+      const others = through.map((point) => engine.add_parallel(point, first));
+      for (const point of through) engine.set_hidden(point, true);
+      const lines = [...others.slice(0, 3), first, ...others.slice(3)];
+      ['#f2b25e', '#f07a8c', '#c58bf2', '#7aa2ff', '#5fd0e6', '#6fd39a', '#d8e06a'].forEach((color, i) => engine.set_style([lines[i]], JSON.stringify({ color })));
+      steps(engine, [
+        { action: 'draw', targets: [first], duration_ms: 2600, caption: 'A line leaves the square and comes back on the other side' },
+        { action: 'draw', targets: others, duration_ms: 3200, caption: 'Seven of them have every point once' },
+      ]);
+    },
+  },
+  {
+    id: 'heights',
+    title: 'Three heights among 121 points',
+    blurb: 'There are no lengths and no angles in this plane, and yet the three heights of a triangle meet in one point, H. The proof only adds and multiplies, and that can be done mod 11 as well. Drag a corner, or slide p.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('finite');
+      engine.set_modulus(11);
+      const corners = [[-2, -3], [3, -1], [1, 3]].map(([x, y]) => engine.add_point(x, y));
+      corners.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      const sides = corners.map((_, i) => engine.add_line(corners[(i + 1) % 3], corners[(i + 2) % 3]));
+      const heights = corners.map((corner, i) => engine.add_perpendicular(corner, sides[i]));
+      const meet = engine.add_intersection(heights[0], heights[1], 0);
+      engine.set_label(meet, 'H');
+      steps(engine, [
+        { action: 'draw', targets: sides, duration_ms: 2600, caption: 'The three sides' },
+        { action: 'draw', targets: heights, duration_ms: 2600, caption: 'The three heights' },
+        { action: 'indicate', targets: [meet], duration_ms: 1300, caption: 'One point on all three' },
       ]);
     },
   },
@@ -282,6 +446,24 @@ export const EXAMPLES: readonly Example[] = [
       steps(engine, [
         { action: 'draw', targets: [leaf], duration_ms: 1800, caption: 'Twelve pentagons, three at each corner' },
         { action: 'draw', targets: [ring], duration_ms: 1800, caption: '120 tiles, and a copy in each' },
+      ]);
+    },
+  },
+  {
+    id: 'three-sphere',
+    title: 'Four corners, all of them right',
+    blurb: 'A tetrahedron of spherical space with edges a quarter of the way round. All the angles of its faces are right ones, and so are those between them. Sixteen of these fill the whole space, 2π². Move Turn to see it from the far side.',
+    kind: '3D',
+    build: (engine) => {
+      engine.new_document('spherical');
+      engine.set_sphere_space(true, false);
+      const add = (type: string, data: object) => engine.add_solid(JSON.stringify({ type, data }));
+      const [o, a, b, c] = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]].map(([x, y, z]) => engine.add_solid_point(x, y, z));
+      const solid = add('pyramid', { base: [o, a, b], apex: c });
+      for (const targets of [[a, o, b], [o, a, b], [a, b, o], [a, c, b]]) add('measure', { quantity: 'angle', targets });
+      add('measure', { quantity: 'volume', targets: [solid] });
+      steps(engine, [
+        { action: 'orbit', orbit: { yaw: 0.9 + Math.PI * 2, pitch: 0.45, zoom: 1 }, easing: 'linear', duration_ms: 9000, caption: 'Every edge is a quarter of a line, every angle is 90°' },
       ]);
     },
   },

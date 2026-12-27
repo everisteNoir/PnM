@@ -941,8 +941,10 @@ impl Construction {
                 };
                 heading_towards(v, w)?
             }
+            GeometryFamily::Riemannian => self.riemann_heading(centre, position)?,
             _ => {
-                let way = position - centre;
+                // On a glued surface by the short way.
+                let way = self.glue().map_or(position, |g| g.lift(position, centre)) - centre;
                 if way.length() <= RELATIVE_TOLERANCE {
                     return None;
                 }
@@ -968,6 +970,8 @@ impl Construction {
             || self.is_metric_plane()
             || self.is_riemannian()
             || self.is_inversive()
+            || self.is_polyhedral()
+            || self.is_finite_plane()
             || self.glue().is_some()
     }
 
@@ -1035,8 +1039,14 @@ impl Construction {
         {
             return unsupported("some of these constraints");
         }
-        if !self.space.is_empty() || !self.solids.is_empty() {
-            return unsupported("3D objects");
+        let supported =
+            |s: &crate::solid::Solid| self.is_sphere_space() && crate::ssolid::supports(&s.kind);
+        if !self.space.is_empty() || !self.solids.iter().all(supported) {
+            return unsupported(if self.is_sphere_space() {
+                "some of these 3D objects"
+            } else {
+                "3D objects"
+            });
         }
         for object in &self.objects {
             if !Self::spherical_kind_supported(&object.kind) {
@@ -1476,7 +1486,8 @@ impl Construction {
                 Quantity::Slope
                 | Quantity::CrossRatio
                 | Quantity::ParallelAngle
-                | Quantity::Dot => (None, None),
+                | Quantity::Dot
+                | Quantity::Quadrance => (None, None),
             };
             // The number is written on its dimension line when it has one.
             let anchor = dimension
@@ -1495,7 +1506,8 @@ impl Construction {
 
     /// The parameters a point sweeps going once along the curve `id` of a curved document.
     pub(crate) fn curved_parameter_range(&self, id: ObjectId) -> Option<(f64, f64)> {
-        if self.is_projective() {
+        // No point runs along a line of these.
+        if self.is_projective() || self.is_finite_plane() {
             return None;
         }
         if self.glue().is_some() {
@@ -1515,6 +1527,9 @@ impl Construction {
         }
         if self.is_inversive() {
             return self.inversive_parameter_range(id);
+        }
+        if self.is_polyhedral() {
+            return self.polyhedron_parameter_range(id);
         }
         if self.is_metric_plane() {
             return self.metric_parameter_range(id);
@@ -1554,6 +1569,10 @@ impl Construction {
             self.riemann_curve_defined(id)
         } else if self.is_inversive() {
             self.inversive_curve_defined(id)
+        } else if self.is_polyhedral() {
+            self.polyhedron_curve_defined(id)
+        } else if self.is_finite_plane() {
+            self.finite_curve_defined(id)
         } else if self.is_spherical() {
             self.spherical_curve_defined(id)
         } else {
@@ -1578,6 +1597,10 @@ impl Construction {
             self.riemann_object_defined(id)
         } else if self.is_inversive() {
             self.inversive_object_defined(id)
+        } else if self.is_polyhedral() {
+            self.polyhedron_object_defined(id)
+        } else if self.is_finite_plane() {
+            self.finite_object_defined(id)
         } else if self.is_spherical() {
             self.spherical_object_defined(id)
         } else {
@@ -1602,6 +1625,10 @@ impl Construction {
             self.riemann_project(curve, near)
         } else if self.is_inversive() {
             self.inversive_project(curve, near)
+        } else if self.is_polyhedral() {
+            self.polyhedron_project(curve, near)
+        } else if self.is_finite_plane() {
+            None
         } else if self.is_spherical() {
             self.spherical_project(curve, near)
         } else {

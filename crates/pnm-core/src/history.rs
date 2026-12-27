@@ -7,7 +7,7 @@
 //! not with the size of the document.
 
 use crate::bend::{is_flat_variant, settle_curvature, Blockers, LengthPlan, MIN_CURVATURE};
-use crate::geometry::{GeometryFamily, Passing};
+use crate::geometry::{GaugeConfig, GeometryFamily, Passing};
 use crate::{
     Constraint, Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Parameter, Vec2,
 };
@@ -554,6 +554,10 @@ impl History {
                 }
             }
         }
+        // In a finite plane a small move is none.
+        if construction.is_finite_plane() && construction.point_position(id) == Some(from) {
+            return Ok(());
+        }
         self.push(Operation::Move {
             id,
             from,
@@ -846,11 +850,30 @@ impl History {
     }
 
     /// Gives a normed plane another norm, or that `share` of the way to it, keeping the lengths drawn where it can; one drag
-    /// of the p slider or one such way (see `begin_action`) is one undo step. Returns how many lengths could not be kept.
+    /// of the p slider or one such way (see `begin_action`) is one undo step. The wind stays, as far as the new unit circle
+    /// has room for it. Returns how many lengths could not be kept.
     pub fn set_gauge(
         &mut self,
         construction: &mut Construction,
-        gauge: crate::geometry::GaugeConfig,
+        gauge: GaugeConfig,
+        share: f64,
+    ) -> Result<usize, GeometryError> {
+        self.regauge(construction, |had| gauge.in_wind(had.wind), share)
+    }
+
+    /// Lets the wind of a normed plane die down, or that `share` of the way, as [`Self::set_gauge`] does its norm.
+    pub fn still_air(
+        &mut self,
+        construction: &mut Construction,
+        share: f64,
+    ) -> Result<usize, GeometryError> {
+        self.regauge(construction, |had| had.in_wind(Vec2::ZERO), share)
+    }
+
+    fn regauge(
+        &mut self,
+        construction: &mut Construction,
+        to: impl Fn(GaugeConfig) -> GaugeConfig,
         share: f64,
     ) -> Result<usize, GeometryError> {
         let began = match self.undo.last() {
@@ -862,6 +885,7 @@ impl History {
         let merged = began.is_some();
         let mut plan = if merged { self.lengths.take() } else { None };
         let began = began.unwrap_or_else(|| construction.clone());
+        let gauge = to(began.geometry.gauge.unwrap_or(GaugeConfig::lp(0.5)));
         let (after, loosened) = began.regauged_planned(gauge, share, &mut plan)?;
         self.lengths = plan;
         if merged {
@@ -878,6 +902,64 @@ impl History {
         }
         *construction = after;
         Ok(loosened)
+    }
+
+    /// Drags the handle `handle` of the shape of a normed plane or of a Hilbert geometry to `to` (see
+    /// `Construction::shaped`); one drag (see `begin_action`) is one undo step, and handles are counted as they were when it
+    /// began. Returns where the handle is then, `None` when there is no such handle.
+    pub fn drag_shape(
+        &mut self,
+        construction: &mut Construction,
+        handle: usize,
+        to: Vec2,
+    ) -> Option<Vec2> {
+        self.dragged(construction, Construction::is_metric_plane, |began| {
+            began.shaped(handle, to)
+        })
+    }
+
+    /// Drags the handle `handle` of the outline of a potter's wheel (see `Construction::outline`) to `to`; as
+    /// [`Self::drag_shape`].
+    pub fn drag_outline(
+        &mut self,
+        construction: &mut Construction,
+        handle: usize,
+        to: Vec2,
+    ) -> Option<Vec2> {
+        let turned = |c: &Construction| c.outline_nodes().is_some();
+        self.dragged(construction, turned, |began| began.outlined(handle, to))
+    }
+
+    /// A drag that is a function of the document it began with, a `like` one: one step, however often it is moved on.
+    fn dragged(
+        &mut self,
+        construction: &mut Construction,
+        like: impl Fn(&Construction) -> bool,
+        drag: impl Fn(&Construction) -> Option<(Construction, Vec2)>,
+    ) -> Option<Vec2> {
+        let began = match self.undo.last() {
+            Some(Operation::Bend { before, .. }) if self.gesture_open && like(before) => {
+                Some((**before).clone())
+            }
+            _ => None,
+        };
+        let merged = began.is_some();
+        let began = began.unwrap_or_else(|| construction.clone());
+        let (after, at) = drag(&began)?;
+        if merged {
+            if let Some(Operation::Bend { after: last, .. }) = self.undo.last_mut() {
+                **last = after.clone();
+                self.redo.clear();
+            }
+        } else if after != began {
+            self.push(Operation::Bend {
+                before: Box::new(began),
+                after: Box::new(after.clone()),
+            });
+            self.gesture_open = true;
+        }
+        *construction = after;
+        Some(at)
     }
 
     /// Puts a black hole at a free point or at `at`. The masses given to it next belong to the same step, and so does
@@ -899,16 +981,17 @@ impl History {
         Ok(id)
     }
 
-    /// Takes the plane to a curved surface of the Riemannian family, or with `None` to the plane of the black holes, as one
+    /// Takes the plane to a curved surface of the Riemannian family, or with `None` to the plane of the black holes or of the `strings`, as one
     /// step. The size given to the surface next belongs to the same step, so that it can be seen to bend. What has no
     /// place there is reported as by [`Self::switch_plane`].
     pub fn enter_surface(
         &mut self,
         construction: &mut Construction,
         surface: Option<crate::geometry::SurfaceConfig>,
+        strings: bool,
         remove: bool,
     ) -> Result<BendReport, GeometryError> {
-        let blockers = match construction.on_surface(surface, remove)? {
+        let blockers = match construction.on_surface(surface, strings, remove)? {
             Ok(after) => {
                 if after != *construction {
                     self.push(Operation::Bend {
@@ -924,6 +1007,34 @@ impl History {
         };
         Ok(BendReport {
             curvature: 0.0,
+            blockers,
+            loosened: 0,
+        })
+    }
+
+    /// Shows a spherical document as space or as the globe, as one step (see `Construction::as_sphere_space`). What has no
+    /// place there leaves it as it was and is reported, unless `remove` deletes it.
+    pub fn set_sphere_space(
+        &mut self,
+        construction: &mut Construction,
+        space: bool,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.as_sphere_space(space, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: construction.bend_curvature(),
             blockers,
             loosened: 0,
         })
@@ -959,8 +1070,28 @@ impl History {
         construction: &mut Construction,
         size: f64,
     ) -> Result<(), GeometryError> {
-        let kind = |c: &Construction| c.geometry.surface.map(|s| s.kind);
         let after = construction.with_surface_size(size)?;
+        self.reshape(construction, after);
+        Ok(())
+    }
+
+    /// Gives the potter's wheel one of the outlines to begin with. It belongs to the same step as the size given to the
+    /// surface before and after, so that it can be unrolled and turned again.
+    pub fn set_outline(
+        &mut self,
+        construction: &mut Construction,
+        name: &str,
+    ) -> Result<(), GeometryError> {
+        let outline = crate::wheel::outline(name)
+            .ok_or_else(|| GeometryError::InvalidProject(format!("unknown outline: {name}")))?;
+        let after = construction.with_outline(outline)?;
+        self.reshape(construction, after);
+        Ok(())
+    }
+
+    /// Changes the surface, in one step with the change to it just before.
+    fn reshape(&mut self, construction: &mut Construction, after: Construction) {
+        let kind = |c: &Construction| c.geometry.surface.map(|s| s.kind);
         match self.undo.last_mut() {
             Some(Operation::Bend { after: last, .. })
                 if self.gesture_open && kind(last) == kind(&after) =>
@@ -978,6 +1109,90 @@ impl History {
             _ => {}
         }
         *construction = after;
+    }
+
+    /// Takes the plane to the surface of a solid with flat faces, or from one solid to another, as one step. What has no
+    /// meaning or no place there is reported as by [`Self::switch_plane`].
+    pub fn enter_polyhedron(
+        &mut self,
+        construction: &mut Construction,
+        polyhedron: crate::geometry::PolyhedronConfig,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.on_polyhedron(polyhedron, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: 0.0,
+            blockers,
+            loosened: 0,
+        })
+    }
+
+    /// Gives a box other edges; one drag of a slider (see `begin_action`) is one undo step.
+    pub fn set_box_size(
+        &mut self,
+        construction: &mut Construction,
+        size: [f64; 3],
+    ) -> Result<(), GeometryError> {
+        let after = construction.with_box_size(size)?;
+        match self.undo.last_mut() {
+            Some(Operation::Bend { after: last, .. })
+                if self.gesture_open && last.is_polyhedral() =>
+            {
+                **last = after.clone();
+                self.redo.clear();
+            }
+            _ if after != *construction => {
+                self.push(Operation::Bend {
+                    before: Box::new(construction.clone()),
+                    after: Box::new(after.clone()),
+                });
+                self.gesture_open = true;
+            }
+            _ => {}
+        }
+        *construction = after;
+        Ok(())
+    }
+
+    /// Lets a finite plane count by another prime; one drag of the slider (see `begin_action`) is one undo step. Every step
+    /// of it is worked out from the points as they were when it began, so that those a small square moves come back.
+    pub fn set_modulus(
+        &mut self,
+        construction: &mut Construction,
+        p: i64,
+    ) -> Result<(), GeometryError> {
+        match self.undo.last_mut() {
+            Some(Operation::Bend { before, after })
+                if self.gesture_open && before.is_finite_plane() =>
+            {
+                **after = before.with_modulus(p)?;
+                *construction = (**after).clone();
+                self.redo.clear();
+            }
+            _ => {
+                let after = construction.with_modulus(p)?;
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    self.gesture_open = true;
+                    *construction = after;
+                }
+            }
+        }
         Ok(())
     }
 

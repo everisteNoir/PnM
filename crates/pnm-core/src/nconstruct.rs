@@ -264,7 +264,8 @@ impl Solution {
                         let direction = if matches!(object.kind, ObjectKind::Parallel { .. }) {
                             Some(r.direction)
                         } else {
-                            g.birkhoff_normal(r.direction)
+                            // In a wind the quickest way to the line is another from the other side of it.
+                            g.way_across(r.direction, cross(r.direction, p - r.origin) > 0.0)
                         };
                         if let Some(d) = direction {
                             line = solved.straight(metric, p, d, f64::NEG_INFINITY, f64::INFINITY);
@@ -294,6 +295,15 @@ impl Solution {
                     }
                     None
                 }
+                ObjectKind::CircleRadius { center, radius } => {
+                    circle = at(center)
+                        .filter(|c| metric.inside(*c))
+                        .map(|center| Circle {
+                            center,
+                            radius: *radius,
+                        });
+                    None
+                }
                 ObjectKind::CircleCompass { center, a, b } => {
                     if let (Some(c), Some(a), Some(b)) = (at(center), at(a), at(b)) {
                         circle = metric
@@ -307,6 +317,15 @@ impl Solution {
                     (Some(a), Some(b)) => metric.midpoint(a, b),
                     _ => None,
                 },
+                ObjectKind::Offset {
+                    from,
+                    length,
+                    degrees,
+                } => at(from).filter(|c| metric.inside(*c)).and_then(|c| {
+                    // A length below zero goes the other way.
+                    let turn = if *length < 0.0 { PI } else { 0.0 };
+                    metric.around(c, length.abs(), degrees.to_radians() + turn)
+                }),
                 ObjectKind::Center { of } => solved.circles.get(of).map(|c| c.center),
                 ObjectKind::Intersection {
                     first,
@@ -597,7 +616,9 @@ impl Construction {
                 | ObjectKind::Midpoint { .. }
                 | ObjectKind::Center { .. }
                 | ObjectKind::Intersection { .. }
+                | ObjectKind::Offset { .. }
                 | ObjectKind::Circle { .. }
+                | ObjectKind::CircleRadius { .. }
                 | ObjectKind::CircleCompass { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::PointOn { .. }
@@ -700,9 +721,7 @@ impl Construction {
             | ObjectKind::Perpendicular { .. }
             | ObjectKind::Parallel { .. } => solved.lines.contains_key(&id),
             ObjectKind::PerpendicularBisector { .. } => solved.bisectors.contains_key(&id),
-            ObjectKind::Circle { .. } | ObjectKind::CircleCompass { .. } => {
-                solved.circles.contains_key(&id)
-            }
+            kind if kind.is_circle() => solved.circles.contains_key(&id),
             ObjectKind::Polygon { vertices } => {
                 vertices.iter().all(|v| solved.points.contains_key(v))
             }
@@ -1104,6 +1123,47 @@ mod tests {
     }
 
     #[test]
+    fn a_circle_by_its_radius_and_a_segment_by_its_length_are_as_long_as_they_say() {
+        let funk = DomainConfig {
+            funk: true,
+            ..DomainConfig::of(DomainKind::Triangle)
+        };
+        for mut c in [
+            Construction::new_normed(GaugeConfig::lp(1.0)).unwrap(),
+            Construction::new_normed(GaugeConfig::lp(0.3)).unwrap(),
+            Construction::new_hilbert(DomainConfig::of(DomainKind::Square)).unwrap(),
+            Construction::new_hilbert(funk).unwrap(),
+        ] {
+            let o = c.add_point(Vec2::new(0.1, 0.05)).unwrap();
+            let circle = c.add_circle_radius(o, 0.7).unwrap();
+            let radius = c.add_measure(Quantity::Radius, vec![circle]).unwrap();
+            assert_eq!(distance_of(&c, radius), 0.7);
+            let rim = c.add_point_on(circle, Vec2::new(0.3, 0.4)).unwrap();
+            let end = c.add_offset(o, 0.7, 35.0).unwrap();
+            let back = c.add_offset(o, -0.7, 35.0).unwrap();
+            let far = |c: &mut Construction, p: ObjectId| {
+                let m = c.add_measure(Quantity::Distance, vec![o, p]).unwrap();
+                distance_of(c, m)
+            };
+            for p in [rim, end, back] {
+                assert!((far(&mut c, p) - 0.7).abs() < 1e-9);
+            }
+            let at = |c: &Construction, p: ObjectId| c.point_position(p).unwrap();
+            let way = at(&c, end) - at(&c, o);
+            assert!((way.y.atan2(way.x).to_degrees() - 35.0).abs() < 1e-9);
+            // Dragged, it turns about its start and stays as long as it was.
+            c.move_point(end, Vec2::new(0.1, -0.3)).unwrap();
+            let way = at(&c, end) - at(&c, o);
+            assert!(way.x.abs() < 1e-9 && way.y < 0.0);
+            assert!((far(&mut c, end) - 0.7).abs() < 1e-9);
+        }
+        // From outside the domain there is no way to go.
+        let mut c = Construction::new_hilbert(DomainConfig::of(DomainKind::Square)).unwrap();
+        let out = c.add_point(Vec2::new(9.0, 0.0)).unwrap();
+        assert!(c.add_offset(out, 1.0, 0.0).is_err());
+    }
+
+    #[test]
     fn two_chebyshev_circles_meet_on_the_left_first() {
         let mut c = Construction::new_normed(GaugeConfig::lp(0.0)).unwrap();
         let a = c.add_point(Vec2::new(0.0, 0.0)).unwrap();
@@ -1130,6 +1190,7 @@ mod tests {
             kind: GaugeKind::Hexagon,
             q: 0.0,
             corners: Corners::default(),
+            wind: Vec2::ZERO,
         };
         let mut c = Construction::new_normed(hexagon).unwrap();
         let a = c.add_point(Vec2::new(-1.0, -0.2)).unwrap();
@@ -1340,6 +1401,110 @@ mod tests {
         h.undo(&mut c);
         h.undo(&mut c);
         assert_eq!(c, start);
+    }
+
+    #[test]
+    fn a_wind_stays_when_the_norm_changes_and_there_and_back_take_different_times() {
+        let mut c = Construction::new_normed(GaugeConfig::lp(0.5)).unwrap();
+        let a = c.add_point(Vec2::new(-1.0, 0.0)).unwrap();
+        let b = c.add_point(Vec2::new(2.0, 0.0)).unwrap();
+        let there = c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+        let back = c.add_measure(Quantity::Distance, vec![b, a]).unwrap();
+        let line = c.add_line(a, b).unwrap();
+        let mut history = History::new();
+        let middle = c.shape_handles().len() - 1;
+        history.drag_shape(&mut c, middle, Vec2::new(0.5, 0.0));
+        history.begin_gesture();
+        // Three long at speed one, with half as much with it or against it.
+        assert!((distance_of(&c, there) - 2.0).abs() < 1e-9);
+        assert!((distance_of(&c, back) - 6.0).abs() < 1e-9);
+        // The two are drawn on either side of the way.
+        let beside = |id| {
+            let measured = c.metric_measurements(50.0);
+            let of = measured.iter().find(|m| m.id == id).unwrap();
+            of.dimension.as_ref().unwrap().middle.y
+        };
+        assert!(beside(there) < -0.1 && beside(back) > 0.1);
+        // The quickest way to the line leads straight at it through the air, which carries one on.
+        for (from, foot) in [(Vec2::new(0.0, 2.0), 1.0), (Vec2::new(0.0, -2.0), 1.0)] {
+            let mut c = c.clone();
+            let p = c.add_point(from).unwrap();
+            let way = c.add_perpendicular(p, line).unwrap();
+            let x = c.add_intersection(way, line, 0).unwrap();
+            assert!((c.metric_positions()[&x].x - foot).abs() < 1e-9);
+        }
+        // Another norm has the same wind, and as much of it as there is room for while the slider is far out.
+        let wind = |c: &Construction| c.geometry.gauge.unwrap().wind;
+        history
+            .set_gauge(&mut c, GaugeConfig::lp(0.9), 1.0)
+            .unwrap();
+        history
+            .set_gauge(&mut c, GaugeConfig::lp(1.0), 1.0)
+            .unwrap();
+        assert_eq!(wind(&c), Vec2::new(0.5, 0.0));
+        history.begin_gesture();
+        for share in [0.3, 0.7, 1.0] {
+            history.still_air(&mut c, share).unwrap();
+            c.validate().unwrap();
+        }
+        assert_eq!(c.geometry.gauge, Some(GaugeConfig::lp(1.0)));
+        assert!(history.undo(&mut c));
+        assert_eq!(wind(&c), Vec2::new(0.5, 0.0));
+        assert!(history.undo(&mut c));
+        assert!(history.undo(&mut c));
+        assert_eq!(c.geometry.gauge, Some(GaugeConfig::lp(0.5)));
+        // It is kept in a file, which without one looks as it did.
+        let text = c.to_json().unwrap();
+        assert!(!text.contains("wind"));
+        assert!(history.redo(&mut c));
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(again.geometry, c.geometry);
+        let strong = c.to_json().unwrap().replace("0.5,", "1.5,");
+        assert!(Construction::from_json(&strong).is_err());
+    }
+
+    #[test]
+    fn a_drag_of_the_shape_is_one_undo_step_and_leaves_the_points_alone() {
+        for start in [
+            Construction::new_normed(GaugeConfig {
+                kind: GaugeKind::Hexagon,
+                ..GaugeConfig::lp(0.0)
+            }),
+            Construction::new_hilbert(DomainConfig {
+                funk: true,
+                ..DomainConfig::of(DomainKind::Hexagon)
+            }),
+        ] {
+            let mut c = start.unwrap();
+            let a = c.add_point(Vec2::new(0.1, 0.1)).unwrap();
+            let b = c.add_point(Vec2::new(-0.3, 0.2)).unwrap();
+            c.add_circle(a, b).unwrap();
+            let began = c.clone();
+            let mut h = History::new();
+            let from = c.shape_handles()[0].at;
+            h.begin_gesture();
+            // On over the line between its neighbours, where it is gone, and out again: the same corner all the way.
+            for share in [0.9, 0.5, 0.1, 0.7, 1.2] {
+                let at = h.drag_shape(&mut c, 0, from * share).unwrap();
+                assert!((at - from * share).length() < 1e-12 || share < 0.6);
+                assert_eq!(c.positions(), began.positions());
+                c.validate().unwrap();
+            }
+            assert_eq!(h.undo_len(), 1);
+            assert_eq!(c.shape_handles()[0].at, from * 1.2);
+            assert_eq!(c.geometry.domain.is_some_and(|d| d.funk), c.is_hilbert());
+            let after = c.clone();
+            h.undo(&mut c);
+            assert_eq!(c, began);
+            h.redo(&mut c);
+            assert_eq!(c, after);
+            assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+            // The next drag is another step.
+            h.begin_gesture();
+            assert!(h.drag_shape(&mut c, 99, from).is_none());
+            h.drag_shape(&mut c, 1, from).unwrap();
+            assert_eq!(h.undo_len(), 2);
+        }
     }
 
     #[test]

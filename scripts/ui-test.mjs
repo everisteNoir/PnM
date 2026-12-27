@@ -93,8 +93,12 @@ const LESSON = [
   inequality(9, 'y <= k - 3'), { id: 10, kind: { type: 'text', data: { content: 'k = {k}, y = {y(P)}', position: { x: -1, y: -3 }, live: true } } },
 ];
 
+/** What the pages asked for, and what the second half of the engine's code waits for (when that fails, the line is cut). */
+const traffic = { asked: [], hold: null };
+
 function serve() {
   const server = createServer((request, response) => {
+    traffic.asked.push(request.url);
     const { pathname, searchParams } = new URL(request.url, 'http://x');
     const path = decodeURIComponent(pathname);
     // A long page of another site around a frame.
@@ -114,7 +118,10 @@ function serve() {
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     if (!existsSync(file)) { response.writeHead(404).end(); return; }
     response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
-    response.end(readFileSync(file));
+    const body = readFileSync(file), half = traffic.hold && file.endsWith('.wasm') ? body.length >> 1 : 0;
+    if (!half) { response.end(body); return; }
+    response.write(body.subarray(0, half));
+    traffic.hold.then(() => response.end(body.subarray(half)), () => response.destroy());
   });
   return new Promise((done) => server.listen(0, '127.0.0.1', () => done(server)));
 }
@@ -253,8 +260,9 @@ function driver(browser, origin) {
     })()`, `${selector} ${text}`);
     await click(...at);
   };
+  /** The app comes without its loading circle, which has a test of its own. */
   const load = async (path = '/') => {
-    await send('Page.navigate', { url: origin + path });
+    await send('Page.navigate', { url: origin + (path === '/' ? '/?skip' : path) });
     await send('Page.bringToFront'); // the browser may have opened a tab of its own over ours
     await sleep(200);
     await until(`document.readyState === 'complete'`, 'the page to load');
@@ -302,6 +310,12 @@ const onScreen = (page, x, y) => page.evaluate(`(() => {
   const box = document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect(), scale = 52 * parseInt(document.body.innerText.match(/(\\d+)%/)[1]) / 100;
   return [box.x + box.width / 2 + ${x} * scale, box.y + box.height / 2 - ${y} * scale];
 })()`);
+/** Where a place is on the screen when the picture stands in the middle between the tools and the panel; a flat one has its zoom, one in space
+ * is counted in pixels with `size` 1. */
+const amid = (page, x, y, size = null) => page.evaluate(`(() => {
+  const dock = document.querySelector('.dock'), scale = ${size} ?? .52 * parseInt(document.querySelector('.zoom-pill > span').textContent);
+  return [innerWidth / 2 + ${x} * scale, (dock.offsetTop + dock.offsetHeight + document.getElementById('bend-panel').offsetTop) / 2 - ${y} * scale];
+})()`);
 /** Opens a document as the draft from last time. */
 const openDraft = async (page, geometry, objects, next = objects.length + 1) => {
   await page.load('/empty');
@@ -314,6 +328,8 @@ const expect = (condition, message) => { if (!condition) throw new Error(message
 
 /** The address of the app opening a figure of this server; the figure comes from another site (localhost, not 127.0.0.1). */
 const link = (page, figure, more = '') => `/?src=${encodeURIComponent(/^[a-z]+:/.test(figure) ? figure : `${page.origin.replace('127.0.0.1', 'localhost')}/figures/${encodeURIComponent(figure)}`)}${more}`;
+/** The engine as the page names it: under another address it would be another module. */
+const engineFile = () => readFileSync(join(dist, 'index.html'), 'utf8').match(/wasm\/pnm_core\.js\?v=\w+/)[0];
 /** Runs `act` with the engine of every page within reach as `eng`, and every use of localStorage by the app written down in `stored`. */
 const watched = async (page, act) => {
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!['/empty', '/around'].includes(location.pathname)) {
@@ -323,7 +339,7 @@ const watched = async (page, act) => {
       Storage.prototype[name] = function (...a) { window.stored.push(name + ' ' + a[0]); return real.apply(this, a); };
     }
     window.told = 0;
-    import(location.origin + '/wasm/pnm_core.js').then(({ PnmEngine }) => {
+    import(location.origin + '/${engineFile()}').then(({ PnmEngine }) => {
       const { snapshot, to_json } = PnmEngine.prototype;
       PnmEngine.prototype.snapshot = function () { window.eng = this; return snapshot.call(this); };
       PnmEngine.prototype.to_json = function () { window.told++; return to_json.call(this); };
@@ -539,6 +555,30 @@ const glide = async (page, steps, at, extra = {}) => {
 const openMore = async (page) => {
   await page.press('.ck-more');
   await page.until(`(async () => { const list = document.querySelector('#ck-more'), at = () => list?.getBoundingClientRect().height ?? 0, was = at(); await new Promise((done) => setTimeout(done, 120)); return was > 40 && at() === was; })()`, 'the list under More');
+};
+/** Where the unit circle of a normed plane with two points is marked, and what its marks are found with. */
+const unitCircle = async (page) => {
+  // Two points put on the screen tell where the origin is.
+  await page.key('p');
+  await page.click(400, 300);
+  await page.click(500, 200);
+  const [p, q] = (await page.untilDraft((list) => list.length === 4, 'two points')).slice(2).map((o) => o.kind.data.position);
+  const unit = 100 / (q.x - p.x), middle = [400 - p.x * unit, 300 + p.y * unit];
+  await page.key('z', 'ctrl');
+  await page.key('z', 'ctrl');
+  await page.key('v');
+  /** A press on an empty place: nothing is selected then. */
+  const empty = async () => { await page.click(middle[0] - 330, middle[1] - 60); await sleep(900); };
+  /** The nearest place from `from` along a direction where something can be taken hold of. */
+  const find = async (from, [dx, dy]) => {
+    for (let off = 40; off < 330; off += 6) {
+      const spot = [from[0] + dx * off, from[1] + dy * off];
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot[0], y: spot[1] });
+      if (await page.evaluate(`new Promise((done) => requestAnimationFrame(() => done(document.querySelector('.geometry-canvas').classList.contains('hovering'))))`)) return [spot[0] + dx * 9, spot[1] + dy * 9];
+    }
+    throw new Error(`nothing to take hold of from ${from} along ${dx}, ${dy}`);
+  };
+  return { middle, empty, find };
 };
 const isFamily = (family) => `JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === '${family}'`;
 /** Chooses one of the spaces under Riemann, which is entered by its black holes. */
@@ -1007,6 +1047,37 @@ const TESTS = [
     await page.load('/');
     await page.until(`document.querySelector('button.origin')?.getAttribute('aria-label') === 'Continue your canvas'`, 'the drawing to open again');
     expect(kinds(await page.objects()) === before, 'the drawing did not come back whole');
+  }],
+  ['shows the dual of a projective figure beside it, in the chart and on the half sphere', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Projective');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'projective'`, 'the projective plane');
+    if (await page.evaluate(`!!document.querySelector('button[aria-label^="Disk view"]')`)) await page.press('button[aria-label^="Disk view"]');
+    await page.until(`document.querySelector('button[aria-label^="Chart view"]')`, 'the chart');
+    await page.key('Escape');
+    await page.until(`document.querySelector('.zoom-pill > span').textContent === '100%'`, 'the view at its own size');
+    // Rose pixels: all of them, or those of the columns from `left` to `right` of the page.
+    const rose = (of = '.geometry-canvas', left = 0, right = 1e9) => `(() => { const c = ${drawn('OF')}, box = c.getBoundingClientRect(), s = c.width / c.clientWidth, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) { const x = (i / 4) % c.width / s + box.left; if (x >= ${left} && x <= ${right} && d[i + 3] > 60 && d[i] - d[i + 1] > 70 && d[i] - d[i + 2] > 50 && d[i + 2] > d[i + 1]) n++; } return n; })()`.replace('OF', of);
+    await page.key('p');
+    await page.click(744, 400);
+    await page.untilDraft((list) => list.length === 1, 'a point');
+    await page.key('v');
+    const dual = 'button[aria-label="Dual figure"]';
+    expect(await page.evaluate(rose()) === 0, 'something is drawn in the colour of the dual');
+    await page.press(dual);
+    // The point (2, 0) has the line 2x + 1 = 0, half a unit to the left of the origin.
+    await page.until(`${rose('.geometry-canvas', 611, 617)} > 400 && ${rose()} === ${rose('.geometry-canvas', 611, 617)}`, 'the line of the point');
+    // Dragged to twice the distance, its line comes twice as near.
+    await page.drag([744, 400], [848, 400]);
+    await page.until(`${rose('.geometry-canvas', 624, 630)} > 400 && ${rose()} === ${rose('.geometry-canvas', 624, 630)}`, 'the line to follow');
+    expect((await page.objects()).length === 1, 'the dual went into the document');
+    await page.press('button.mode-toggle[aria-label="Switch to 3D"]');
+    await page.until(`${rose('.space3d')} > 200`, 'the dual on the half sphere');
+    await page.press(dual);
+    await page.until(`${rose('.space3d')} === 0`, 'it to fade there');
+    await page.press('button.mode-toggle[aria-label="Switch to 2D"]');
+    await page.until(`document.querySelector('${dual}').getAttribute('aria-checked') === 'false' && ${rose()} === 0`, 'the figure alone');
   }],
   ['draws the line at infinity of the projective chart, and a parabola that touches it', async (page) => {
     await start(page);
@@ -1493,7 +1564,7 @@ const TESTS = [
     // At K = 0 both pictures are one, and there is nothing to choose.
     await page.press('button[aria-label="Geometry"]');
     await page.press('.ck-cell[aria-label^="Galilean"]');
-    await page.until(`document.querySelector('button.view-toggle')?.disabled === true`, 'the button to rest at K = 0');
+    await page.until(`!document.querySelector('button.view-toggle')`, 'the button to go at K = 0');
   }],
   ['puts points on an arc of de Sitter space and on a Galilean circle, and one at infinity', async (page) => {
     await start(page);
@@ -1676,9 +1747,9 @@ const TESTS = [
     await start(page);
     await space(page, 'Torus');
     await bent(page);
-    // The rectangle is 12 by 8 about the middle of the window.
+    // The rectangle is 12 by 8, and its middle stands higher the taller the panel is: at 360 where the letters are large.
     await page.key('s');
-    await page.click(400, 360);
+    await page.click(400, 330);
     await page.click(880, 440);
     await page.untilDraft((list) => kinds(list) === 'point,point,segment', 'a segment on the torus');
     let draft = await page.draft();
@@ -1731,7 +1802,12 @@ const TESTS = [
     await start(page);
     await space(page, 'Torus');
     await bent(page);
-    const click = async (x, y) => page.click(...await onScreen(page, x, y));
+    // The rectangle is 8 high and stands clear of the panel, with room for a line of words.
+    const place = async (x, y) => {
+      const [left, top] = await onScreen(page, x, y);
+      return [left, top + await page.evaluate(`Math.min(0, document.getElementById('bend-panel').offsetTop - 34 - (innerHeight + 8 * .52 * parseInt(document.querySelector('.zoom-pill > span').textContent)) / 2)`)];
+    };
+    const click = async (x, y) => page.click(...await place(x, y));
     // From above the centre round to its right, which is beyond the side: the end comes in on the left.
     await page.key('k', 'ctrl');
     await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
@@ -1745,7 +1821,7 @@ const TESTS = [
     await still(page);
     // How bright the picture is within two pixels of a place of the plane.
     const light = async (x, y) => {
-      const [left, top] = await onScreen(page, x, y);
+      const [left, top] = await place(x, y);
       return page.evaluate(`(() => {
         const c = ${drawn()}, box = c.getBoundingClientRect(), s = c.width / box.width;
         const { data } = c.getContext('2d').getImageData(Math.round((${left} - box.x - 2) * s), Math.round((${top} - box.y - 2) * s), Math.round(5 * s), Math.round(5 * s));
@@ -1775,7 +1851,7 @@ const TESTS = [
     await page.key('v');
     await still(page);
     const { x, y } = (await page.objects())[0].kind.data.position;
-    await page.drag(await onScreen(page, x, y), await onScreen(page, x, y + 1.5));
+    await page.drag(await place(x, y), await place(x, y + 1.5));
     await page.untilDraft((list) => Math.abs(list[0].kind.data.position.y - y) > .5 && Math.abs(apart(list) - 3) < 1e-6, 'the distance to be kept in a drag');
   }],
   ['keeps the length of a segment while p goes from taxicab to Euclid', async (page) => {
@@ -1823,21 +1899,124 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.q === 1`, 'one undo to bring p back');
   }],
-  ['makes the selected polygon the unit circle of the plane', async (page) => {
-    await start(page);
-    await page.key('y');
-    await page.click(560, 330);
-    await page.click(720, 300);
-    await page.click(660, 440);
-    await page.click(560, 330);
-    await page.untilDraft((list) => kinds(list).endsWith('polygon'), 'a triangle');
+  ['shapes the unit circle by its corners, both sides at once, and leaves the points alone', async (page) => {
+    const at = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    await openDraft(page, { family: 'normed', model: 'normed_plane', gauge: { kind: 'hexagon' } }, [at(1, -2, -1), at(2, 2, 1)]);
+    const gauge = async () => (await page.draft()).geometry.gauge;
+    const { middle, empty, find } = await unitCircle(page);
+    await empty();
+    const right = await find(middle, [1, 0]);
+    // It moves by as much as the pointer, so the corner is where the pointer takes it.
+    const wide = (right[0] - middle[0]);
+    await page.drag(right, [right[0] + .3 * wide, right[1] - .2 * wide]);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave'))?.geometry?.gauge?.corners?.length === 6`, 'the unit circle shaped by hand');
+    const shaped = await gauge(), [one, , , other] = shaped.corners;
+    expect(shaped.kind === 'polygon' && Math.abs(one.x - 1.3) < .08 && Math.abs(one.y - .2) < .08, `the corner is at ${JSON.stringify(one)}`);
+    expect(one.x === -other.x && one.y === -other.y, `across from it is ${JSON.stringify(other)}`);
+    expect(JSON.stringify((await page.objects())[0].kind.data.position) === '{"x":-2,"y":-1}', 'the point moved');
+    // One drag, one step.
+    await page.key('z', 'ctrl');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.kind === 'hexagon'`, 'one undo to bring the hexagon back');
+    // The middle of a side pulled out is a corner, and there is one more across; a corner pushed in is gone.
+    const side = await find(middle, [Math.cos(Math.PI / 6), -Math.sin(Math.PI / 6)]);
+    await page.drag(side, [middle[0] + (side[0] - middle[0]) * 1.35, middle[1] + (side[1] - middle[1]) * 1.35]);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.corners?.length === 8`, 'two more corners');
+    await page.drag(await find(middle, [1, 0]), [middle[0] + 20, middle[1]]);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.corners?.length === 6`, 'two corners to go');
+    await page.press('.bend-panel button.link', 'Regular hexagon');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.kind === 'hexagon' && !document.querySelector('.bend-panel button.link')`, 'the regular hexagon again');
+    // A point that lies on a corner is taken before it.
+    await empty();
+    const corner = await find(middle, [1, 0]);
+    await page.key('p');
+    await page.click(...corner);
+    await page.untilDraft((list) => list.length === 3, 'a point on the corner');
     await page.key('Escape');
-    await page.click(640, 315);
+    await page.key('v');
+    await empty();
+    await page.drag(corner, [corner[0] + 40, corner[1] + 60]);
+    await page.untilDraft((list) => list[2].kind.data.position.y < -.2, 'the point to be dragged');
+    expect((await gauge()).kind === 'hexagon', 'the corner under the point was dragged');
+    // The place on the diagonal of an lp circle says what p is.
     await page.press('button[aria-label="Geometry"]');
-    await openMore(page);
-    await page.press('#ck-more button', 'Drawn');
-    // A triangle and its mirror image make a hexagon.
-    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.gauge?.corners?.length === 6`, 'the drawn unit circle');
+    await page.press('#ck-more button', 'ℓp');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.q === 1`, 'the taxicab plane');
+    await empty();
+    const diagonal = await find(middle, [Math.SQRT1_2, -Math.SQRT1_2]);
+    await page.drag(diagonal, [middle[0] + (diagonal[0] - middle[0]) * 2.4, middle[1] + (diagonal[1] - middle[1]) * 2.4]);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.kind === 'lp' && !JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.q`, 'the square of Chebyshev');
+  }],
+  ['raises a wind by the middle of the unit circle, and lets it die down', async (page) => {
+    const at = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    await openDraft(page, { family: 'normed', model: 'normed_plane', gauge: { kind: 'lp', q: .5 } }, [at(1, -2, -1), at(2, 2, 1)]);
+    const wind = async () => (await page.draft()).geometry.gauge.wind, blows = `!!JSON.parse(localStorage.getItem('pnm-autosave')).geometry.gauge.wind`;
+    const { middle, empty } = await unitCircle(page), points = JSON.stringify((await page.objects()).slice(0, 2));
+    await empty();
+    expect(!(await page.evaluate(`document.querySelector('.bend-panel').textContent.includes('Still air')`)), 'a wind to be stilled where there is none');
+    await page.drag(middle, [middle[0] + 60, middle[1]]);
+    await page.until(blows, 'a wind');
+    const there = await wind();
+    expect(there.x > .15 && there.x < .9 && Math.abs(there.y) < .02, `the wind is ${JSON.stringify(there)}`);
+    expect(JSON.stringify(await page.objects()) === points, 'the points moved');
+    // It dies down smoothly, in one step.
+    await page.press('.bend-panel button.link', 'Still air');
+    await page.until(`!(${blows}) && !document.querySelector('.bend-panel button.link')`, 'still air');
+    await page.key('z', 'ctrl');
+    await page.until(blows, 'one undo to bring the wind back');
+    expect(JSON.stringify(await wind()) === JSON.stringify(there), 'another wind came back');
+    await page.key('z', 'ctrl');
+    await page.until(`!(${blows})`, 'one more undo to still it');
+    // Under a point the mark hangs below, and both can be taken.
+    await page.key('p');
+    await page.click(...middle);
+    await page.untilDraft((list) => list.length === 3, 'a point in the middle');
+    await page.key('Escape');
+    await page.key('v');
+    await empty();
+    await page.drag([middle[0], middle[1] + 30], [middle[0] - 10, middle[1] - 90]);
+    await page.until(blows, 'a wind from under the point');
+    const up = await wind(), [, , point] = await page.objects();
+    expect(up.y > .3 && Math.abs(up.x) < .2, `the wind is ${JSON.stringify(up)}`);
+    expect(Math.hypot(point.kind.data.position.x, point.kind.data.position.y) < .05, 'the point went along');
+  }],
+  ['shapes a domain on the canvas: corners dragged, added and taken away, in one step each', async (page) => {
+    const at = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'triangle', funk: true } }, [at(1, .1, .1), at(2, -.1, -.1)]);
+    // Two points put on the screen tell where every other place is.
+    await page.key('p');
+    await page.click(560, 440);
+    await page.click(700, 360);
+    const [p, q] = (await page.untilDraft((list) => list.length === 4, 'two points')).slice(2).map((o) => o.kind.data.position);
+    const scale = 140 / (q.x - p.x), screen = (x, y) => [560 + (x - p.x) * scale, 440 - (y - p.y) * scale];
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await page.key('v');
+    const domain = async () => (await page.draft()).geometry.domain, has = (n) => page.until(`(JSON.parse(localStorage.getItem('pnm-autosave')).geometry.domain.corners ?? []).length === ${n}`, `${n} corners`);
+    const [cos, sin] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    await sleep(400);
+    await page.drag(screen(cos, -sin), screen(1.1, .1));
+    await has(3);
+    const shaped = await domain();
+    expect(shaped.kind === 'polygon' && shaped.funk === true && shaped.corners.some((c) => Math.hypot(c.x - 1.1, c.y - .1) < .02), JSON.stringify(shaped));
+    expect(JSON.stringify((await page.objects())[0].kind.data.position) === '{"x":0.1,"y":0.1}', 'the points moved');
+    // The side on the left, pulled out.
+    await page.drag(screen(-cos / 2, (1 - sin) / 2), screen(-.8, .7));
+    await has(4);
+    // Its corner pushed far over the line between its neighbours, where it is gone; the pointer is over the figure then.
+    await page.drag(screen(-.8, .7), screen(.2, -.1));
+    await has(3);
+    await page.key('z', 'ctrl');
+    await has(4);
+    // The other distance keeps the shape, and a shape from the row takes its place.
+    await page.press('.domain-row button[role="switch"]');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.domain.funk === undefined`, 'the other distance');
+    await has(4);
+    await page.press('.domain-row button', 'Square');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.domain.kind === 'square'`, 'the square');
+    // With another tool in hand a press on a corner is for the tool.
+    await page.key('p');
+    await page.until(`document.querySelector('.dock-button[aria-label="Point"]').getAttribute('aria-pressed') === 'true'`, 'the point tool');
+    expect(!(await page.evaluate(`document.querySelector('.geometry-canvas').classList.contains('hovering')`)), 'the marks are still there');
   }],
   ['measures inside a Hilbert domain and switches to Funk', async (page) => {
     await start(page);
@@ -1946,6 +2125,36 @@ const TESTS = [
     expect(!(await page.draft()).objects.some((o) => ['hole', 'beam'].includes(o.kind.type)), 'a hole or its light is left on the flat plane');
     expect((await page.draft()).objects.some((o) => o.kind.type === 'segment'), 'the segment is gone');
   }],
+  ['puts cosmic strings in the flat plane, which take the full turn away among them', async (page) => {
+    const parts = (list) => list.filter((o) => o.kind.type === 'hole').map((o) => o.kind.data.mass);
+    const near = (list, ...wanted) => { const now = parts(list); return now.length === wanted.length && now.every((m, i) => Math.abs(m - wanted[i]) < 1e-6); };
+    await start(page);
+    await page.key('s');
+    await page.click(440, 330);
+    await page.click(840, 330);
+    await space(page, 'Cosmic strings');
+    // The black hole goes, one string comes in the middle of the view, and the figure stays.
+    await page.untilDraft((list) => near(list, .125), 'a string round which 45° are missing');
+    expect((await page.draft()).geometry.strings === true && kinds(await page.objects()).startsWith('point,point,segment'), 'the figure or its plane is another');
+    expect(!(await page.evaluate(`!!document.querySelector('button[aria-label="Colour by curvature"]')`)), 'a flat plane offers to colour its curvature');
+    await page.press('.bend-marks button', 'half a turn');
+    await page.untilDraft((list) => near(list, .5), 'half a turn missing');
+    await page.until(`document.querySelector('.bend-panel input[type="range"]').getAttribute('aria-valuetext') === '180°'`, 'the slider to say so');
+    // A second one, chosen as it is made, gets no more than the first leaves.
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Cosmic string');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await page.click(860, 300);
+    await page.untilDraft((list) => near(list, .5, .125), 'the second string');
+    await page.press('.bend-marks button', 'half a turn');
+    await page.untilDraft((list) => parts(list).reduce((a, b) => a + b, 0) > .9, 'what the first string leaves');
+    expect(parts(await page.objects()).reduce((a, b) => a + b, 0) < .95 + 1e-9, 'more than there is room for is missing');
+    await page.press('.domain-row button', 'Black holes');
+    await page.untilDraft((list) => parts(list).length === 1 && parts(list)[0] > .59, 'one black hole and no string');
+    expect(!(await page.draft()).geometry.strings, 'the black hole stands among strings');
+  }],
   ['curves the plane into a wormhole and a torus, each in one undo step', async (page) => {
     await start(page);
     await page.key('s');
@@ -1982,19 +2191,238 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => list.some((o) => o.kind.type === 'hole' && o.kind.data.mass > .59), 'the black hole again');
   }],
+  ['turns the plane on a potter’s wheel, whose outline is shaped in the panel and on the body in 3D', async (page) => {
+    const outline = async () => (await page.draft()).geometry?.surface?.outline?.map((p) => [p.x, p.y]) ?? null;
+    const shaped = (rule, what) => page.until(`(() => { const o = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.surface?.outline?.map((p) => [p.x, p.y]); return !!o && (${rule})(o); })()`, what);
+    const vase = '(o) => o.length === 5 && o[2][0] === 2.5 && o[2][1] === -.2';
+    await start(page);
+    await page.key('s');
+    await page.click(440, 330);
+    await page.click(840, 330);
+    await space(page, 'Pottery');
+    await shaped(vase, 'the vase');
+    expect(kinds(await page.objects()).startsWith('point,point,segment'), 'the figure is another');
+    await page.until(`document.querySelector('.bend-panel input[type="range"]').getAttribute('aria-valuenow') === '1' || document.querySelector('.bend-panel input[type="range"]').value === '1'`, 'the outline to be turned up');
+    // The widest place of the vase, as the canvas draws it: 1.6 units of the surface are one of the picture.
+    const canvas = async () => page.evaluate(`(() => { const b = document.querySelector('canvas.outline').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, b.width / 7.6]; })()`);
+    const [x, y, scale] = await canvas();
+    const place = (r, z) => [x + r / 1.6 * scale, y - z / 1.6 * scale];
+    await page.drag(place(2.5, -.2), place(2.8, -.2));
+    await shaped('(o) => o.length === 5 && Math.abs(o[2][0] - 2.8) < .06', 'a wider belly');
+    await page.key('z', 'ctrl');
+    await shaped(vase, 'the vase again after one undo');
+    // By the keyboard, and another outline to begin with.
+    await page.evaluate(`document.querySelector('canvas.outline').focus()`);
+    await page.key('PageUp');
+    await page.key('ArrowRight');
+    await shaped('(o) => o[1][0] > 1.95', 'the first place moved by an arrow key');
+    await page.press('.outlines button', 'Bowl');
+    await shaped('(o) => o.length === 4 && o[3][0] === 3', 'the bowl');
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await shaped(vase, 'the vase after two undos');
+    // In 3D the panel leaves the outline to the body, whose rim has the same places.
+    await page.press('button.mode-toggle');
+    await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the 3D view');
+    await page.until(`!document.querySelector('canvas.outline')`, 'the outline to leave the panel');
+  }],
+  ['lays a solid flat, lights up the edges that are glued, and folds it up in 3D', (page) => watched(page, async () => {
+    const solid = (rule, what) => page.until(`(() => { const g = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry; return (${rule})(g?.polyhedron, g); })()`, what);
+    await start(page);
+    await page.key('s');
+    await page.click(590, 330);
+    await page.click(690, 330);
+    await space(page, 'Polyhedra');
+    await solid('(p) => p?.kind === "box" && p.size.join() === "4,3,2"', 'the box');
+    expect(kinds(await page.objects()).startsWith('point,point,segment'), 'the figure is another');
+    // Dudeney's room of 30 × 12 × 12 feet, five feet to a unit: from the spider to the fly it is 40 feet, over five of its sides.
+    await openDraft(page, { family: 'polyhedral', model: 'polyhedron_net', polyhedron: { kind: 'box', size: [6, 2.4, 2.4] } }, [spot(1, -5.2, 0), spot(2, 3.2, 0), { id: 3, kind: { type: 'segment', data: { start: 1, end: 2 } } }]);
+    await page.until(`!!window.eng && !!document.querySelector('.edges')`, 'the panel');
+    await still(page);
+    const way = await page.evaluate(`eng.polyhedron_place(-9, 0)[2]`);
+    expect(Math.abs(way - 3.6) < 1e-9, `a place beside the net is ${way} away from it`);
+    const long = await page.evaluate(`(() => { const run = eng.hyperbolic_curves(52, .25); let sum = 0; for (let i = 4; i < run.length; i += 2) { const step = Math.hypot(run[i] - run[i - 2], run[i + 1] - run[i - 1]); if (step < 7) sum += step; } return sum; })()`);
+    expect(Math.abs(long - 8) < 1e-6, `the shortest way is ${long} long`);
+    // A cut edge that is pointed at lights up with the one it is glued to, here at the other end of the net.
+    const amber = (left, right) => `(() => { const c = ${drawn()}, s = c.width / c.clientWidth, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) { const x = (i / 4) % c.width / s; if (x > ${left} && x < ${right} && d[i] > 150 && d[i + 1] > 100 && d[i + 2] < 110 && d[i] - d[i + 2] > 80) n++; } return n; })()`;
+    // The net reaches from −5.4 to 11.4, and its middle is that of the picture.
+    const [[middle], [x, y]] = [await amid(page, 0, 0), await amid(page, 8.4, 0)];
+    expect(await page.evaluate(amber(0, 2000)) === 0, 'an edge is lit already');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await page.until(`${amber(0, middle)} > 100 && ${amber(middle, 2000)} > 100`, 'both copies of the edge to light up');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640, y: 740 });
+    await page.until(`${amber(0, 2000)} === 0`, 'the light to go out');
+    // One step of a slider is one undo step.
+    await page.evaluate(`document.querySelector('input[aria-label="Width of the box"]').focus()`);
+    await page.key('ArrowRight');
+    await solid('(p) => p?.size[1] === 2.5', 'a wider box');
+    await page.press('button[aria-label="Undo"]');
+    await solid('(p) => p?.size[1] === 2.4', 'the box as it was');
+    // The slider leads into space, where the net closes and opens again.
+    const fold = (at) => page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D') && document.querySelector('input[aria-label^="Fold"]').value === '${at}'`, `the fold at ${at}`);
+    await page.press('.time-slider .bend-marks button', '1 solid');
+    await fold(1);
+    await page.press('.time-slider .bend-marks button', '0 net');
+    await fold(0);
+    // The spider sits beside the net of the octahedron.
+    await page.press('.domain-row[aria-label="Solid"] button', 'Octahedron');
+    await page.until(`!!document.querySelector('.bend-blocked')`, 'the question');
+    await page.press('.bend-blocked button', 'Delete and switch');
+    await solid('(p) => p?.kind === "octahedron" && !p.size', 'the octahedron');
+    await page.until(`!document.querySelector('.edges')`, 'the sizes of the box to go');
+    await space(page, 'Torus');
+    await solid('(p, g) => !p && g?.family === "torus"', 'the torus');
+  })],
+  ['builds in a plane of a few points, slides its prime and rolls it up into a torus', (page) => inked(page, async () => {
+    const plane = (p, what = `the points mod ${p}`) => page.until(`(() => { const g = JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry; return g?.family === 'finite' && g.finite.p === ${p}; })()`, what);
+    const places = (list) => list.filter((o) => o.kind.type === 'point').map((o) => `${o.kind.data.position.x},${o.kind.data.position.y}`).join(' ');
+    await start(page);
+    await page.key('l');
+    await page.click(590, 430);
+    await page.click(700, 380);
+    await page.untilDraft((list) => kinds(list) === 'point,point,line', 'a line');
+    const before = places(await page.objects());
+    await page.key('v');
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-side button', 'Finite');
+    await plane(7);
+    expect(places(await page.objects()).split(/[ ,]/).every((n) => Number.isInteger(Number(n)) && Math.abs(n) <= 3), 'a point is not at a place of the plane');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => places(list) === before, 'the plane as it was, in one step');
+    // A click goes to the nearest place, and takes the point that is there.
+    await openDraft(page, { family: 'finite', model: 'finite_grid', finite: { p: 7 } }, [spot(1, -1, -1), spot(2, 3, 2)]);
+    await page.until('!!window.eng', 'the engine');
+    await still(page);
+    const click = async (x, y) => page.click(...await amid(page, x, y));
+    await page.key('l');
+    await click(-1.3, -.8);
+    await click(1.3, .2);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,line' && places(list) === '-1,-1 3,2 1,0' && list[3].kind.data.start === 1, 'a line through the point that was there');
+    const dots = (id) => page.evaluate(`(() => { const all = eng.finite_dots(); for (let i = 0; i < all.length;) { const [of, count] = [all[i], all[i + 1]]; if (of === ${id}) return count / 2; i += 2 + count; } return 0; })()`);
+    expect(await dots(4) === 7, `the line has ${await dots(4)} points`);
+    await page.key('c');
+    await click(3, 2);
+    await click(1, 0);
+    await page.untilDraft((list) => kinds(list).endsWith('line,circle') && list[4].kind.data.center === 2 && list[4].kind.data.through === 3, 'a circle by the points that are there');
+    expect(await dots(5) === 8, `the circle has ${await dots(5)} points`);
+    await page.key('Escape');
+    await pick(page, 'Quadrance');
+    await click(-1, -1);
+    await click(3, 2);
+    await page.untilDraft((list) => list.at(-1).kind.type === 'measure' && list.at(-1).kind.data.quantity === 'quadrance', 'the quadrance');
+    // 4² + 3² is 25, which is 4 more than three times 7.
+    const worth = await page.evaluate('eng.measurements(52)[1]');
+    expect(worth === 4, `the quadrance is ${worth}, not 4`);
+    await page.key('Escape');
+    await page.key('v');
+    // Where the points were is remembered while the slider is dragged, however few there are on the way, and it is one step.
+    const drawing = places(await page.objects()), slide = (key) => page.key(key);
+    await page.evaluate(`document.querySelector('input[aria-label^="p:"]').focus()`);
+    await slide('ArrowRight');
+    await plane(11);
+    expect(places(await page.objects()) === drawing, 'a larger prime moved the points');
+    await page.press('button[aria-label="Undo"]');
+    await plane(7);
+    const track = await page.evaluate(`(() => { const r = document.querySelector('input[aria-label^="p:"]').getBoundingClientRect(); return [r.x, r.y + r.height / 2, r.width]; })()`), on = (i) => [track[0] + 8 + (track[2] - 16) * i / 7, track[1]];
+    const mouse = (type, [x, y]) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    await mouse('mousePressed', on(2));
+    await mouse('mouseMoved', on(0));
+    await plane(3);
+    await mouse('mouseMoved', on(4));
+    await mouse('mouseReleased', on(4));
+    await plane(13);
+    expect(places(await page.objects()) === drawing, 'the points did not come back from the smallest plane');
+    await page.press('button[aria-label="Undo"]');
+    await plane(7, 'the drag of the slider to be one step');
+    // A point goes from place to place, and by the keys to the next one.
+    await still(page);
+    await page.drag(await amid(page, -1, -1), await amid(page, -2.2, 1.3));
+    await page.untilDraft((list) => places(list).startsWith('-2,1 '), 'the point to be dragged');
+    await page.key('ArrowUp');
+    await page.untilDraft((list) => places(list).startsWith('-2,2 '), 'the point to go one place up');
+    await page.press('button.mode-toggle');
+    await page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D')`, 'the torus');
+    expect(await page.evaluate(`document.querySelectorAll('input[aria-label^="p:"]').length`) === 1, 'the slider is not there on the torus');
+    // On the torus a point is taken before the dots of the line and the circle that pass there.
+    await page.evaluate('words = {}');
+    await still3d(page);
+    const at = () => page.evaluate(`eng.snapshot().objects.filter((o) => o.kind.type === 'point').map((o) => o.kind.data.position.x + ',' + o.kind.data.position.y).join(' ')`), first = await at();
+    let taken = null;
+    for (const name of ['P1', 'P2', 'P3']) {
+      const { x, y } = await page.evaluate(`words[${JSON.stringify(name)}]`), hold = [x - 9, y + 9];
+      await page.drag(hold, [hold[0] + 60, hold[1] + 25]);
+      if (await at() !== first) { taken = name; break; }
+    }
+    expect(taken, 'no point can be dragged on the torus');
+  })],
+  ['builds in spherical space, whose lines close up, and turns its far half near', (page) => inked(page, async () => {
+    const places = [[-.5, -.3, 0, 'A'], [.1, -.4, 0, 'B'], [-.2, .3, 0, 'C']];
+    const solids = places.map(([x, y, z, label], i) => ({ id: i + 1, label, kind: { type: 'point', data: { position: { x, y, z } } } }));
+    await page.load('/empty');
+    await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-autosave', ${JSON.stringify(file([spot(1, .6, .5)], { solids, next_solid_id: 4, geometry: { family: 'spherical', model: 'sphere', space: true } }))})`);
+    await page.load('/');
+    await page.press('button.origin');
+    await page.until(`!document.querySelector('.landing') && !!window.eng`, 'the canvas');
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`['A', 'B', 'C'].every((name) => words[name])`, 'the points in the space');
+    await still3d(page);
+    expect(await page.evaluate(`document.querySelector('button.view-toggle').textContent`) === '3D space', 'the space does not open');
+    const all = () => page.evaluate('JSON.parse(eng.solids_json())');
+    const built = async (count, what) => { await page.until(`JSON.parse(eng.solids_json()).length === ${count}`, what); await still3d(page); return (await all()).at(-1); };
+    const where = async (name) => { const { x, y } = await page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(), { x, y } = words[${JSON.stringify(name)}]; return { x: b.x + x - 9, y: b.y + y + 9 }; })()`); return [x, y]; };
+    const click = async (...names) => { for (const name of names) await page.click(...await where(name)); };
+    await pick(page, 'Cube');
+    expect(await page.evaluate(`!!document.querySelector('.dock-button[aria-label="Cube (its angles are above 90°)"]')`), 'the cube is not named by its angles');
+    await click('A', 'B', 'C');
+    expect((await built(4, 'a cube')).kind.type === 'cube', 'the cube');
+    await pick(page, 'Volume');
+    const [[a, b], c] = [await Promise.all([where('A'), where('B')]), await where('C')];
+    await page.click((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 12);
+    expect((await built(5, 'the volume of the cube')).kind.data.targets[0] === 4, `the volume is of ${JSON.stringify((await all()).at(-1).kind)}`);
+    await pick(page, 'Line');
+    await click('A', 'C');
+    expect((await built(6, 'a line')).kind.type === 'line', 'the line');
+    await page.key('Escape');
+    await page.key('v');
+    // Half a turn is only a way to look: what is drawn moves and the document does not.
+    const kept = JSON.stringify(await all()), slider = 'input[aria-label^="Turn: brings the far half"]';
+    if (!await page.evaluate(`!!document.querySelector('${slider}')`)) await page.press('button[aria-label="Geometry"]');
+    await page.until(`document.querySelector('${slider}')`, 'the Turn slider');
+    await still3d(page);
+    const near = await where('A');
+    await page.press('.bend-marks button', '180°');
+    await page.until(`document.querySelector('${slider}').value > 3.1`, 'the slider at half a turn');
+    await still3d(page);
+    const far = await where('A');
+    expect(Math.hypot(far[0] - near[0], far[1] - near[1]) > 20, 'the space did not turn');
+    expect(JSON.stringify(await all()) === kept, 'the turn changed the document');
+    // A point is dragged where it is seen, and goes with the pointer.
+    await page.drag(far, [far[0] + 30, far[1] + 10]);
+    await page.until(`JSON.stringify(eng.solids_json()) !== ${JSON.stringify(JSON.stringify(kept))}`, 'the point to be dragged');
+    await still3d(page);
+    const then = await where('A');
+    expect(Math.hypot(then[0] - far[0] - 30, then[1] - far[1] - 10) < 6, `the point went from ${far} to ${then}`);
+    await page.press('button[aria-label="Undo"]');
+    await page.until(`JSON.parse(eng.solids_json())[0].kind.data.position.x === -.5`, 'the drag to be one step');
+    // The globe has no room for what is built in the space.
+    await page.press('.surface-wrap > button');
+    await page.press('.curv-menu button', 'Globe');
+    await page.until(`document.body.innerText.includes('No meaning there: the 3D objects')`, 'why the globe cannot be shown');
+    expect((await all()).length === 6, 'the solids are gone');
+  })],
   ['opens drawings on the saddle and in the disk, which are no longer offered to others', async (page) => {
     const chips = `[...document.querySelectorAll('.domain-row[aria-label="Space"] button')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
-    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
+    await page.until(`${chips} === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle'`, 'the saddle with its place in the row');
     expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
     await space(page, 'Wormhole');
-    await page.until(`${chips} === 'Black holes,Wormhole*,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
+    await page.until(`${chips} === 'Black holes,Wormhole*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle'`, 'the row without the saddle');
     const domains = chips.replace('"Space"', '"Domain"').replace('button', 'button[role="radio"]');
     await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
-    await page.until(`${domains} === 'Triangle,Square,Hexagon,Disk*,Selected polygon'`, 'the disk with its place in the row');
+    await page.until(`${domains} === 'Triangle,Square,Hexagon,Disk*'`, 'the disk with its place in the row');
     expect(kinds(await page.objects()) === 'point', 'the point in the disk is gone');
     await page.press('.domain-row button', 'Square');
-    await page.until(`${domains} === 'Triangle,Square*,Hexagon,Selected polygon'`, 'the row without the disk');
+    await page.until(`${domains} === 'Triangle,Square*,Hexagon'`, 'the row without the disk');
   }],
   ['twists a wormhole open in 3D, and builds and drags on it', async (page) => {
     await start(page);
@@ -2006,14 +2434,15 @@ const TESTS = [
     await page.press('button.mode-toggle');
     await page.until(`document.querySelector('.time-row')`, 'the Twist slider');
     await sleep(1200);
-    // On the near side of the upper plane.
+    // On the far side of the upper plane, which is seen from above.
+    const [near, next] = [await amid(page, -170, 85, 1), await amid(page, -120, 100, 1)];
     await page.key('p');
-    await page.click(420, 300);
+    await page.click(...near);
     await page.untilDraft((list) => kinds(list) === 'point', 'a point on the wormhole');
     await page.key('v');
     const at = async () => (await page.objects())[0].kind.data.position;
     const before = await at();
-    await page.drag([420, 300], [470, 285]);
+    await page.drag(near, next);
     await page.until(`(() => { const p = JSON.parse(localStorage.getItem('pnm-autosave')).objects[0].kind.data.position; return Math.hypot(p.x - ${before.x}, p.y - ${before.y}) > .1; })()`, 'the point to be dragged on the surface');
     const dragged = await at();
     await page.press('.time-row button', 'helicoid');
@@ -2310,7 +2739,7 @@ const TESTS = [
     await page.untilDraft((l) => l.length === 2, 'an event placed on a sheet');
   }],
   ['opens the examples of other geometries', async (page) => {
-    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Light at a wormhole', 'riemannian', 7], ['Two triangles on a torus', 'riemannian', 14], ['A chain that always closes', 'inversive', 8], ['Circles all the way down', 'inversive', 8], ['Circles of a normed plane', 'normed', 8]];
+    const open = [['The twin paradox', 'minkowski', 11], ['One triangle, nine planes', 'cayley_klein', 9], ['Light in de Sitter space', 'cayley_klein', 8], ['Light at a wormhole', 'riemannian', 7], ['Two triangles on a torus', 'riemannian', 14], ['Seven lines, every point once', 'finite', 15], ['Three heights among 121 points', 'finite', 10], ['A chain that always closes', 'inversive', 8], ['Circles all the way down', 'inversive', 8], ['Circles of a normed plane', 'normed', 8]];
     for (const [title, family, count] of open) {
       await start(page);
       await page.press('button[aria-label="Menu"]');
@@ -2328,6 +2757,7 @@ const TESTS = [
       expect(objects.length === count, `${title} has ${objects.length} objects, not ${count}`);
     }
     expect((await page.draft()).geometry.gauge.q === 1, 'the normed example is not the taxicab plane');
+    await page.until(`document.querySelector('.hint')?.textContent.includes('Fitted to construction')`, 'the camera to frame the circles by their points');
   }],
   ['names what a glued surface has no room for, and deletes it when asked', async (page) => {
     await start(page);
@@ -2731,7 +3161,7 @@ const TESTS = [
     expect(off.theme === 'space' && off.lit === 0, `grid=0 and axes=0: ${JSON.stringify(off)}`);
     expect(manim.lit === 0, `theme=manim alone: ${JSON.stringify(manim)}`);
     // Without a figure they mean nothing, and what is kept on the device is as it was.
-    await page.load('/?view=3d&grid=1&axes=0&theme=space');
+    await page.load('/?skip&view=3d&grid=1&axes=0&theme=space');
     await page.until(`!!document.querySelector('button.origin:not(:disabled)')`, 'the landing page');
     expect(await page.evaluate(`document.documentElement.dataset.theme === 'manim' && localStorage.getItem('pnm-theme') === 'manim' && localStorage.getItem('pnm-show-grid') === 'false'`), 'a link changed what is kept');
     await page.evaluate('localStorage.clear()');
@@ -3350,6 +3780,122 @@ const TESTS = [
     const { x, y, z } = await place();
     expect(Math.hypot(x, y, z) < 1, `F was dragged to ${x}, ${y}, ${z}`);
   })],
+  ['keeps the toolbar of the Euclidean plane in every geometry, less and more, and offers nothing that cannot be used', async (page) => {
+    /** Every tool of the rail in its order, and the first of them that only some geometries have in each family. */
+    const rail = async () => (await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the toolbar to come to rest'), page.evaluate(`(async () => {
+      const tools = [], own = [];
+      for (const group of document.querySelectorAll('.tool-group')) {
+        const button = group.querySelector('.dock-button');
+        if (!group.classList.contains('multi')) { tools.push(button.getAttribute('aria-label')); continue; }
+        button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        while (!group.querySelector('.flyout')) await new Promise(requestAnimationFrame);
+        tools.push(...[...group.querySelectorAll('.flyout-item span')].map((e) => e.textContent));
+        own.push(...[...group.querySelectorAll('.flyout-line + .flyout-item span')].map((e) => e.textContent));
+        button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      }
+      return { tools, own };
+    })()`));
+    await start(page);
+    const euclid = (await rail()).tools;
+    const [axes, model] = [true, true];
+    for (const [geometry, more, has = {}] of [
+      [{ family: 'hyperbolic', model: 'poincare_disk' }, ['Horocycle about a point on the boundary', 'Hypercycle of a line through a point'], { model }],
+      [{ family: 'spherical', model: 'sphere' }, ['Antipode of a point'], { model }],
+      [{ family: 'elliptic', model: 'elliptic_disk' }, ['Pole of a line'], { model }],
+      [{ family: 'minkowski', model: 'minkowski_plane' }, ['Light cone of a point'], { axes }],
+      [{ family: 'cayley_klein', model: 'cayley_klein_chart', signature: { k1: 0, k2: 0 } }, [], { axes }],
+      [{ family: 'normed', model: 'normed_plane', gauge: { kind: 'lp', q: 1 } }, [], { axes }],
+      [{ family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'triangle' } }, []],
+      [{ family: 'riemannian', model: 'conformal_plane' }, ['Black hole', 'Light fan (source, towards)']],
+      [{ family: 'riemannian', model: 'conformal_plane', strings: true }, ['Cosmic string', 'Light fan (source, towards)']],
+      [{ family: 'polyhedral', model: 'polyhedron_net', polyhedron: { kind: 'box', size: [4, 3, 2] } }, []],
+      [{ family: 'inversive', model: 'inversive_plane' }, ['Circles touching three circles or points']],
+      [{ family: 'klein_bottle', model: 'flat_klein_bottle' }, []],
+      [{ family: 'finite', model: 'finite_grid', finite: { p: 7 } }, ['Quadrance between two points']],
+      [{ family: 'projective', model: 'projective_disk' }, ['Perspectivity from a centre onto a line', 'Involution with a centre and an axis'], {}],
+    ]) {
+      await openDraft(page, geometry, []);
+      const { tools, own } = await rail(), shared = tools.filter((name) => euclid.includes(name));
+      expect(shared.join() === euclid.filter((name) => tools.includes(name)).join(), `${geometry.family} has another order: ${shared}`);
+      expect(new Set(tools).size === tools.length && tools.length < euclid.length + 1, `${geometry.family} offers ${tools}`);
+      for (const name of more) expect(tools.some((tool) => tool.startsWith(name.split(' ').slice(0, 2).join(' '))), `${geometry.family} does not offer ${name}: ${tools}`);
+      expect(own.every((name) => !euclid.includes(name)), `the line in a family of ${geometry.family} stands before ${own}`);
+      const seen = await page.evaluate(`({
+        dimmed: [...document.querySelectorAll('.dock button, .hud button, .zoom-pill button')].filter((b) => b.disabled).map((b) => b.getAttribute('aria-label')),
+        axes: !!document.querySelector('button[aria-label="Toggle axes"]'), model: !!document.querySelector('.hud-right .view-toggle:not([aria-label*="view"])'),
+      })`);
+      expect(seen.dimmed.every((name) => ['Undo', 'Redo'].includes(name)), `${geometry.family} dims ${seen.dimmed}`);
+      expect(seen.axes === !!has.axes && seen.model === !!has.model, `${geometry.family} shows ${JSON.stringify(seen)}`);
+    }
+  }],
+  ['folds away what a view has not, a little each frame, with its key and its line in the menus', async (page) => {
+    await start(page);
+    /** The widths of the bars in every frame while `act` changes the view. */
+    const during = async (act) => {
+      await page.evaluate(`(() => {
+        window.widths = []; window.sampling = true;
+        const look = () => { widths.push(['.zoom-pill', '.hud-right'].map((s) => document.querySelector(s).getBoundingClientRect().width)); if (sampling) requestAnimationFrame(look); };
+        look();
+      })()`);
+      await act();
+      await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the bars to come to rest');
+      return page.evaluate(`(sampling = false, widths)`);
+    };
+    /** Whether a bar went from one width to another through some between them. */
+    const smooth = (widths, bar, what) => {
+      const run = widths.map((w) => w[bar]), [from, to] = [run[0], run.at(-1)];
+      expect(Math.abs(from - to) > 20, `${what} is as wide as before: ${from}, ${to}`);
+      expect(run.some((w) => (w - from) * (w - to) < -25), `${what} jumped: ${[...new Set(run.map(Math.round))]}`);
+    };
+    const axes = () => page.evaluate(`!!document.querySelector('button[aria-label="Toggle axes"]')`), kept = () => page.evaluate(`localStorage.getItem('pnm-show-axes')`);
+    expect(await axes(), 'the plane has no button for its axes');
+    smooth(await during(async () => { await page.press('.bend-marks button', 'hyperbolic'); await bent(page); }), 0, 'the bar at the bottom');
+    expect(!(await axes()), 'the hyperbolic plane offers axes');
+    const before = await kept();
+    await page.key('A', 'shift');
+    expect((await kept()) === before, 'the key turns on axes that cannot be seen');
+    await page.click(900, 300, 'right');
+    await page.until(`!!document.querySelector('.context-menu')`, 'the menu of the canvas');
+    const lines = await page.evaluate(`document.querySelector('.context-menu').innerText`);
+    expect(lines.includes('Grid') && !lines.includes('Axes'), `the menu offers ${lines}`);
+    await page.key('Escape');
+    await page.press('button[aria-label="Menu"]');
+    const rows = await page.evaluate(`document.querySelector('.menu').innerText`);
+    expect(!/GeoGebra \(|Snap to grid/.test(rows), `the menu offers ${rows}`);
+    await page.key('Escape');
+    // Back on the flat plane all are there again.
+    smooth(await during(async () => { await page.press('.bend-marks button', 'flat'); await bent(page); }), 0, 'the bar at the bottom');
+    expect(await axes(), 'the axes did not come back');
+    // The geometry is chosen in the plane only.
+    smooth(await during(async () => { await page.press('button[aria-label="Switch to 3D"]'); await page.until(`!document.querySelector('.curv-toggle')`, 'the geometry button to go'); }), 1, 'the bar at the top');
+    await page.press('button[aria-label="Switch to 2D"]');
+    await page.until(`!!document.querySelector('.curv-toggle')`, 'the geometry button');
+  }],
+  ['keeps the panel as high as it is while Time takes the kaleidoscope away and brings it back', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.until(`!!document.querySelector('.symmetry-switch') && document.getAnimations().every((a) => a.playState !== 'running')`, 'the panel');
+    for (const [mark, shown] of [['Newtonian', false], ['rotation', true]]) {
+      await page.evaluate(`(() => {
+        window.seen = []; window.sampling = true;
+        const look = () => {
+          const box = (s) => document.querySelector(s)?.getBoundingClientRect();
+          seen.push([box('.bend-panel').height, box('.k-row').height, box('.symmetry-switch')?.width ?? 0, box('.k-slider').width]);
+          if (sampling) requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+      await page.press('.time-slider .bend-marks button', mark);
+      await page.until(`!!document.querySelector('.symmetry-switch') === ${shown}`, `the switch at ${mark}`);
+      await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the panel to come to rest');
+      const seen = await page.evaluate(`(sampling = false, seen)`), of = (i) => seen.map((s) => s[i]);
+      for (const i of [0, 1]) expect(Math.max(...of(i)) - Math.min(...of(i)) < 1, `the ${i ? 'row' : 'panel'} was ${[...new Set(of(i).map(Math.round))]} high on the way to ${mark}`);
+      const [full, none] = [Math.max(...of(2)), 0];
+      expect(of(2).some((w) => w > none + 5 && w < full - 5), `the switch jumped: ${[...new Set(of(2).map(Math.round))]}`);
+      const steps = of(3).slice(1).map((w, k) => Math.abs(w - of(3)[k]));
+      expect(Math.max(...steps) < full * .6, `the slider beside it jumped by ${Math.max(...steps)}`);
+    }
+  }],
   ['groups the tools of space by what they make, and leads from a surface of the hyperbolic plane to its solids', async (page) => {
     await start(page);
     await page.press('button[aria-label="Switch to 3D"]');
@@ -4242,6 +4788,65 @@ const TESTS = [
       const { copies, gradients } = await page.evaluate('seen');
       expect(!copies && !gradients, `${copies} copies of the layer and ${gradients} fills with a gradient`);
     } finally {
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+  }],
+  ['sweeps a circle as the engine arrives, closes it when the app is ready, and shrinks it into the origin', async (page) => {
+    // Every frame in which the circle is to be seen, and where it ends.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      window.seen = [];
+      const place = (node) => { const box = node.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width }; };
+      const look = () => {
+        requestAnimationFrame(look);
+        const circle = document.getElementById('loading'), origin = document.querySelector('button.origin'), sweep = circle?.querySelector('.sweep');
+        if (!circle?.getClientRects().length) return;
+        const closing = circle.className === 'closing';
+        seen.push({ part: 1 - parseFloat(getComputedStyle(sweep).strokeDashoffset), closing, ready: !!origin && !origin.disabled });
+        if (!closing || window.end) return;
+        const [shrink] = sweep.getAnimations();
+        shrink.currentTime = shrink.effect.getComputedTiming().endTime - 1;
+        window.end = { ring: place(sweep), origin: place(origin), dot: origin.firstElementChild.offsetWidth };
+        shrink.currentTime = 0;
+      };
+      requestAnimationFrame(look);
+    }` });
+    const landed = `!document.getElementById('loading') && !!document.querySelector('button.origin')`;
+    try {
+      await page.load('/empty');
+      await page.evaluate('localStorage.clear()');
+      traffic.asked.length = 0;
+      let arrive;
+      traffic.hold = new Promise((done) => { arrive = done; });
+      await page.send('Page.navigate', { url: `${page.origin}/` });
+      await page.until(`window.seen?.at(-1)?.part > .4`, 'the circle to be swept as far as the engine has come');
+      const early = await page.evaluate('seen');
+      expect(early.every((frame) => frame.part < .5 && !frame.closing), `the circle is ahead of the engine: ${JSON.stringify(early.at(-1))}`);
+      arrive();
+      await page.until(landed, 'the landing page');
+      const { seen, end } = await page.evaluate('({ seen, end })');
+      const back = seen.findIndex((frame, i) => i > 0 && frame.part < seen[i - 1].part);
+      expect(back < 0, `the sweep goes back: ${JSON.stringify(seen.slice(back - 1, back + 1))}`);
+      const wrong = seen.find((frame) => (frame.closing ? frame.part < 1 || !frame.ready : frame.part >= 1));
+      expect(!wrong, `the circle is closed though the app is not ready, or not closed as it shrinks: ${JSON.stringify(wrong)}`);
+      expect(Math.hypot(end.ring.x - end.origin.x, end.ring.y - end.origin.y) < 1 && Math.abs(end.ring.width - end.dot) < 4, `the circle does not end as the dot at the origin: ${JSON.stringify(end)}`);
+      const engine = traffic.asked.filter((url) => url.startsWith('/wasm/')).sort();
+      expect(engine.length === 2 && /^\/wasm\/pnm_core\.js\?v=([0-9a-f]{12}) \/wasm\/pnm_core_bg\.wasm\?v=\1$/.test(engine.join(' ')), `the engine was not fetched once, with one hash: ${engine}`);
+
+      traffic.hold = null;
+      await page.load('/');
+      await page.until(`!!document.querySelector('button.origin:not(:disabled)')`, 'the landing page');
+      expect(await page.evaluate('location.search === "?skip" && seen.length === 0'), 'the circle is seen though it is skipped');
+
+      // The line is cut half way.
+      let cut;
+      traffic.hold = new Promise((_, fail) => { cut = fail; });
+      await page.send('Page.navigate', { url: `${page.origin}/` });
+      await page.until(`window.seen?.at(-1)?.part > .4`, 'the circle to be swept as far as the engine has come');
+      cut();
+      await page.until(`${landed} && document.querySelector('.landing-hint').textContent.includes('Geometry engine unavailable')`, 'the error');
+      expect(await page.evaluate('seen.length > 0 && !window.end'), 'the circle closes though the engine did not come');
+    } finally {
+      traffic.hold = null;
       await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
     }
   }],

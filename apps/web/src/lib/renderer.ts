@@ -8,9 +8,10 @@ import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { EDGE } from './edgeFade';
 import { glow, lowQuality } from './quality';
+import { CHOOSING, wholeCurve, type Lattice, type LatticeCurve, type LatticeFigure } from './lattice';
 import { isManim, smooth } from './theme';
 import { measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
-import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type PolyhedronNet, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -72,6 +73,37 @@ let hyperbolicShapes: Map<number, Float64Array> | null = null;
 export interface GluedView { width: number; height: number; twisted: boolean; strip: boolean; middle(a: Vec2, b: Vec2): Vec2 }
 let glued: GluedView | null = null;
 export function setGlued(view: GluedView | null): void { glued = view; }
+/** The points of the curves of a finite plane, and the picture on its way to them. */
+let finite: LatticeFigure | null = null;
+let lattice: Lattice | null = null;
+export function setLattice(figure: LatticeFigure | null, picture: Lattice | null): void { finite = figure; lattice = picture; }
+/** The net of a solid, with the other places of the points on its cut edges, and the pair of cut edges that is pointed at. */
+let net: PolyhedronNet | null = null;
+let twins: Map<number, Vec2[]> = new Map();
+let pointedCut: number | null = null;
+export function setNet(next: PolyhedronNet | null, others: Map<number, Vec2[]> = new Map(), pointed: number | null = null): void { net = next; twins = others; pointedCut = pointed; }
+/** How strongly each pair of cut edges is lit, and whether that is still changing. */
+let cutLight: number[] = [];
+let cutLightAt = 0;
+export const netMoving = (): boolean => !!net && net.cuts.some((_, i) => Math.abs((cutLight[i] ?? 0) - (i === pointedCut ? 1 : 0)) > .01);
+/** Which pair of cut edges is within reach of a place of the canvas. */
+export function hitTestCut(x: number, y: number, width: number, height: number, view: CanvasView): number | null {
+  let best: number | null = null, near = 14;
+  net?.cuts.forEach(({ first, second }, i) => {
+    for (const edge of [first, second]) {
+      const [a, b] = edge.map((p) => screenPoint(p, width, height, view)), dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
+      const away = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+      if (away < near) { near = away; best = i; }
+    }
+  });
+  return best;
+}
+/** Every place a point is drawn in: also the opposite one on the rim of the projective disk, and the other copy of a cut edge. */
+function spotsOf(id: number, position: Vec2): Vec2[] {
+  const twin = rimTwin(position);
+  return [position, ...(twin ? [twin] : []), ...(twins.get(id) ?? [])];
+}
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
 /** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
 let lightGrid: ArrayLike<number> | null = null;
@@ -95,7 +127,9 @@ export function setTint(next: Tint | null): void { tint = next; }
 let kaleidoscope: Kaleidoscope | null = null;
 export function setKaleidoscope(now: Kaleidoscope | null): void { kaleidoscope = now; }
 let holeShapes: readonly HoleShape[] = [];
-export function setHoles(holes: readonly HoleShape[]): void { holeShapes = holes; }
+/** Whether they are cosmic strings. */
+let stringy = false;
+export function setHoles(holes: readonly HoleShape[], strings = false): void { holeShapes = holes; stringy = strings; }
 /** Decodes the engine's `[id, count, ...]` lists. */
 export function readPacked(flat: Float64Array): Map<number, Float64Array> {
   const map = new Map<number, Float64Array>();
@@ -172,6 +206,11 @@ export function setHyperbolicAngles(angles: Map<number, AngleShape>): void { hyp
 
 /** Set for a document of spacetime: its angles as the engine reads them, each with its rapidity. */
 let spacetime: Map<number, AngleShape> | null = null;
+/** The dual of a projective figure, under the ids of its objects, and how far it is drawn (0..1). */
+export interface DualFigure { points: PointPositions; straights: StraightGeometries; curves: Map<number, Vec2[]>; }
+let dual: DualFigure | null = null;
+let dualProgress = 1;
+export function setDual(figure: DualFigure | null, progress = 1): void { dual = figure; dualProgress = progress; }
 /** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute. */
 let lightSlope = 1;
 export function setSpacetime(angles: Map<number, AngleShape> | null, slope = 1): void { spacetime = angles; lightSlope = slope; }
@@ -402,8 +441,7 @@ export function hitTestPoint(
     if (!isPointObject(object) || object.hidden) continue;
     const position = positions.get(object.id);
     if (!position) continue;
-    const twin = rimTwin(position);
-    for (const spot of twin ? [position, twin] : [position]) {
+    for (const spot of spotsOf(object.id, position)) {
       const p = screenPoint(spot, width, height, view);
       const distance = Math.hypot(x - p.x, y - p.y);
       if (distance < nearestDistance) {
@@ -432,6 +470,11 @@ export function hitTestCurve(
   for (const object of construction.objects) {
     if (object.hidden) continue;
     let distance = Infinity;
+    const dots = finite?.dots.get(object.id) ?? [];
+    for (let i = 0; i < dots.length; i += 2) {
+      const at = screenPoint({ x: dots[i], y: dots[i + 1] }, width, height, view);
+      distance = Math.min(distance, Math.hypot(x - at.x, y - at.y));
+    }
     const straight = straights.get(object.id);
     if (!straight && isVector(object)) {
       const ends = object.kind.data as { start: number; end: number };
@@ -516,7 +559,7 @@ export function hitTestCurve(
       const circle = circleShapes.get(object.id)!;
       const pc = screenPoint(circle.center, width, height, view);
       distance = Math.abs(Math.hypot(x - pc.x, y - pc.y) - circle.radius * WORLD_SCALE * view.zoom);
-    } else {
+    } else if (!dots.length) {
       continue;
     }
     if (distance < nearestDistance) {
@@ -537,12 +580,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; finite: LatticeFigure | null; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -663,6 +706,8 @@ function stampSprite(context: CanvasRenderingContext2D, x: number, y: number, ra
 const WHITE = legible('255,255,255');
 /** Light in spacetime; the absolute, the line at infinity and the arrows of a glued side; what a hole or a neck gives off. */
 const LIGHT = legible('255,209,128'), AMBER = legible('217,164,65');
+/** The dual of a projective figure, as in the 3D view (`DUAL_COLOR` in the engine). */
+const DUAL = '#f07a8c';
 const starlight = () => legible(isManim() ? '242,178,94' : '255,201,138');
 /** The ink of lines, points, names and axes: white in Space, parchment cream in the Manim theme. */
 const inkRgb = () => (isManim() ? MANIM_INK : WHITE);
@@ -1047,6 +1092,8 @@ export function drawConstruction(
     context.textAlign = 'start';
   }
 
+  if (net) drawNet(below(), net, width, height, view);
+
   // Curves first so points always sit on top of them.
   const margin = 40;
   const lit = (id: number) => selectedId === id || highlightIds.has(id) || extras.hoverId === id;
@@ -1055,7 +1102,7 @@ export function drawConstruction(
   // styled, fading or still-animating curves are drawn one by one. That keeps thousands of objects cheap.
   const special: GeometryObject[] = [];
   const shared = new Map<string | undefined, GeometryObject[]>();
-  for (const object of construction.objects) {
+  for (const object of lattice ? [] : construction.objects) {
     if (isPointObject(object) || object.kind.type === 'text') continue;
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
@@ -1072,9 +1119,11 @@ export function drawConstruction(
   for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   drawAreas(below, construction, extras, width, height, view, lit);
   if (neck > 0) drawNeck(below(), cx, cy, neck * scale);
-  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) drawHole(below(), hole, width, height, view);
+  for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) (stringy ? drawString : drawHole)(below(), hole, width, height, view);
   const pen: Pen = layer ?? canvasPen(front);
   if (kaleidoscope && !(layer && drawCopies(layer, kaleidoscope, construction, extras, lit, cx, cy, scale))) drawCopiesPlainly(below(), kaleidoscope, construction, extras, lit, cx, cy, scale);
+  drawDual(pen, (dot) => (layer ? layer.dot(dot) : drawDot(front, dot)), construction.objects, extras, width, height, view, lit);
+  if (lattice) drawLattice(pen, (dot) => (layer ? layer.dot(dot) : drawDot(front, dot)), lattice, construction.objects, extras, width, height, view, lit);
   for (const [color, group] of shared) {
     pen.beginPath();
     for (const object of group) traceCurve(pen, maps, object, width, height, view, 1, null);
@@ -1139,6 +1188,7 @@ export function drawConstruction(
   drawShadows(context, extras, width, height, view);
   drawPulses(context, extras.pulses, extras.now, width, height, view);
   if (glued) drawDomain(context, glued, height, cx, cy, scale);
+  if (lattice) drawDomain(context, { width: 2 * lattice.side, height: 2 * lattice.side, twisted: false, strip: false }, height, cx, cy, scale);
 
   drawConstraintMarks(context, construction, pointPositions, width, height, view);
   if (extras.pins?.size) drawPins(context, construction, pointPositions, extras, width, height, view);
@@ -1236,13 +1286,37 @@ function drawHole(context: CanvasRenderingContext2D, hole: HoleShape, width: num
   context.fill();
 }
 
+/** A cosmic string, seen from its end: a point of light in a ring that is open by the part of a turn that is missing. */
+function drawString(context: CanvasRenderingContext2D, string: HoleShape, width: number, height: number, view: CanvasView): void {
+  const at = screenPoint(string, width, height, view), size = isManim() ? 13 : 12;
+  if (at.x + 40 < 0 || at.y + 40 < 0 || at.x - 40 > width || at.y - 40 > height) return;
+  const light = starlight(), strength = Math.min(1, string.mass / .06), half = Math.PI * string.mass;
+  for (const [radius, alpha] of [[30, .025], [22, .035], [15, .05], [9, .09]]) {
+    context.beginPath();
+    context.arc(at.x, at.y, radius, 0, Math.PI * 2);
+    context.fillStyle = `rgba(${light},${alpha * strength})`;
+    context.fill();
+  }
+  context.beginPath();
+  context.arc(at.x, at.y, size, half, 2 * Math.PI - half);
+  context.lineWidth = isManim() ? 2.4 : 1.6;
+  context.strokeStyle = `rgba(${light},${.85 * strength})`;
+  context.stroke();
+  // The two edges that are one.
+  context.beginPath();
+  for (const side of [-half, half]) { context.moveTo(at.x + 5 * Math.cos(side), at.y + 5 * Math.sin(side)); context.lineTo(at.x + size * Math.cos(side), at.y + size * Math.sin(side)); }
+  context.lineWidth = 1;
+  context.strokeStyle = `rgba(${light},${.5 * strength})`;
+  context.stroke();
+}
+
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
 
 /**
  * The rectangle that is the whole surface: nothing is drawn beyond it, and arrows on its sides say how they are
  * glued (arrows that point the same way meet head to head).
  */
-function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, height: number, cx: number, cy: number, scale: number): void {
+function drawDomain(context: CanvasRenderingContext2D, surface: Omit<GluedView, 'middle'>, height: number, cx: number, cy: number, scale: number): void {
   const w = surface.width / 2 * scale, h = surface.height / 2 * scale;
   context.save();
   context.lineWidth = 1.2;
@@ -1286,6 +1360,53 @@ function drawDomain(context: CanvasRenderingContext2D, surface: GluedView, heigh
     context.textAlign = 'center';
     context.fillText(words, cx, cy + h + 17);
   }
+  context.restore();
+}
+
+/** The net of a solid: its faces, dashed where it is folded, and the edges it is cut along. The two copies of a cut edge that is pointed at
+ * light up, with arrows that meet when the solid is folded. */
+function drawNet(context: CanvasRenderingContext2D, { faces, folds, cuts }: PolyhedronNet, width: number, height: number, view: CanvasView): void {
+  const now = performance.now(), blend = 1 - Math.exp(-Math.min(64, now - cutLightAt) / 70);
+  cutLightAt = now;
+  cutLight = cuts.map((_, i) => { const from = cutLight[i] ?? 0, to = i === pointedCut ? 1 : 0; return Math.abs(to - from) < .01 ? to : from + (to - from) * blend; });
+  const place = (p: Vec2) => screenPoint(p, width, height, view), ink = inkRgb();
+  const strokes = (edges: readonly (readonly Vec2[])[], closed = false) => {
+    context.beginPath();
+    for (const edge of edges) {
+      edge.map(place).forEach((p, i) => (i ? context.lineTo(p.x, p.y) : context.moveTo(p.x, p.y)));
+      if (closed) context.closePath();
+    }
+  };
+  context.save();
+  strokes(faces, true);
+  context.fillStyle = `rgba(${ink},${isManim() ? .06 : .045})`;
+  context.fill();
+  context.lineCap = context.lineJoin = 'round';
+  context.setLineDash([6, 6]);
+  context.lineWidth = 1.1;
+  context.strokeStyle = `rgba(${ink},.32)`;
+  strokes(folds);
+  context.stroke();
+  context.setLineDash([]);
+  context.lineWidth = 1.4;
+  context.strokeStyle = `rgba(${ink},.6)`;
+  strokes(cuts.flatMap(({ first, second }) => [first, second]));
+  context.stroke();
+  cuts.forEach(({ first, second }, i) => {
+    const light = cutLight[i];
+    if (light <= 0) return;
+    context.strokeStyle = `rgba(${AMBER},${.9 * light})`;
+    context.lineWidth = 1.4 + 1.6 * light;
+    strokes([first, second]);
+    for (const edge of [first, second]) {
+      const [a, b] = edge.map(place), length = Math.hypot(b.x - a.x, b.y - a.y), dx = (b.x - a.x) / length, dy = (b.y - a.y) / length;
+      const x = (a.x + b.x) / 2 + 5 * dx, y = (a.y + b.y) / 2 + 5 * dy;
+      context.moveTo(x - dx * 10 - dy * 6, y - dy * 10 + dx * 6);
+      context.lineTo(x, y);
+      context.lineTo(x - dx * 10 + dy * 6, y - dy * 10 - dx * 6);
+    }
+    context.stroke();
+  });
   context.restore();
 }
 
@@ -1587,6 +1708,113 @@ function drawCurve(pen: Pen, maps: SceneMaps, object: GeometryObject, width: num
   if (light > .01) for (let i = 0; i < tips.length; i += 2) pen.glow(tips[i], tips[i + 1], 16, light * faded, WHITE);
 }
 
+/** How much of a point is there: the square takes it in as it grows over it. */
+const takenIn = (x: number, y: number) => Math.min(1, 2 * ((lattice?.side ?? Infinity) - Math.max(Math.abs(x), Math.abs(y))));
+
+/** A finite plane: every point there is, faint, and on them the figure. */
+function drawLattice(pen: Pen, dot: (dot: Dot) => void, { side, curves, aim }: Lattice, objects: readonly GeometryObject[], extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
+  const manim = isManim(), rgb = inkRgb(), most = Math.ceil(side);
+  for (let x = -most; x <= most; x++) for (let y = -most; y <= most; y++) {
+    const there = takenIn(x, y);
+    if (there > 0) dot({ ...screenPoint({ x, y }, width, height, view), ...PLAIN_DOT, size: manim ? 2.2 : 1.7, rgb, alpha: there * (manim ? .45 : .36) });
+  }
+  // The wider dots of circles and conics lie under those of lines, so that both are seen where they share a point.
+  const wide = (object: GeometryObject) => object.kind.type === 'circle' || object.kind.type === 'conic_five';
+  for (const object of [...objects.filter(wide), ...objects.filter((object) => !wide(object))]) {
+    const curve = curves.get(object.id), on = lit(object.id);
+    if (curve) drawFiniteCurve(pen, dot, curve, object, width, height, view, revealProgress(extras, object.id), on, visibility(object, extras, on), sweepProgress(extras, object.id), extras.indicate?.get(object.id) ?? 0, extras.levels?.get(object.id));
+  }
+  const choosing = curves.get(CHOOSING);
+  if (choosing) drawFiniteCurve(pen, dot, choosing, { id: CHOOSING, kind: { type: choosing.strokes.size ? 'line' : 'circle' } } as GeometryObject, width, height, view, 1, false, .5);
+  if (aim) {
+    const at = screenPoint(aim, width, height, view);
+    pen.beginPath();
+    pen.arc(at.x, at.y, 8.5, 0, Math.PI * 2);
+    pen.stroke(plainStroke(accent(), manim ? 2 : 1.4, .85), aim.level);
+  }
+}
+const PLAIN_DOT = { glow: 0, glowAlpha: 0, ring: 0, ringRgb: WHITE, ringAlpha: 0, hollow: null };
+
+/** A curve of a finite plane: its points, and for a line the thin strokes that lead from one to the next. */
+function drawFiniteCurve(pen: Pen, dot: (dot: Dot) => void, curve: LatticeCurve, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number, sweep = 1, pulse = 0, level?: number): void {
+  if (alpha <= .003) return;
+  const manim = isManim(), light = glow(), faded = Math.min(1, alpha), style = strokeOf(emphasised, toned(object, emphasised));
+  const on = manim && level !== undefined ? level : emphasised ? 1 : 0;
+  const turned = manim && (level !== undefined || pulse > 0) ? rgbOf({ color: mixed(rgbOf(toned(object)), object.style?.color && !pulse ? rgbOf(object.style) : accent(), Math.max(on, pulse)) }) : style.rgb;
+  // A width chosen for the curve is that of its dots too.
+  const thick = (object.style?.width ?? 0) / (manim ? 3 : 1.7) || 1;
+  for (const { run, level: there } of curve.strokes.values()) {
+    pen.beginPath();
+    traceStrokes(pen, run, progress, width, height, view);
+    pen.stroke({ ...style, rgb: turned, core: thick * ((manim ? 1.8 : 1.1) + .5 * on), coreAlpha: (manim ? .55 : .38) + .35 * on, haloAlpha: 0 }, faded * there);
+  }
+  const size = thick * (curve.strokes.size ? (manim ? 4 : 3) : (manim ? 5 : 4.2)) + .5 * on, count = curve.dots.size, head = easeOut(sweep) * count;
+  let i = 0;
+  for (const { x, y, level: own } of curve.dots.values()) {
+    // Each comes as the drawing reaches it, and flares as the light of a picked curve goes by.
+    const come = easeOut(Math.min(1, Math.max(0, progress * count - i))), flare = sweep < 1 && progress >= 1 ? Math.max(0, 1 - Math.abs(i - head) / 1.6) * (1 - sweep * sweep) * light : 0;
+    const there = own * takenIn(x, y);
+    i++;
+    if (come * there <= .003) continue;
+    const r = size * come * (1 + .5 * flare + (manim ? .25 : .7) * pulse);
+    dot({ ...PLAIN_DOT, ...screenPoint({ x, y }, width, height, view), size: r, rgb: flare > .25 ? legible('235,250,255') : turned, alpha: faded * there,
+      glow: (emphasised ? 22 : 13) * thick + 12 * flare + 26 * pulse, glowAlpha: light > .01 ? Math.min(1, (emphasised ? .7 : .4) + .5 * flare + .4 * pulse) * light * come : 0 });
+  }
+}
+/** The strokes of a line of a finite plane, each from side to side of the square, as far as `part` of them all together. */
+function traceStrokes(pen: Pen, run: Float64Array, part: number, width: number, height: number, view: CanvasView): void {
+  // Four numbers each, and two between them.
+  const long = (i: number) => Math.hypot(run[i + 2] - run[i], run[i + 3] - run[i + 1]);
+  const side = lattice?.side ?? Infinity;
+  let left = 0;
+  for (let i = 0; i < run.length; i += 6) left += part * long(i);
+  for (let i = 0; i < run.length && left > 0; i += 6) {
+    // While the square grows it ends where the square does.
+    let start = 0, end = Math.min(1, left / long(i));
+    left -= long(i);
+    for (const k of [i, i + 1]) {
+      const way = run[k + 2] - run[k], one = (-side - run[k]) / way, other = (side - run[k]) / way;
+      start = Math.max(start, Math.min(one, other));
+      end = Math.min(end, Math.max(one, other));
+    }
+    if (!(start < end)) continue;
+    const from = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view), to = screenPoint({ x: run[i + 2], y: run[i + 3] }, width, height, view);
+    pen.moveTo(from.x + (to.x - from.x) * start, from.y + (to.y - from.y) * start);
+    pen.lineTo(from.x + (to.x - from.x) * end, from.y + (to.y - from.y) * end);
+  }
+}
+
+/** The dual of a projective figure lies under it, thinner and in a colour of its own: a line for each point, a point for each line, and a conic
+ * for a conic. What is picked or hovered takes its dual along. */
+function drawDual(pen: Pen, dot: (dot: Dot) => void, objects: readonly GeometryObject[], extras: Extras, width: number, height: number, view: CanvasView, lit: (id: number) => boolean, strength = 1): void {
+  if (!dual || dualProgress <= 0) return;
+  const { points, straights, curves } = dual, maps: SceneMaps = { positions: points, straights, circles: new Map() };
+  const trace = (object: GeometryObject, progress: number) => {
+    const run = curves.get(object.id);
+    if (run) traceConic(pen, run.map((p) => (Number.isFinite(p.x) ? screenPoint(p, width, height, view) : p)), width, height, progress, null);
+    else traceCurve(pen, maps, object, width, height, view, progress, null);
+  };
+  // The still ones share one stroke.
+  const still: GeometryObject[] = [];
+  for (const object of objects) {
+    const at = points.get(object.id);
+    if (!at && !straights.has(object.id) && !curves.has(object.id)) continue;
+    const on = lit(object.id), alpha = visibility(object, extras, on) * strength, progress = Math.min(dualProgress, revealProgress(extras, object.id));
+    if (alpha <= .003 || progress <= 0) continue;
+    if (at) for (const spot of dotsOf(points, { id: object.id, kind: { type: 'point', data: { position: at } }, style: { color: DUAL, point_size: on ? 3.6 : 2.8 } }, width, height, on, view, 40, alpha, 0, progress)) dot(spot);
+    else if (alpha === 1 && progress === 1 && !on) still.push(object);
+    else {
+      pen.beginPath();
+      trace(object, progress);
+      pen.stroke(strokeOf(on, { color: DUAL, width: on ? 2.2 : 1.2 }), alpha);
+    }
+  }
+  if (!still.length) return;
+  pen.beginPath();
+  for (const object of still) trace(object, 1);
+  pen.stroke(strokeOf(false, { color: DUAL, width: 1.2 }));
+}
+
 /** A vector whose ends stand in one place has no direction: a small ring shows that it is there. */
 const ZERO_RING = 7;
 const isZeroVector = (p: Vec2, q: Vec2) => Math.hypot(q.x - p.x, q.y - p.y) < .01;
@@ -1803,7 +2031,7 @@ function dimensionAngle(path: Vec2[], at: Vec2): number {
   return Math.atan2(after.y - before.y, after.x - before.x);
 }
 
-function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string, size = 12): void {
+function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue, quantity: Quantity, at: Vec2, width: number, height: number, view: CanvasView, on: boolean, ink: string, size = 12, oneWay = false): void {
   const toScreen = (flat: Float64Array): Vec2[] => toScreenRun(flat, width, height, view);
   const { line, feet } = measured.dimension!;
   const path = toScreen(line);
@@ -1853,7 +2081,8 @@ function drawDimension(context: CanvasRenderingContext2D, measured: MeasureValue
     context.fillStyle = `rgba(${ink},${on ? .85 : .5})`;
     context.fill();
   };
-  if (!open[0]) arrow(path[0], path[Math.min(2, path.length - 1)]);
+  // Where the way back takes another time, in a wind or by Funk's distance, only the way there has an arrow.
+  if (!open[0] && !oneWay) arrow(path[0], path[Math.min(2, path.length - 1)]);
   if (!open[1]) arrow(path[path.length - 1], path[Math.max(0, path.length - 3)]);
   // The number sits where the engine put it, upright, just below the line and turned to run along it there.
   const along = dimensionAngle(path, at);
@@ -2048,7 +2277,7 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
     const on = lit(object.id);
     const size = measureSize(object.style);
     if (measured.dimension) {
-      drawDimension(context, measured, quantity, at, width, height, view, on, inkOf(object.style, on), size);
+      drawDimension(context, measured, quantity, at, width, height, view, on, inkOf(object.style, on), size, !!(construction.geometry?.gauge?.wind || construction.geometry?.domain?.funk));
       continue;
     }
     context.font = uiFont(size);
@@ -2099,6 +2328,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
     // Manim's FadeOut on its smooth rate; Space lets points exhale a ring.
     const alpha = manim ? 1 - smooth(t) : 1 - smoothStep(t);
     const maps: SceneMaps = { positions: ghost.positions, straights: ghost.straights, circles: ghost.circles };
+    drawDual(canvasPen(context), (dot) => drawDot(context, dot), ghost.objects, extras, width, height, view, () => false, alpha);
     for (const object of ghost.objects) {
       if (isPointObject(object)) {
         // Points exhale a ring as they go.
@@ -2117,7 +2347,8 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         if (world) drawText(context, object, screenPoint(world, width, height, view), false, alpha);
       } else {
         drawFill(context, maps, object, width, height, view, 1, false, alpha);
-        drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
+        if (finite) drawFiniteCurve(canvasPen(context), (dot) => drawDot(context, dot), wholeCurve(finite, object.id), object, width, height, view, 1, false, alpha);
+        else drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
         drawLineMarks(context, object, alpha, false, width, height, view);
         drawCurveName(context, object, alpha, width, height, view);
         if (object.style?.arrow && object.kind.type === 'segment') drawArrowhead(canvasPen(context), maps, object, width, height, view, Math.min(1, alpha));
@@ -2273,8 +2504,7 @@ function dotAt(position: Vec2, object: GeometryObject, width: number, height: nu
 /** A point as it is drawn. On the rim of the projective disk it is also at the opposite place: the same point, drawn again with the same effects. */
 function dotsOf(positions: PointPositions, object: GeometryObject, width: number, height: number, emphasised: boolean, view: CanvasView, margin: number, alpha = 1, pulse = 0, grow = 1, light = glow()): Dot[] {
   const position = positions.get(object.id);
-  const twin = position && rimTwin(position);
-  return (position ? (twin ? [position, twin] : [position]) : [])
+  return (position ? spotsOf(object.id, position) : [])
     .map((spot) => dotAt(spot, object, width, height, emphasised, view, margin, alpha, pulse, grow, light)).filter((dot) => dot !== null);
 }
 
@@ -2502,6 +2732,25 @@ export function drawTexName(context: CanvasRenderingContext2D, name: string, x: 
 }
 
 /** Adds a curve to the current path (no stroking). `tips` receives the growing ends of an animating curve. */
+/** A new conic grows from the middle of each of its pieces (the vertex) in both directions. */
+function traceConic(context: PathSink, whole: Vec2[], width: number, height: number, progress: number, tips: number[] | null): void {
+  for (const run of conicPieces(whole)) {
+    const n = run.length, mid = Math.floor(n / 2), reach = Math.ceil(mid * Math.min(1, progress));
+    const from = Math.max(0, mid - reach), to = Math.min(n - 1, mid + reach);
+    let drawing = false;
+    for (let i = from; i <= to; i++) {
+      const p = run[i];
+      const far = Math.abs(p.x - width / 2) > width * 4 || Math.abs(p.y - height / 2) > height * 4; // off in the distance
+      if (far) { drawing = false; continue; }
+      if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
+    }
+    if (progress < 1 && tips) {
+      tips.push(run[from].x, run[from].y);
+      if (to !== from) tips.push(run[to].x, run[to].y);
+    }
+  }
+}
+
 function traceCurve(
   context: PathSink,
   maps: SceneMaps,
@@ -2664,22 +2913,7 @@ function traceCurve(
       }
     }
   } else if (conicShapes.has(object.id)) {
-    // A new conic grows from the middle of each of its pieces (the vertex) in both directions.
-    for (const run of conicPieces(conicRun(object.id, width, height, view))) {
-      const n = run.length, mid = Math.floor(n / 2), reach = Math.ceil(mid * (animating ? progress : 1));
-      const from = Math.max(0, mid - reach), to = Math.min(n - 1, mid + reach);
-      let drawing = false;
-      for (let i = from; i <= to; i++) {
-        const p = run[i];
-        const far = Math.abs(p.x - width / 2) > width * 4 || Math.abs(p.y - height / 2) > height * 4; // off in the distance
-        if (far) { drawing = false; continue; }
-        if (drawing) context.lineTo(p.x, p.y); else { context.moveTo(p.x, p.y); drawing = true; }
-      }
-      if (animating && tips) {
-        tips.push(run[from].x, run[from].y);
-        if (to !== from) tips.push(run[to].x, run[to].y);
-      }
-    }
+    traceConic(context, conicRun(object.id, width, height, view), width, height, progress, tips);
   } else if (maps.circles.has(object.id)) {
     const circle = maps.circles.get(object.id)!;
     const c = screenPoint(circle.center, width, height, view);

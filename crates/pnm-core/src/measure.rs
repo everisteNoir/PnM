@@ -37,6 +37,8 @@ pub enum Quantity {
     ParallelAngle,
     /// Euclidean only: the dot product of two vectors.
     Dot,
+    /// Finite planes only: `(Δx)² + (Δy)²` between two points, from 0 to `p - 1`.
+    Quadrance,
 }
 
 impl Quantity {
@@ -52,6 +54,7 @@ impl Quantity {
             Self::CrossRatio => "λ",
             Self::ParallelAngle => "Π",
             Self::Dot => "·",
+            Self::Quadrance => "Q",
         }
     }
 
@@ -66,6 +69,7 @@ impl Quantity {
             "cross_ratio" => Self::CrossRatio,
             "parallel_angle" => Self::ParallelAngle,
             "dot" => Self::Dot,
+            "quadrance" => Self::Quadrance,
             _ => return None,
         })
     }
@@ -74,6 +78,9 @@ impl Quantity {
     pub fn supported_in(self, family: GeometryFamily) -> bool {
         if self == Self::Dot {
             return family == GeometryFamily::Euclidean;
+        }
+        if self == Self::Quadrance {
+            return family == GeometryFamily::Finite;
         }
         match family {
             GeometryFamily::Euclidean => !matches!(self, Self::CrossRatio | Self::ParallelAngle),
@@ -98,6 +105,7 @@ impl Quantity {
             }
             // Incidence only: distances, angles and areas need a metric; the cross-ratio does not.
             GeometryFamily::Projective | GeometryFamily::Inversive => self == Self::CrossRatio,
+            GeometryFamily::Finite => false,
             // A norm measures lengths; its areas are those of the coordinates, and slopes are as drawn.
             GeometryFamily::Normed => matches!(
                 self,
@@ -115,6 +123,10 @@ impl Quantity {
             GeometryFamily::Riemannian => {
                 !matches!(self, Self::Slope | Self::CrossRatio | Self::ParallelAngle)
             }
+            GeometryFamily::Polyhedral => matches!(
+                self,
+                Self::Distance | Self::Length | Self::Radius | Self::Area
+            ),
         }
     }
 }
@@ -396,7 +408,7 @@ impl Construction {
                 .ok_or(GeometryError::UnknownObject(id))
         };
         let wanted = match quantity {
-            Quantity::Distance | Quantity::ParallelAngle | Quantity::Dot => 2,
+            Quantity::Distance | Quantity::ParallelAngle | Quantity::Dot | Quantity::Quadrance => 2,
             Quantity::CrossRatio => 4,
             _ => 1,
         };
@@ -408,7 +420,7 @@ impl Construction {
         }
         let first = kind_of(targets[0])?;
         let suits = match quantity {
-            Quantity::Distance => {
+            Quantity::Distance | Quantity::Quadrance => {
                 let second = kind_of(targets[1])?;
                 if targets[0] == targets[1] {
                     return Err(GeometryError::IdenticalPoints);
@@ -463,14 +475,15 @@ impl Construction {
         }
     }
 
-    /// The dimension line of a straight segment, drawn as in the Euclidean plane.
+    /// The dimension line of a straight segment, drawn as in the Euclidean plane; where the way back is another it stands on
+    /// the right of the way there, so that both can be seen.
     pub(crate) fn flat_dimension(&self, pa: Vec2, pb: Vec2, offset: f64) -> Option<Dimension> {
         let direction = (pb - pa) * (1.0 / pa.distance(pb));
         if !direction.x.is_finite() || !direction.y.is_finite() {
             return None;
         }
         let mut normal = Vec2::new(-direction.y, direction.x);
-        if !lower_side(Vec2::ZERO, normal) {
+        if self.geometry.one_way() || !lower_side(Vec2::ZERO, normal) {
             normal = normal * -1.0;
         }
         let at = |p: Vec2, k: f64| p + normal * (offset * k);
@@ -513,7 +526,10 @@ impl Construction {
                         | Quantity::Perimeter
                         | Quantity::Radius => l,
                         Quantity::Area | Quantity::Dot => l * l,
-                        Quantity::Slope | Quantity::CrossRatio | Quantity::ParallelAngle => 1.0,
+                        Quantity::Slope
+                        | Quantity::CrossRatio
+                        | Quantity::ParallelAngle
+                        | Quantity::Quadrance => 1.0,
                     },
                     _ => 1.0,
                 };
@@ -553,8 +569,14 @@ impl Construction {
         if self.is_riemannian() {
             return self.riemann_measurements(pixels_per_unit);
         }
+        if self.is_polyhedral() {
+            return self.polyhedron_measurements(pixels_per_unit);
+        }
         if self.is_inversive() {
             return self.inversive_measurements(crate::inversive::Mobius::IDENTITY);
+        }
+        if self.is_finite_plane() {
+            return self.finite_measurements();
         }
         if self.is_metric_plane() {
             return self.metric_measurements(pixels_per_unit);
@@ -752,8 +774,8 @@ impl Construction {
                     ),
                     _ => (None, None),
                 },
-                // Only a projective document has cross-ratios, and it measures them itself.
-                Quantity::CrossRatio => (None, None),
+                // Only a projective document has cross-ratios, and only a finite one quadrances: they measure them.
+                Quantity::CrossRatio | Quantity::Quadrance => (None, None),
             };
             let ends = match (quantity, kind) {
                 (Quantity::Distance, _) => Some((targets[0], targets[1])),

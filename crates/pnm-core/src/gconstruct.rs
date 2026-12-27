@@ -10,7 +10,7 @@
 //! and are brought back into the rectangle where a point of them is asked for or they are drawn.
 
 use crate::conformal::{dot, left, turned, Field, Join, Node, Shape};
-use crate::geometry::{GeometryConfig, GeometryFamily, SurfaceConfig, SurfaceKind};
+use crate::geometry::{GeometryConfig, GeometryFamily, SurfaceKind};
 use crate::measure::{lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use crate::{PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
@@ -23,6 +23,10 @@ use std::rc::Rc;
 pub const MAX_HOLES: usize = 8;
 /// The largest mass of a black hole.
 pub const MAX_MASS: f64 = 4.0;
+/// The largest part of a full turn that may be missing round one cosmic string, and round all of them together: with a whole
+/// turn missing the plane would close up far out.
+pub const MAX_DEFICIT: f64 = 0.5;
+pub const MAX_DEFICITS: f64 = 0.95;
 /// The most points two curves are said to meet in; rays may cross again and again behind the holes.
 pub(crate) const MOST_MEETINGS: usize = 8;
 /// The rays of a fan of light, and the angle between the outer two.
@@ -30,10 +34,14 @@ const BEAM_RAYS: usize = 25;
 const BEAM_SPREAD: f64 = PI / 3.0;
 /// How far a fan of light is followed on the ring, where it goes round and round.
 const BEAM_ROUND: f64 = 14.0;
+/// The same for light that is caught between the axis and a neck of a potter's wheel, and would fill all of it.
+const BEAM_CAUGHT: f64 = 24.0;
 /// The first rays of a circle, how far two neighbours may turn from one another, and how often they are halved.
 const FRONT_RAYS: usize = 48;
 const FRONT_TURN: f64 = 0.2;
 const FRONT_DEPTH: u32 = 12;
+/// The same among strings: behind each of them the front is torn, but light by the other side has been there before.
+const TORN_DEPTH: u32 = 5;
 const FRONT_MOST: usize = 700;
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
@@ -48,6 +56,8 @@ struct Line {
     /// The lengths at which it begins and ends.
     min: f64,
     max: f64,
+    /// For a perpendicular, the line it was dropped on.
+    onto: Option<ObjectId>,
 }
 
 /// A ray of a circle: its direction at the centre and where it ends.
@@ -127,7 +137,7 @@ struct Found {
 }
 
 /// The objects a solution was made from, and it.
-type Kept = Option<(Option<SurfaceConfig>, Vec<GeometryObject>, Rc<Solution>)>;
+type Kept = Option<(GeometryConfig, Vec<GeometryObject>, Rc<Solution>)>;
 
 thread_local! {
     static FOUND: RefCell<Found> = RefCell::default();
@@ -197,6 +207,7 @@ fn extended(field: &Field, piece: &[Node], unit: f64) -> Line {
         unit,
         min,
         max,
+        onto: None,
     }
 }
 
@@ -237,11 +248,16 @@ impl Circle {
             let end = nodes[nodes.len() - 1];
             (end.s == radius && end.at.is_valid()).then_some(Front { turn, end })
         };
+        let depth = if field.shape == Shape::Strings {
+            TORN_DEPTH
+        } else {
+            FRONT_DEPTH
+        };
         let mut front = vec![ray(-PI)?];
         for k in 1..=FRONT_RAYS {
             let next = ray(TAU * k as f64 / FRONT_RAYS as f64 - PI)?;
             let from = front[front.len() - 1];
-            split(field, &ray, from, next, center, FRONT_DEPTH, &mut front)?;
+            split(field, &ray, from, next, center, depth, &mut front)?;
             front.push(next);
         }
         let mut circle = Self {
@@ -568,6 +584,7 @@ impl Solution {
                         unit: j.length,
                         min: 0.0,
                         max: j.length,
+                        onto: None,
                     },
                     ObjectKind::Line { .. } => extended(field, &j.nodes, j.length),
                     _ => {
@@ -600,13 +617,31 @@ impl Solution {
                         .collect();
                     field.foot(p, &part)?.1.arrival()
                 };
-                let line = through(field, p, way, 1.0);
+                let line = Line {
+                    onto: Some(*reference),
+                    ..through(field, p, way, 1.0)
+                };
                 self.lines.insert(id, line);
             }
             ObjectKind::Circle { center, through } => {
                 let (c, t) = (at(center)?, at(through)?);
                 let circle = Circle::new(field, c, join(field, c, t)?.length)?;
                 self.circles.insert(id, circle);
+            }
+            ObjectKind::CircleRadius { center, radius } => {
+                let circle = Circle::new(field, at(center)?, *radius)?;
+                self.circles.insert(id, circle);
+            }
+            ObjectKind::Offset {
+                from,
+                length,
+                degrees,
+            } => {
+                let way = turned(Vec2::new(length.signum(), 0.0), degrees.to_radians());
+                let nodes = field.trace(at(from)?, way, length.abs(), true);
+                let end = nodes[nodes.len() - 1];
+                // Into a hole there is no such length to go.
+                return (end.s == length.abs()).then_some(end.at);
             }
             ObjectKind::CircleCompass { center, a, b } => {
                 let radius = join(field, at(a)?, at(b)?)?.length;
@@ -662,7 +697,14 @@ impl Solution {
                 let rays = (0..BEAM_RAYS)
                     .map(|k| {
                         let part = k as f64 / (BEAM_RAYS - 1) as f64 - 0.5;
-                        field.trace(from, turned(middle, part * BEAM_SPREAD), reach, true)
+                        let way = turned(middle, part * BEAM_SPREAD);
+                        if field.wheel.as_ref().is_some_and(|w| !w.necks.is_empty()) {
+                            let ray = field.trace(from, way, BEAM_CAUGHT, true);
+                            if field.caught(&ray[ray.len() - 1]) {
+                                return ray;
+                            }
+                        }
+                        field.trace(from, way, reach, true)
                     })
                     .collect();
                 self.beams.insert(id, rays);
@@ -722,7 +764,16 @@ impl Solution {
                 out.push((s, p));
             }
         }
-        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Of a perpendicular and the line it was dropped on the foot comes first: its lengths count from the point.
+        if self
+            .lines
+            .get(&first)
+            .is_some_and(|l| l.onto == Some(second))
+        {
+            out.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+        } else {
+            out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         out.truncate(MOST_MEETINGS);
         out.into_iter().map(|(_, p)| p).collect()
     }
@@ -740,7 +791,7 @@ impl Construction {
         c
     }
 
-    /// A black hole of the given mass at a free point.
+    /// A black hole of the given mass at a free point, or a cosmic string where those stand.
     pub fn add_hole(&mut self, center: ObjectId, mass: f64) -> Result<ObjectId, GeometryError> {
         let id = self.push_object(ObjectKind::Hole { center, mass })?;
         let checked = self.check_holes();
@@ -765,8 +816,19 @@ impl Construction {
         self.add_two_point_object(source, toward, ObjectKind::Beam { source, toward })
     }
 
-    /// Gives holes another mass.
+    /// Gives holes another mass. Strings get no more than there is room for beside the others.
     pub fn set_masses(&mut self, holes: &[ObjectId], mass: f64) -> Result<(), GeometryError> {
+        let mut mass = mass;
+        if self.geometry.strings && !holes.is_empty() {
+            let others = self.objects.iter().filter(|o| !holes.contains(&o.id));
+            let taken: f64 = others
+                .filter_map(|o| match o.kind {
+                    ObjectKind::Hole { mass, .. } => Some(mass),
+                    _ => None,
+                })
+                .sum();
+            mass = mass.min((MAX_DEFICITS - taken).max(0.0) / holes.len() as f64);
+        }
         for object in &mut self.objects {
             if holes.contains(&object.id) {
                 match &mut object.kind {
@@ -786,10 +848,16 @@ impl Construction {
             return Field {
                 shape: surface.shape(),
                 holes: Vec::from_iter(neck.then_some((Vec2::ZERO, surface.size))),
+                wheel: surface.wheel(),
             };
         }
         Field {
-            shape: Shape::Holes,
+            wheel: None,
+            shape: if self.geometry.strings {
+                Shape::Strings
+            } else {
+                Shape::Holes
+            },
             holes: self
                 .objects
                 .iter()
@@ -808,7 +876,12 @@ impl Construction {
 
     fn check_holes(&self) -> Result<(), GeometryError> {
         let refuse = |text: &str| Err(GeometryError::InvalidProject(text.into()));
-        let mut centers = Vec::new();
+        let (mut centers, mut missing) = (Vec::new(), 0.0);
+        let most = if self.geometry.strings {
+            MAX_DEFICIT
+        } else {
+            MAX_MASS
+        };
         for object in &self.objects {
             let ObjectKind::Hole { center, mass } = &object.kind else {
                 continue;
@@ -819,9 +892,10 @@ impl Construction {
             if self.geometry.surface.is_some() {
                 return refuse("black holes stand in the flat plane, not on a curved surface");
             }
-            if !(0.0..=MAX_MASS).contains(mass) {
-                return refuse("this is not a mass a black hole can have here");
+            if !(0.0..=most).contains(mass) {
+                return refuse("this is not a mass a black hole or a cosmic string can have here");
             }
+            missing += mass;
             let free = self
                 .get(*center)
                 .is_some_and(|o| matches!(o.kind, ObjectKind::Point { .. }));
@@ -834,7 +908,10 @@ impl Construction {
             centers.push(*center);
         }
         if centers.len() > MAX_HOLES {
-            return refuse("a plane can have at most 8 black holes");
+            return refuse("a plane can have at most 8 black holes or cosmic strings");
+        }
+        if self.geometry.strings && missing > MAX_DEFICITS * (1.0 + PARAMETER_TOLERANCE) {
+            return refuse("too much of a turn is missing round these cosmic strings together");
         }
         Ok(())
     }
@@ -852,7 +929,9 @@ impl Construction {
                 | ObjectKind::Midpoint { .. }
                 | ObjectKind::Center { .. }
                 | ObjectKind::Intersection { .. }
+                | ObjectKind::Offset { .. }
                 | ObjectKind::Circle { .. }
+                | ObjectKind::CircleRadius { .. }
                 | ObjectKind::CircleCompass { .. }
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::PointOn { .. }
@@ -883,8 +962,8 @@ impl Construction {
     /// The solution of this document, made once for all that is asked about it.
     fn riemann_solution(&self) -> Rc<Solution> {
         let kept = KEPT.with_borrow(|kept| match kept {
-            Some((surface, objects, solution))
-                if *surface == self.geometry.surface && *objects == self.objects =>
+            Some((geometry, objects, solution))
+                if *geometry == self.geometry && *objects == self.objects =>
             {
                 Some(solution.clone())
             }
@@ -893,7 +972,7 @@ impl Construction {
         kept.unwrap_or_else(|| {
             let solution = Rc::new(Solution::solve(self));
             KEPT.set(Some((
-                self.geometry.surface,
+                self.geometry,
                 self.objects.clone(),
                 solution.clone(),
             )));
@@ -910,6 +989,12 @@ impl Construction {
             return Some(0.0);
         }
         join(&self.field(), a, b).map(|j| j.length)
+    }
+
+    /// The angle in which the shortest line from one point to another sets out.
+    pub(crate) fn riemann_heading(&self, from: Vec2, to: Vec2) -> Option<f64> {
+        let way = join(&self.field(), from, to)?.way();
+        Some(way.y.atan2(way.x))
     }
 
     pub(crate) fn riemann_curve_defined(&self, id: ObjectId) -> bool {
@@ -1122,7 +1207,8 @@ impl Construction {
     }
 
     /// Rays of light that were side by side far away, some from the left and some from below, as far as they are in
-    /// view: the grid of the plane. Each is a polyline with a NaN point
+    /// view: the grid of the plane. Among cosmic strings it is light that comes from the left and from below, still side by
+    /// side. Each is a polyline with a NaN point
     /// before each line, whose second number is 1 for every other one: those fade as they come close together.
     /// A surface has the net it has in space instead.
     pub fn riemann_grid(&self, min: Vec2, max: Vec2, step: f64, pixels_per_unit: f64) -> Vec<f64> {
@@ -1145,9 +1231,15 @@ impl Construction {
             .fold(Vec2::ZERO, |c, (h, m)| c + *h * (m / mass));
         for upright in [false, true] {
             let turn = |p: Vec2| if upright { Vec2::new(p.y, p.x) } else { p };
-            let (lo, hi, at) = (turn(min), turn(max), turn(centre));
+            let (lo, hi, mut at) = (turn(min), turn(max), turn(centre));
+            let ahead = turn(Vec2::new(1.0, 0.0));
             // Light bends towards the holes, so rays from outside the view come into it.
-            let more = (4.0 * mass).min(hi.y - lo.y);
+            let mut more = (4.0 * mass).min(hi.y - lo.y);
+            if self.geometry.strings {
+                let places = field.holes.iter().map(|(h, _)| turn(*h).x);
+                at.x = places.fold(0.0, f64::min) - 1.0;
+                more = (PI * mass * (hi.x - at.x).max(0.0)).min(1.5 * (hi.y - lo.y));
+            }
             let first = ((lo.y - more) / step).ceil() as i64;
             let last = ((hi.y + more) / step).floor() as i64;
             if last - first > 400 {
@@ -1161,7 +1253,19 @@ impl Construction {
                     if !field.holds(from) {
                         continue;
                     }
-                    let side = field.trace(from, turn(Vec2::new(way, 0.0)), f64::INFINITY, true);
+                    let along = if self.geometry.strings {
+                        field.wave(from, ahead)
+                    } else {
+                        ahead
+                    };
+                    // Among strings a ray goes on bending in the drawing, so it is followed only until it has left the
+                    // view: far from them all, a step is longer there than it measures.
+                    let far = if self.geometry.strings {
+                        2.0 * (min.distance(max) + from.distance((min + max) * 0.5))
+                    } else {
+                        f64::INFINITY
+                    };
+                    let side = field.trace(from, along * way, far, true);
                     if way < 0.0 {
                         nodes.extend(side.iter().rev().map(|n| Node {
                             way: n.way * -1.0,
@@ -1563,6 +1667,45 @@ mod tests {
     }
 
     #[test]
+    fn lengths_and_radii_that_are_given_are_kept_and_the_foot_comes_first() {
+        let (mut c, _) = with_holes(&[(0.0, 0.0, 0.8), (3.0, 1.0, 0.3)]);
+        let a = point(&mut c, -4.0, 1.0);
+        let end = c.add_offset(a, 5.0, 60.0).unwrap();
+        let circle = c.add_circle_radius(a, 5.0).unwrap();
+        let radius = c.add_measure(Quantity::Radius, vec![circle]).unwrap();
+        assert_eq!(value(&c, radius), Some(5.0));
+        let far = |c: &Construction, x: ObjectId| {
+            let p = c.positions();
+            c.riemann_distance(p[&a], p[&x]).unwrap()
+        };
+        assert!((far(&c, end) - 5.0).abs() < 1e-7);
+        c.move_point(end, Vec2::new(-1.0, 3.0)).unwrap();
+        assert!((far(&c, end) - 5.0).abs() < 1e-7);
+        // It stands on the way to where it was dragged.
+        let (p, to) = (c.positions(), Vec2::new(-1.0, 3.0));
+        let d = |x: Vec2, y: Vec2| c.riemann_distance(x, y).unwrap();
+        assert!((d(p[&a], p[&end]) + d(p[&end], to) - d(p[&a], to)).abs() < 1e-6);
+
+        // A line that meets its perpendicular again behind the holes still gives the foot first.
+        let b = point(&mut c, 4.0, 2.0);
+        let line = c.add_line(a, b).unwrap();
+        for (x, y) in [(1.0, 4.0), (-3.0, -2.0), (0.5, -1.5), (5.0, 0.0)] {
+            let q = point(&mut c, x, y);
+            let drop = c.add_perpendicular(q, line).unwrap();
+            let foot = c.add_intersection(drop, line, 0).unwrap();
+            let p = c.positions();
+            let near = c.riemann_distance(p[&q], p[&foot]).unwrap();
+            for t in -20..=20 {
+                let on = c
+                    .add_point_on(line, Vec2::new(f64::from(t) * 0.3, 1.5))
+                    .unwrap();
+                let on = c.positions()[&on];
+                assert!(near <= c.riemann_distance(p[&q], on).unwrap() + 1e-7);
+            }
+        }
+    }
+
+    #[test]
     fn curves_meet_as_often_as_they_cross() {
         let (mut c, _) = with_holes(&[(0.0, 0.0, 1.0)]);
         let a = point(&mut c, -6.0, 1.0);
@@ -1684,6 +1827,106 @@ mod tests {
         let report = history.switch_plane(&mut c, Euclidean, true).unwrap();
         assert!(report.blockers.is_empty());
         assert_eq!(c.objects().len(), 4);
+    }
+
+    #[test]
+    fn a_cosmic_string_is_a_step_of_its_own_and_leaves_with_its_plane() {
+        use crate::geometry::GeometryFamily::Riemannian;
+        let mut c = Construction::new();
+        let a = point(&mut c, -2.0, 0.0);
+        let b = point(&mut c, 2.0, 0.0);
+        c.add_segment(a, b).unwrap();
+        let mut history = crate::History::default();
+        history.switch_plane(&mut c, Riemannian, false).unwrap();
+        let hole = history
+            .place_hole(&mut c, None, Vec2::new(0.0, 1.0))
+            .unwrap();
+        history.set_masses(&mut c, &[hole], 0.5).unwrap();
+        // The two kinds do not stand in one plane.
+        history.enter_surface(&mut c, None, true, false).unwrap();
+        assert!(c.geometry.strings);
+        assert!(!c
+            .objects()
+            .iter()
+            .any(|o| matches!(o.kind, ObjectKind::Hole { .. })));
+        let bare = c.clone();
+        let strings: Vec<ObjectId> = [(0.0, 0.5), (3.0, 2.0), (-3.0, 2.0)]
+            .iter()
+            .map(|(x, y)| {
+                let id = history.place_hole(&mut c, None, Vec2::new(*x, *y)).unwrap();
+                history.set_masses(&mut c, &[id], 0.45).unwrap();
+                id
+            })
+            .collect();
+        // The last gets what the others leave, and nobody more than there is.
+        let part =
+            |c: &Construction, id| match c.objects().iter().find(|o| o.id == id).unwrap().kind {
+                ObjectKind::Hole { mass, .. } => mass,
+                _ => panic!(),
+            };
+        assert!((part(&c, strings[2]) - 0.05).abs() < 1e-12);
+        history.set_masses(&mut c, &strings, 0.5).unwrap();
+        assert!((part(&c, strings[0]) - MAX_DEFICITS / 3.0).abs() < 1e-12);
+        c.validate().unwrap();
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(again.geometry, c.geometry);
+        assert_eq!(again.objects, c.objects);
+        // No ring of light goes round a string.
+        assert!(c
+            .riemann_curves(50.0, 0.25)
+            .iter()
+            .all(|(id, _)| !strings.contains(id)));
+        while c != bare {
+            assert!(history.undo(&mut c));
+        }
+        let kept = c.objects().len();
+        history.enter_surface(&mut c, None, false, false).unwrap();
+        assert!(!c.geometry.strings);
+        assert_eq!(c.objects().len(), kept);
+        // Neither is there a surface with strings.
+        c.geometry.surface = Some(crate::geometry::SurfaceConfig {
+            kind: SurfaceKind::Saddle,
+            size: 0.5,
+            outline: Default::default(),
+        });
+        c.geometry.strings = true;
+        assert!(c.geometry.validate().is_err());
+    }
+
+    #[test]
+    fn behind_a_string_a_thing_is_seen_twice_and_side_by_side_light_meets() {
+        let mut c = Construction::new_riemannian();
+        c.geometry.strings = true;
+        let tip = point(&mut c, 0.0, 0.0);
+        c.add_hole(tip, 0.1).unwrap();
+        let field = c.field();
+        let ahead = Vec2::new(1.0, 0.0);
+        // Side by side before the string, one on either side of it: they cross behind it at the angle that is missing.
+        let ends: Vec<_> = [-0.5, 0.5]
+            .iter()
+            .map(|y| {
+                let from = Vec2::new(-6.0, *y);
+                let nodes = field.trace(from, field.wave(from, ahead), 14.0, true);
+                nodes[nodes.len() - 1]
+            })
+            .collect();
+        assert!(ends[0].at.y > 0.0 && ends[1].at.y < 0.0, "{ends:?}");
+    }
+
+    #[test]
+    fn a_third_meeting_can_be_saved_and_read_again() {
+        // Light that goes round a hole and its mirror image meet again and again.
+        let (mut c, _) = with_holes(&[(0.0, 0.0, 1.0)]);
+        let third = (0..60).find_map(|k| {
+            let [one, other] = [-1.0, 1.0].map(|side| {
+                let from = point(&mut c, 6.0 * side, -5.0);
+                let to = point(&mut c, 5.0 * side, -5.0 + 0.01 * f64::from(k));
+                c.add_line(from, to).unwrap()
+            });
+            c.add_intersection(one, other, 2).ok()
+        });
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert!(again.objects().iter().any(|o| Some(o.id) == third));
     }
 
     #[test]

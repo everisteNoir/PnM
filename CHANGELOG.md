@@ -148,8 +148,57 @@ All notable changes to PnM are documented here.
   what is built. In place of one parallel through a point there are the two **limiting parallels**, which meet the line at infinity; the
   angles of a cube are below 90° and get smaller as it grows. Drawings that have objects in space open in it.
 
+- **A circle that is swept while the app loads,** about the origin, as far as the geometry engine has arrived. When the app is ready it closes and
+  shrinks into the dot at the origin, and the axes and the title grow out from there. It is there as soon as the page is, before the scripts and
+  the style sheet, and has the colours of the theme. `?skip` in the address leaves it out, for tests; links to a figure, embedded figures and
+  benchmarks never show it. The letter O beside the origin is gone.
+- **Shape the space with your hands.** The unit circle of a normed plane and the domain of a Hilbert geometry have faint dots on them that light up as
+  the pointer comes near. Drag a corner, pull out the middle of a side to make another, push a corner in to be rid of it; on an ℓp circle one dot on
+  the diagonal changes p. Circles, distances and the grid follow at once, the points stay, and one drag is one undo step. The shape stays convex: a corner
+  that can go no further slides along the limit. It takes the place of the **Drawn** norm and of **Selected polygon**; drawings made with them still open,
+  and can be shaped on. See `docs/NORMED.md`.
+- **Wind in a normed plane.** Drag the middle of the marked unit circle off, and distance is the time of a journey in a steady wind: shorter with it
+  than against it, with circles carried off like rings on a stream. A perpendicular is the quickest way to the line, a bisector the places
+  reached at the same time from two points. **Still air** lets it die down. The example *There and back in a wind* shows it.
+- **Polyhedra**, among the spaces of Riemann: the surface of a box, whose edges you choose, a regular tetrahedron or a regular octahedron, cut
+  open and laid flat as its net. A line goes straight on over every edge, and where the net ends it goes on from the edge that is glued there;
+  pointing at a cut edge lights up its partner. A segment takes the shortest way of all, over whichever faces that leads, as for the ant
+  on the box. In 3D the net folds itself up to the solid with the figure on it, and the **Fold** slider lays it flat again without
+  changing a length. Two examples: Dudeney's spider and fly, and a triangle with three right angles round a corner.
+- **Spherical space**, the 3-sphere, in 3D beside the globe (the *Model* button). A straight line comes back to where it began, a plane is a
+  sphere, two planes always meet, and nothing is farther than half a turn away. The **Turn** slider brings the far half of the space near. It has
+  the tools of hyperbolic space: points, lines, planes, spheres, circles, polygons, pyramids, cubes, tangents, bisectors, reflections, rotations,
+  translations, and lengths, angles, areas and volumes. The figure of the plane lies in it and can be dragged there. The example *Four corners, all
+  of them right* shows a tetrahedron sixteen of which fill the space.
+- **The finite plane**, in the Geometry table: the coordinates are whole numbers mod a prime p, so the p² dots of a square are all the points
+  there are. A line leaves the square on one side and comes back on the other, passes exactly p of them, and meets every line that is not
+  parallel to it once; a circle is a pattern of dots. A slider chooses p from 3 to 23. **Quadrance**, the square of the distance, takes the place
+  of lengths. In 3D the square is rolled up into a torus, where every line is one closed curve. Two examples: seven parallels that have every
+  point once, and three heights that meet. See `docs/FINITE.md`.
+- **A 3D view that stands clear of the panel.** While the geometry panel is open in 3D, the scene moves up into the room that is left.
+- **A potter's wheel**, among the spaces of Riemann (**Pottery**): the plane is a surface turned about an axis, and its outline is yours to shape. Drag the dots on
+  the outline in the panel, or on the rim of the body in 3D; pull out the small ones between them for more. Lines, circles, angles and areas follow at
+  once: over a bulge lines come together again, at a neck they drift apart. Cone, bowl, bell, vase and horn to begin with, and a slider that rolls the
+  surface out into the flat plane. See `docs/RIEMANNIAN.md`.
+- **The dual of a projective figure**: the switch **Dual** in the panel of the projective plane draws a line for every point and a point for every line,
+  thin and in rose, in the chart, the disk and on the half sphere. Points on one line have lines through one point, and the points of a conic lines that
+  touch another. It follows the figure while it is dragged and is no part of the document. The example *Points and lines change places* shows it.
+- **Cosmic strings**, among the spaces of Riemann: a flat plane where a part of the full turn is missing round each string, as in a cone of
+  paper. Light that goes by on both sides crosses behind it, so a thing there is seen twice, and a triangle round a string has 180° and what
+  is missing. Up to 8 strings stand at free points and can be dragged; a slider sets the angle. See `docs/RIEMANNIAN.md`.
+
 ### Changed
 
+- **One toolbar for every geometry.** It is the toolbar of the Euclidean plane with what has no meaning in a geometry taken out and what only
+  that geometry has put in: at the end of a family, below a thin line, or, for black holes, in a family of its own at the end. A tool that two
+  geometries share is in the same place in both. Each page of the guide starts with one line that says what is missing and what is new.
+- **Tools that were missing for no reason are there now:** a circle by its radius, a segment by its length, medians and the foot of a
+  perpendicular in the normed planes and among black holes (the first three in Hilbert geometry too), the half turn of a normed plane, medians
+  and feet on all nine planes, feet on the elliptic plane, texts and segments of a given length on the torus, the Möbius strip and the Klein bottle,
+  and perspectivities and involutions of the projective plane.
+- **What cannot be used is not shown.** Buttons used to go dim. The axes, the grid, the choice of a model at K = 0, the geometry button in 3D,
+  **Snap to grid** and **Export GeoGebra** now fold away where they do nothing, and their lines in the menus and their keys go with them. The buttons
+  beside them slide into the room. Whether the grid and the axes are on is remembered for when they come back.
 - **K, Time and the p slider keep all lengths of much larger figures.** They used to in figures of up to 16 points; now in
   figures of up to 250 points and 400 lengths. Points move as evenly as before, and what does not fit is counted as before.
 - **The Time slider reaches all nine planes.** It stands beside K wherever the table of nine does, also in the hyperbolic,
@@ -203,8 +252,14 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- **The panel stays as high as it is while Time leaves +1.** The Symmetry switch, which the planes there do not have, dropped into a row of its
+  own before it was gone.
 - **A plane of the lower rows dragged to Time = +1 got stuck.** The figure could fall outside the hyperbolic or spherical plane it had
   come to, where circles were gone and points hollow, until that plane was chosen in the table.
+- **The page and its geometry engine always belong together.** After an update a browser could run the new page with the engine of the old one,
+  kept in its cache, and a function was missing. The addresses of both engine files now carry a hash of what is in them. WebKit,
+  which Safari is built on, fetched the engine twice at every visit; now it does so once.
+- **A figure of a normed plane opens framed by its points.** It was shown several times too large, with most of it off the screen.
 - **Texts keep their place when the plane bends.** They were drawn together near the middle of a hyperbolic or spherical plane that a
   figure was bent into; now a text goes with the place of the plane it stands on, and one that belongs to a point stays beside it. In 3D a
   text of the conformal picture of a Cayley–Klein plane stands at the place it has in 2D.
