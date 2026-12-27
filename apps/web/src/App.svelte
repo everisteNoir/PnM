@@ -23,12 +23,12 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
-  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, SPACES, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { GRID_MS, gridTurning, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -300,7 +300,8 @@
   $: curvatureText = curvatureLabel(geometry, documentK);
   /** The name on the geometry button: the cell of a Cayley–Klein plane rather than the family's name. */
   $: space = spaceOf(family, place);
-  $: geometryName = chart ? nowName : SPACES.find((s) => s.id === space)?.name ?? geometry.name;
+  $: geometryName = chart ? nowName : entry?.name ?? geometry.name;
+  $: entry = entryOf(snapshot.geometry);
 
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
@@ -418,7 +419,7 @@
     // Default colours depend on the look, so everything that shows them is worked out again.
     // A new look brings its own grid and axes; they fold away or spread out as they do when toggled.
     const stopFormulas = onFormulas(() => { if (engine) { readTexts(); kick(); space3d?.redraw(); } });
-    const stopTheme = onTheme((next) => { const changed = next !== look; look = next; if (changed) readGuides(); snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
+    const stopTheme = onTheme((next) => { const changed = next !== look; look = next; if (changed) { readGuides(); if (!showGrid) gridP = 0; } snapshot = snapshot; if (next === 'space') skyStopped = false; kick(); });
 
     const start = async () => {
       try {
@@ -1758,7 +1759,7 @@
     if (of === 'cayley_klein') return cellOf(k, t).name;
     if (of === 'normed') return gaugeName(kept?.gauge);
     if (of === 'hilbert') return `${kept?.domain?.funk ? 'Funk' : 'Hilbert'} · ${(DOMAINS.find((d) => d.kind === (kept?.domain?.kind ?? 'triangle'))?.name ?? 'shaped').toLowerCase()}`;
-    if (spaceOf(of)) return 'Riemann';
+    if (spaceOf(of)) return entryOf(kept)!.name;
     if (of === 'elliptic') return 'Elliptic';
     if (of === 'spherical') return 'Spherical';
     if (bends(of) || of === 'minkowski') return currentCell(of, k, t)!.name;
@@ -1957,8 +1958,12 @@
   /** A glued surface, a net or a domain stands between the tools and the panel. Until the camera is moved, it goes along as they
    * take more room or less. */
   function followPanel(): void {
-    const at = viewTarget ?? view;
-    if (engine && canvas && mode === '2d' && (traits.glued || traits.net || traits.finite || hilbert) && frameShown && at.x === frameShown.x && at.y === frameShown.y && at.zoom === frameShown.zoom) glideToFrame();
+    const at = viewTarget ?? view, rest = frameShown ?? { x: 0, y: 0, zoom: 1 };
+    if (!engine || !canvas || mode !== '2d' || at.x !== rest.x || at.y !== rest.y || at.zoom !== rest.zoom) return;
+    if (traits.glued || traits.net || traits.finite || hilbert) { if (frameShown) glideToFrame(); return; }
+    // On a small screen the panel of the potter's wheel reaches over the origin, which then stands above it for as long.
+    const high = canvas.clientHeight, foot = document.getElementById('bend-panel')?.offsetTop ?? high, over = surfaceKind === 'wheel' && foot < high / 2 + 60;
+    if (over || (frameShown?.y && riemann)) glideTo(frameShown = { x: 0, y: over ? (dockFoot() + foot - high) / 2 : 0, zoom: 1 });
   }
   $: if (bendHeight) followPanel();
   $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron);
@@ -2928,13 +2933,13 @@
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     const shown = traits.finite ? lattice.places : morphedPositions(performance.now());
-    drawConstruction(canvas, snapshot, shown, straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
+    drawConstruction(canvas, snapshot, shown, straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       drawShape(context);
       if (ring.draw(context, at ? screenAt(at) : null, accent())) kick();
     } });
     // What the drawing itself has set in motion, such as a name going to the other side of its curve.
-    if (namesMoving(performance.now())) kick();
+    if (namesMoving(performance.now()) || gridTurning()) kick();
   }
 
   /** The part of the canvas that the panels leave free: how far it is from each edge, `[left, right, top, bottom]`. */
@@ -2978,7 +2983,7 @@
     const tiled = snapshot.geometry?.symmetry && !snapshot.geometry.symmetry.plain;
     // The tiles of a kaleidoscope take the place of the grid.
     const gridTarget = showGrid && !landing && !noGrid && !tiled ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
-    if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + step) : Math.max(0, gridP - step); busy = true; }
+    if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + dt / GRID_MS) : Math.max(0, gridP - dt / GRID_MS); busy = true; }
     const polarTarget = documentK > 0 ? 1 : 0;
     if (polarP !== polarTarget) { polarP = polarTarget > polarP ? Math.min(1, polarP + dt / 900) : Math.max(0, polarP - dt / 900); busy = true; }
     const absoluteTarget = showAbsolute && family === 'cayley_klein' && mode === '2d' ? 1 : 0;
@@ -5002,7 +5007,7 @@
       <button class="glass-button" aria-label="Undo" data-tip="Undo · Ctrl Z" onclick={undo} disabled={!canUndo}><svg viewBox="0 0 24 24">{@html ICONS.undo}</svg></button>
       <button class="glass-button" aria-label="Redo" data-tip="Redo · Ctrl Y" onclick={redo} disabled={!canRedo}><svg viewBox="0 0 24 24">{@html ICONS.redo}</svg></button>
       {#if bendHere}<button transition:unfold={{ gap: 8 }} class:active={bendOpen} class="glass-button curv-toggle" aria-label={`Geometry: ${plainText(geometryName)}`} aria-expanded={bendOpen} aria-controls="bend-panel" data-tip={`${geometryName}${curvatureText ? ' · ' + curvatureText : ''} · ⇧ K`} onclick={toggleBend}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (space === 'torus' ? geometryOf('torus') : geometry).icon}</svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">{@html (entry ?? geometry).icon}</svg>
         {#key geometryName}<span in:glide={{ y: 4, duration: 220 }}><MathText text={geometryName} /></span>{/key}
       </button>{/if}
       {#if models3d && mode === '3d'}

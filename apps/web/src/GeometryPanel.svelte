@@ -8,10 +8,11 @@
 <script lang="ts">
   import { slide } from 'svelte/transition';
   import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
+  import GeometryList from './GeometryList.svelte';
   import Outline from './Outline.svelte';
   import Slider from './Slider.svelte';
   import MathText from './lib/MathText.svelte';
-  import { MENU, MORE, NORMED, PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
+  import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, DomainKind, FlowKind, PnmEngine, PolyhedronKind } from './lib/types';
 
@@ -312,7 +313,7 @@
   }
   /** Whatever is done next finds the shape as it is going to be; only another choice of shape waits. */
   function settleShape(event: Event): void {
-    if (!shaping || (event.target as Element | null)?.closest?.('.domain-row button, .bend-marks button, .ck-side button')) return;
+    if (!shaping || (event.target as Element | null)?.closest?.('.domain-row button, .bend-marks button, #ck-table button')) return;
     const { at } = shaping;
     shaping = null;
     at(1);
@@ -348,14 +349,6 @@
   $: oneHole = allHoles.find((h) => h.id === selectedId || h.center === selectedId);
   $: massHoles = oneHole ? [oneHole] : allHoles;
 
-  async function chooseRiemann(): Promise<void> {
-    planeOpen = null;
-    if (space) return;
-    if (!bendable) { chooseGeometry('riemannian'); if (!riemann && family !== 'riemannian') return; }
-    else if (!(await flatten())) return;
-    enterRiemann();
-  }
-
   /** Whether the holes are cosmic strings, and the masses parts of a turn. */
   $: strings = !!snapshot.geometry?.strings;
   $: space = spaceOf(family, placeOf(snapshot.geometry));
@@ -365,6 +358,22 @@
     else if (next === 'polyhedral') enterSolid('box');
     else if (next === 'wormhole' || next === 'saddle' || next === 'wheel' || next === 'strings') enterSurface(next);
     else switchPlane(next);
+  }
+
+  $: entry = entryOf(snapshot.geometry)?.id ?? null;
+  /** Goes to a geometry of the list, over the flat plane where the document is one that can be bent. */
+  async function choose(next: EntryId): Promise<void> {
+    if (next === 'lp' || next === 'hexagonal') { void chooseNorm(next === 'lp' ? 'lp' : 'hexagon', 1); return; }
+    planeOpen = null;
+    if (next === entry) return;
+    if (next === 'hilbert' || next === 'projective') { chooseGeometry(next); return; }
+    const home = next === 'inversive' || next === 'finite' ? next : 'riemannian', among = !!space;
+    if (!bendable) { chooseGeometry(home); if (family !== home) return; }
+    else if (!(await flatten())) return;
+    if (next === 'inversive') enterInversive();
+    else if (next === 'finite') switchPlane('finite');
+    else if (next === 'holes' && !among) enterRiemann();
+    else chooseSpace(next);
   }
 
   /** What the sliders of this plane are being asked for, while the plane is on its way there. */
@@ -431,22 +440,9 @@
   $: chain = ringed?.kind.type === 'steiner_chain' ? ringed.kind.data : null;
   $: gasket = ringed?.kind.type === 'gasket' ? ringed.kind.data : null;
 
-  async function chooseInversive(): Promise<void> {
-    planeOpen = null;
-    if (inversive) return;
-    if (!bendable) { chooseGeometry('inversive'); if (family !== 'inversive') return; }
-    else if (!(await flatten())) return;
-    enterInversive();
-  }
   // --- The finite plane ---
   /** What it counts by; 0 in every other plane. */
   $: prime = snapshot.geometry?.finite?.p ?? 0;
-  async function chooseFinite(): Promise<void> {
-    planeOpen = null;
-    if (prime) return;
-    if (!bendable) chooseGeometry('finite');
-    else if (await flatten()) switchPlane('finite');
-  }
   function setPrime(next: number): void {
     if (!engine || next === prime) return;
     engine.set_modulus(next);
@@ -560,6 +556,22 @@
     reshape((share) => setGauge(kind, q, share));
   }
 
+  /** Lets the picker be as high as there is room for between the button and the toolbar, over which it only goes where that is little, and
+   * keeps both its sides on the screen. */
+  function rises(node: HTMLElement) {
+    const foot = node.offsetParent as HTMLElement;
+    const measure = (): void => {
+      const { top, left, width } = foot.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
+      node.style.setProperty('--room', `${clear >= 380 ? clear : top - 22}px`);
+      node.style.setProperty('--aside', `${Math.max(half + 12, Math.min(window.innerWidth - half - 12, middle)) - middle}px`);
+    };
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(foot);
+    sizes.observe(document.documentElement);
+    measure();
+    return { destroy: () => sizes.disconnect() };
+  }
+
   /** Gives a Hilbert geometry another domain, or Funk's distance; the figure stays where it is. */
   function setDomain(kind: DomainKind, funk: boolean): void {
     if (!engine || family !== 'hilbert') return;
@@ -576,10 +588,6 @@
       }
     });
   }
-
-  /** Whether the list under More is unfolded: asked for, or because the document is in one of them. */
-  let moreOpen = false;
-  $: if (planeOpen === 'geometry' && (normed || hilbert)) moreOpen = true;
 
   function toggleAbsolute(): void {
     showAbsolute = !showAbsolute;
@@ -778,12 +786,14 @@
       {#if documentK > 0 && family !== 'cayley_klein' && !symmetry && !inSpace}
         <button class="bend-switch" role="switch" aria-checked={family === 'elliptic'} aria-label="Elliptic plane" onclick={toggleElliptic} transition:unfold={{ gap: 14 }}><span class:on={family !== 'elliptic'}>Sphere</span><i class:on={family === 'elliptic'}></i><span class:on={family === 'elliptic'}>Elliptic</span></button>
       {/if}
-      {#if mode === '2d' && (documentK === 0 || family === 'cayley_klein') && !symmetry}
+      {#if (mode === '2d' ? (documentK === 0 || family === 'cayley_klein') && !symmetry : !!space)}
         <div class="plane-wrap" transition:unfold|global={{ gap: 14 }}>
           <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span><MathText text={nowName} /></span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
           {#if planeOpen === 'geometry'}
-            <div id="ck-table" class="menu plane-menu ck-menu" role="dialog" aria-label="The nine Cayley–Klein planes" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 170 }}>
-              <p class="curv-group">Geometry · Cayley–Klein</p>
+            <div id="ck-table" use:rises class="menu plane-menu ck-menu" class:lone={mode === '3d'} role="dialog" aria-label="Geometries" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 200 }}>
+              {#if mode === '2d'}
+              <div class="ck-nine">
+              <p class="geo-head"><b>Cayley–Klein</b><small>curved alike everywhere</small></p>
               <!-- svelte-ignore a11y_interactive_supports_focus -->
               <div class="ck-grid" role="radiogroup" aria-label="Distances (columns) and angles (rows)" onkeydown={tableKeys}>
                 <span></span>
@@ -792,7 +802,7 @@
                   <span class="ck-row">{row.name}</span>
                   {#each CK_CELLS.filter((c) => c.k2 === row.k2) as cell (cell.name)}
                     {@const on = nowCell === cell}
-                    <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" class:current={on} onclick={() => void pickCell(cell)} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
+                    <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" class:current={on} onclick={() => { planeOpen = null; void pickCell(cell); }} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
                       <svg viewBox="-12 -12 24 24" aria-hidden="true">{@html absoluteIcon(cell)}</svg>
                       <b>{cell.name}</b>
                       {#if on}<span class="ck-check" aria-hidden="true" transition:glide={{ y: 0, duration: 200 }}></span>{/if}
@@ -800,26 +810,10 @@
                   {/each}
                 {/each}
               </div>
-              <div class="ck-side">
               {#if family === 'cayley_klein'}<button class="bend-switch ck-absolute" transition:slide={{ duration: 240 }} role="switch" aria-checked={showAbsolute} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>{/if}
-              <p class="curv-group">Other geometries</p>
-              {#each MENU as info (info.id)}
-                <button role="radio" aria-checked={info.id === (space ? 'riemannian' : family)} class:current={info.id === (space ? 'riemannian' : family)} onclick={() => { if (info.id === 'riemannian') { void chooseRiemann(); return; } if (info.id === 'inversive') { void chooseInversive(); return; } if (info.id === 'finite') { void chooseFinite(); return; } planeOpen = null; chooseGeometry(info.id); }}><span class="ck-name"><svg viewBox="0 0 24 24" aria-hidden="true">{@html info.icon}</svg>{info.name}</span><em>{info.model}</em></button>
-              {/each}
-              <button class="ck-more" aria-expanded={moreOpen} aria-controls="ck-more" onclick={() => (moreOpen = !moreOpen)}>More<i class:up={moreOpen}></i></button>
-              {#if moreOpen}
-                <div id="ck-more" transition:slide={{ duration: 260 }}>
-                  {#each NORMED as entry (entry.name)}
-                    {@const kind = snapshot.geometry?.gauge?.kind ?? 'lp'}
-                    {@const on = normed && (kind === 'polygon' ? 'hexagon' : kind) === entry.kind}
-                    <button role="radio" aria-checked={on} class:current={on} onclick={() => void chooseNorm(entry.kind, entry.q ?? 0)}><MathText text={entry.name} /><em><MathText text={entry.tag} /></em></button>
-                  {/each}
-                  {#each MORE as info (info.id)}
-                    <button role="radio" aria-checked={info.id === family} class:current={info.id === family} onclick={() => { planeOpen = null; chooseGeometry(info.id); }}>{info.name}<em>{info.model}</em></button>
-                  {/each}
-                </div>
-              {/if}
               </div>
+              {/if}
+              <GeometryList current={entry} inSpace={mode === '3d'} choose={(next) => void choose(next)} />
             </div>
           {/if}
         </div>
@@ -888,12 +882,6 @@
         </div>
       {/if}
     {:else if space}
-      <div class="domain-row" role="radiogroup" aria-label="Space">
-        {#each SPACES.filter((entry) => entry.id !== 'saddle' || space === 'saddle') as entry, i (entry.id)}
-          {#if entry.id === 'torus'}<i class="break"></i>{/if}
-          <button transition:unfold={{ gap: 4 }} role="radio" aria-checked={space === entry.id} class:current={space === entry.id} class:parted={i > 0 && entry.part !== 'glued' && SPACES[SPACES.indexOf(entry) - 1].part !== entry.part} onclick={() => chooseSpace(entry.id)}>{entry.name}</button>
-        {/each}
-      </div>
       {#if space === 'torus'}
         <div class="domain-row" transition:slide={{ duration: 260 }}>
           <button class="bend-switch" role="switch" aria-checked={riemann} aria-label="Round torus" data-tip="Flat: K = 0 everywhere. Round: as it stands in space, curved like a ball outside and like a saddle inside" onclick={() => (riemann ? switchPlane('torus') : enterSurface('ring'))}><span class:on={!riemann}>Flat</span><i class:on={riemann}></i><span class:on={riemann}>Round</span></button>

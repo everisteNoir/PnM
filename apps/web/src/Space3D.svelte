@@ -362,6 +362,7 @@
     const timing = { duration: 420, easing: 'ease' };
     was.animate([{ opacity: 1 }, { opacity: 0 }], timing).onfinish = () => was.remove();
     figure.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+    viewer?.spreadNet();
   }
   export function holdFit(size: number | null): void { viewer?.set({ held: size }); }
 
@@ -974,7 +975,7 @@
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
   $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball || closed ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball });
-  $: if (viewer && visible) { follow(globe, ball, closed, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.intro(); } }
+  $: if (viewer && visible) { follow(globe, ball, closed, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.spreadNet(); viewer.intro(); } }
   $: { viewer?.set({ mesh, tint, foot, head }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
    *  The viewer is never assigned to: that would count as a change of it, and read every scene twice. */

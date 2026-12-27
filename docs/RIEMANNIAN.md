@@ -1,6 +1,6 @@
 # Riemannian geometry: black holes, cosmic strings, solids, curved and glued surfaces
 
-Every other geometry of PnM is the same in every place. A **Riemannian** plane need not be: how far apart two nearby points are can depend on where they are, and going far enough can lead back to where one started. Choose **Riemann** in the **Geometry** table. A row in the panel at the bottom then chooses the space:
+Every other geometry of PnM is the same in every place. A **Riemannian** plane need not be: how far apart two nearby points are can depend on where they are, and going far enough can lead back to where one started. The list beside the **Geometry** table has them in the folder **Riemann**:
 
 - **Black holes**: the plane as light measures it.
 - **Wormhole**: two planes joined by a neck.
@@ -108,7 +108,7 @@ The tools are point, line, segment, ray, perpendicular and its foot, midpoint, i
 
 ## Using it
 
-Choosing **Riemann** keeps the figure of the flat plane, puts a hole in the middle of the view and lets its mass grow. All of that is one undo step. The panel at the bottom has a slider for the **mass**: of the hole that is selected, or of all of them. The **Black hole** tool adds more, up to 8. A hole stands at a free point; drag it and the plane follows.
+Choosing **Black holes** keeps the figure of the flat plane, puts a hole in the middle of the view and lets its mass grow. All of that is one undo step. The panel at the bottom has a slider for the **mass**: of the hole that is selected, or of all of them. The **Black hole** tool adds more, up to 8. A hole stands at a free point; drag it and the plane follows.
 
 The **Black hole** and **Cosmic string** tools exist only in their planes; all others work on every curved surface.
 
