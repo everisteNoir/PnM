@@ -312,6 +312,10 @@
   const narrow = window.matchMedia('(max-width: 760px), (max-height: 520px)');
   let phone = narrow.matches;
   narrow.onchange = () => { phone = narrow.matches; };
+  /** A window as low as a phone held sideways: there the panel stands at the right, and the figure beside it. */
+  const sideways = window.matchMedia('(min-width: 561px) and (max-height: 520px)');
+  let low = !embedded && sideways.matches;
+  sideways.onchange = () => { low = !embedded && sideways.matches; };
   /** Whether the curvature is chosen with the slider. */
   $: bendable = isPlane(family);
   $: inRoom = mode === '3d' && !round;
@@ -1427,15 +1431,15 @@
   function markInfinity(): void {
     const scale = WORLD_SCALE * view.zoom;
     const [x0, y0, x1, y1] = visibleWorld();
-    // Clear of the tools above and of the panel below.
+    // Clear of the tools above and of the panel below or beside.
     const top = 128, bottom = bendReach + (bendReach ? 44 : 64), side = 34;
-    const key = [x0, y0, x1, y1, bottom, inversive, mode].join();
+    const key = [x0, y0, x1, y1, bottom, bendSide, inversive, mode].join();
     if (rimOf?.positions === positions && rimOf.key === key) return;
     if (rimOf?.positions === positions) for (const [id, was] of rim) if (was) positions.set(id, was); else positions.delete(id);
     rim = new Map();
     rimOf = { positions, key };
     if (!engine || !inversive || mode === '3d') return;
-    for (const [id, [x, y]] of readRim(engine.rim_points([x0 + side / scale, y0 + bottom / scale, x1 - side / scale, y1 - top / scale]))) {
+    for (const [id, [x, y]] of readRim(engine.rim_points([x0 + side / scale, y0 + bottom / scale, x1 - (side + bendSide) / scale, y1 - top / scale]))) {
       rim.set(id, positions.get(id));
       positions.set(id, { x, y });
     }
@@ -1640,7 +1644,8 @@
       context.strokeStyle = `rgba(${accent()},${shapes.strength})`;
       context.lineWidth = 1.5;
       context.beginPath();
-      for (let i = 0; i < run.length; i += 2) { const at = screenAt({ x: run[i], y: run[i + 1] }); context.lineTo(at.x, at.y); }
+      const from = screenAt({ x: 0, y: 0 }), scale = WORLD_SCALE * view.zoom;
+      for (let i = 0; i < run.length; i += 2) context.lineTo(from.x + run[i] * scale, from.y - run[i + 1] * scale);
       context.closePath();
       context.stroke();
     }
@@ -1936,10 +1941,10 @@
       const [left, right, foot, head] = [along(0, Math.min), along(0, Math.max), along(1, Math.min), along(1, Math.max)];
       const [wide, high] = traits.glued ? engine!.glued_domain() : [right - left, head - foot];
       // It stands between the tools and the panel, with room for a line of words above and under it.
-      const ring = surfaceKind === 'ring', top = embedded ? 24 : dockFoot() + 34, bottom = embedded ? rect.height - takenBelow() - 24 : (document.getElementById('bend-panel')?.offsetTop ?? rect.height - 125) - 34;
-      const scale = Math.min(ring ? .88 * rect.width / wide : traits.glued ? frame.share * Math.min(rect.width, rect.height) : 2 * frame.share * Math.min(rect.width / wide, rect.height / high), Math.max(80, bottom - top) / high);
+      const free = clearing(), ring = surfaceKind === 'ring', top = embedded ? 24 : free.top + 34, bottom = embedded ? rect.height - takenBelow() - 24 : free.bottom - 34;
+      const scale = Math.min(ring ? .88 * free.right / wide : traits.glued ? frame.share * Math.min(free.right, rect.height) : 2 * frame.share * Math.min(free.right / wide, rect.height / high), Math.max(80, bottom - top) / high);
       const [x, y] = traits.glued ? [0, 0] : [(left + right) / 2 * scale, (foot + head) / 2 * scale];
-      return { x: -x, y: y + (ring || traits.net || traits.finite ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2)), zoom: scale / WORLD_SCALE };
+      return { x: (free.right - rect.width) / 2 - x, y: y + (ring || low || traits.net || traits.finite ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2)), zoom: scale / WORLD_SCALE };
     }
     // A bent plane is drawn as large as the unit and the curvature make it.
     const larger = engine?.curvature_rim() ?? 1;
@@ -1971,19 +1976,26 @@
     const at = viewTarget ?? view, rest = frameShown ?? { x: 0, y: 0, zoom: 1 };
     if (!engine || !canvas || mode !== '2d' || at.x !== rest.x || at.y !== rest.y || at.zoom !== rest.zoom) return;
     if (traits.glued || traits.net || traits.finite || hilbert) { if (frameShown) glideToFrame(); return; }
+    if (low || frameShown?.x) { resetView(); return; }
     // On a small screen the panel of the potter's wheel reaches over the origin, which then stands above it for as long.
-    const high = canvas.clientHeight, foot = document.getElementById('bend-panel')?.offsetTop ?? high, over = surfaceKind === 'wheel' && foot < high / 2 + 60;
-    if (over || (frameShown?.y && riemann)) glideTo(frameShown = { x: 0, y: over ? (dockFoot() + foot - high) / 2 : 0, zoom: 1 });
+    const high = canvas.clientHeight, { top, bottom } = clearing(), over = surfaceKind === 'wheel' && bottom < high / 2 + 60;
+    if (over || (frameShown?.y && riemann)) glideTo(frameShown = { x: 0, y: over ? (top + bottom - high) / 2 : 0, zoom: 1 });
   }
-  $: if (bendHeight) followPanel();
+  $: if (bendHeight || (low && !bendShown)) followPanel();
   $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron);
   $: if (extent) followPanel();
   /** How far down the tools at the top reach. */
   const dockFoot = () => { const tools = document.querySelector<HTMLElement>('.dock'); return tools && tools.offsetTop < window.innerHeight / 2 ? tools.offsetTop + tools.offsetHeight : 72; };
+  /** The part of the canvas that the tools and the panel leave free, from the left edge to `right`. */
+  function clearing(): { top: number; bottom: number; right: number } {
+    const panel = bendShown ? document.getElementById('bend-panel') : null, { clientWidth: width, clientHeight: height } = canvas;
+    return low ? { top: dockFoot() + 20, bottom: height - 36, right: panel?.offsetLeft ?? width } : { top: dockFoot(), bottom: panel?.offsetTop ?? height - 125, right: width };
+  }
   /** How much of the 3D view the panel covers. */
-  $: panelFoot = mode === '3d' ? bendReach : 0;
-  /** How far up from the bottom the panel reaches. */
-  $: bendReach = bendShown && bendHeight ? window.innerHeight - (document.getElementById('bend-panel')?.offsetTop ?? window.innerHeight) : 0;
+  $: panelFoot = mode === '3d' ? (low ? 44 : bendReach) : 0;
+  /** How far up from the bottom the panel reaches, or in a low window how far in from the right. */
+  $: bendReach = bendShown && bendHeight && !low ? window.innerHeight - (document.getElementById('bend-panel')?.offsetTop ?? window.innerHeight) : 0;
+  $: bendSide = bendShown && bendHeight && low ? window.innerWidth - (document.getElementById('bend-panel')?.offsetLeft ?? window.innerWidth) : 0;
 
   // Changing model: the figure is seen to turn from one picture into the other, and any input finishes it at once.
   let turning: { frame: number; from: string } | null = null;
@@ -2946,7 +2958,7 @@
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     const shown = traits.finite ? lattice.places : morphedPositions(performance.now());
-    drawConstruction(canvas, snapshot, shown, straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
+    drawConstruction(canvas, snapshot, shown, straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       drawShape(context);
       if (ring.draw(context, at ? screenAt(at) : null, accent())) kick();
@@ -2958,10 +2970,10 @@
   /** The part of the canvas that the panels leave free: how far it is from each edge, `[left, right, top, bottom]`. */
   function freeRoom(): number[] {
     const width = canvas.clientWidth, height = canvas.clientHeight, edge = (taken: number, size: number) => Math.min(taken, size / 5);
-    const dock = embedded ? null : document.querySelector<HTMLElement>('.dock'), panel = embedded ? null : document.getElementById('bend-panel');
+    const dock = embedded ? null : document.querySelector<HTMLElement>('.dock'), panel = embedded ? null : document.getElementById('bend-panel'), beside = low && panel;
     const above = !!dock && dock.offsetTop < height / 2, top = embedded ? 40 : above ? dock!.offsetTop + dock!.offsetHeight + 8 : 64;
-    const bottom = Math.max(embedded && !parameters.length ? 40 : 84, dock && !above ? height - dock.offsetTop + 8 : 0, panel ? height - panel.offsetTop + 8 : 0);
-    return [edge(40, width), edge(showInspector && width > 760 ? 330 : 40, width), edge(top, height), edge(bottom, height)];
+    const bottom = Math.max(embedded && !parameters.length ? 40 : 84, dock && !above ? height - dock.offsetTop + 8 : 0, panel && !low ? height - panel.offsetTop + 8 : 0);
+    return [edge(40, width), edge(beside ? width - beside.offsetLeft + 8 : showInspector && (width > 760 || low) ? 330 : 40, width), edge(top, height), edge(bottom, height)];
   }
 
   /** The places of the names of curves. */
@@ -4132,7 +4144,10 @@
 
   function glideTo(target: CanvasView): void { viewTarget = target; kick(); }
 
-  function resetView(): void { glideTo({ x: 0, y: 0, zoom: 1 }); }
+  function resetView(): void {
+    const { top, bottom, right } = clearing();
+    glideTo(low ? (frameShown = { x: (right - canvas.clientWidth) / 2, y: (top + bottom - canvas.clientHeight) / 2, zoom: 1 }) : { x: 0, y: 0, zoom: 1 });
+  }
 
   /** Embedded, the height at the bottom that the sliders and the buttons take: no point of the figure is framed under them. */
   function takenBelow(): number {
@@ -4174,29 +4189,29 @@
     const minX = Math.min(...points.map((p) => p.x)); const maxX = Math.max(...points.map((p) => p.x));
     const minY = Math.min(...points.map((p) => p.y)); const maxY = Math.max(...points.map((p) => p.y));
     const spanX = Math.max(maxX - minX, 2); const spanY = Math.max(maxY - minY, 2);
-    const below = takenBelow();
-    const height = rect.height - below;
+    const below = takenBelow(), free = clearing(), wide = low ? free.right : rect.width;
+    const height = low ? free.bottom - free.top : rect.height - below;
     const least = equator ? frameOf(model).zoom : .25;
     let zoom = equator ? Math.max(least, (Math.min(rect.width, height) - 50) / (2 * equator * WORLD_SCALE))
-      : Math.min(2.5, Math.max(least, Math.min(rect.width / (spanX * WORLD_SCALE * 1.5), height / (spanY * WORLD_SCALE * 1.5))));
+      : Math.min(2.5, Math.max(least, Math.min(wide / (spanX * WORLD_SCALE * 1.5), height / (spanY * WORLD_SCALE * 1.5))));
     // The words are as large at any zoom, so they are measured on the screen. Those wider than most of it cannot be helped.
     const clear = 48;
     const reach = (scale: number) => {
       const xs = [minX * scale, maxX * scale], ys = [minY * scale, maxY * scale];
       // The equator is only a guide: it may come nearer to the border than what is drawn, where things dissolve.
       if (equator) { const near = equator * scale - 24; xs.push(-near, near); ys.push(-near, near); }
-      for (const { at, w, h } of written) { xs.push(at.x * scale + Math.min(w, rect.width * .6)); ys.push(at.y * scale + Math.min(h, height * .6)); }
+      for (const { at, w, h } of written) { xs.push(at.x * scale + Math.min(w, wide * .6)); ys.push(at.y * scale + Math.min(h, height * .6)); }
       return { left: Math.min(...xs), right: Math.max(...xs), low: Math.min(...ys), high: Math.max(...ys) };
     };
     let box = reach(WORLD_SCALE * zoom);
-    const tooLarge = () => box.right - box.left > rect.width - 2 * clear || box.high - box.low > height - 2 * clear;
+    const tooLarge = () => box.right - box.left > wide - 2 * clear || box.high - box.low > height - 2 * clear;
     while ((written.length || equator) && zoom > least && tooLarge()) {
       zoom = Math.max(least, zoom * .96);
       box = reach(WORLD_SCALE * zoom);
     }
     // Some of it is so near the south pole that it cannot all be seen: the equator stays in the middle.
     if (equator && tooLarge()) { glideToFrame(); status = traits.framed(model); return; }
-    glideTo({ x: -(box.left + box.right) / 2, y: (box.low + box.high) / 2 - below / 2, zoom });
+    glideTo({ x: (wide - rect.width - box.left - box.right) / 2, y: (box.low + box.high) / 2 + (low ? free.top + free.bottom - rect.height : -below) / 2, zoom });
     status = 'Fitted to construction';
   }
 
@@ -4896,9 +4911,9 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} class:low class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
-  <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
+  <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && !low && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
     <canvas bind:this={afterimage} class="afterimage" aria-hidden="true"></canvas>
     <!-- As an application the canvas is given the arrow keys, which a screen reader otherwise keeps for itself. -->
@@ -4926,7 +4941,7 @@
     </div>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} foot={panelFoot} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} closed={closed && mode === '3d'} surface={hyper && onSurface ? surface : traits.net ? 'net' : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
+    <Space3D bind:this={space3d} {engine} foot={panelFoot} aside={bendSide} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} closed={closed && mode === '3d'} surface={hyper && onSurface ? surface : traits.net ? 'net' : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -4951,7 +4966,7 @@
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
-      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {dockFoot} />
+      {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 
     <div class="hud hud-left">
       <div class="menu-wrap">
@@ -5047,7 +5062,7 @@
       <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
     </div>
 
-    <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px + var(--pm-mobile))` : null}>
+    <div class="zoom-pill glass" aria-label="View controls" style:bottom={tool === 'function' && !low ? `calc(var(--fd-bottom) + ${functionDockHeight + 14}px + var(--pm-mobile))` : null}>
       <button aria-label="Zoom out" onclick={() => zoomBy(1 / 1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
       <span>{Math.round((mode === '3d' ? zoom3d : view.zoom) * 100)}%</span>
       <button aria-label="Zoom in" onclick={() => zoomBy(1.25)}><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></svg></button>
@@ -5193,7 +5208,7 @@
   {/if}
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
-    <div class="finish-chip glass" style:bottom={bendShown ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} transition:glide={{ y: 0, duration: 200 }}>
+    <div class="finish-chip glass" style:bottom={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} transition:glide={{ y: 0, duration: 200 }}>
       {#if tool === 'polygon' && picked.length >= 3}<button onclick={finishMulti}>Done</button>{/if}
       <button onclick={cancelPicks}>Cancel</button>
     </div>

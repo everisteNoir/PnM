@@ -66,7 +66,7 @@
   .guide-button { position: absolute; right: 16px; bottom: 20px; z-index: 9; width: 44px; height: 44px; border-radius: 16px; display: grid; place-items: center; }
   .guide-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .guide {
-    position: absolute; right: 16px; --foot: max(74px, var(--bend-room, 0px)); bottom: var(--foot); z-index: 9; width: min(380px, calc(100vw - 32px)); max-height: min(560px, calc(100% - 155px - var(--foot)));
+    position: absolute; right: 16px; --foot: max(74px, min(var(--bend-room, 0px), 100dvh - 395px)); bottom: var(--foot); z-index: 9; width: min(380px, calc(100vw - 32px)); max-height: min(560px, calc(100% - 155px - var(--foot)));
     display: flex; flex-direction: column; border-radius: 20px; overflow: hidden;
     opacity: 0; transform: translateY(14px) scale(.97); pointer-events: none; visibility: hidden;
     transition: opacity .4s var(--ease), transform .6s var(--ease), visibility 0s .6s;
@@ -86,10 +86,10 @@
   section p { margin: 0; }
   .guide-missing { padding-top: 12px; border-top: 1px solid var(--line); }
   .guide-code { margin: 14px 0 0; color: var(--subtle); font: 10.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
-  /* A phone on its side: over the panel, up to the buttons at the top. */
-  @media (max-height: 520px) { .guide { --foot: 74px; max-height: calc(100% - 142px); background: var(--glass-solid); } }
+  /* A high panel leaves it too little there: it then reaches over that. */
+  @media (max-height: 700px) { .guide { background: var(--glass-solid); } }
   @media (max-width: 640px) {
     .guide-button { right: 10px; bottom: 76px; width: 40px; height: 40px; }
-    .guide { right: 10px; left: 10px; width: auto; bottom: 124px; max-height: calc(100% - 304px); background: var(--glass-solid); }
+    .guide { right: 10px; left: 10px; width: auto; bottom: 130px; max-height: calc(100% - 310px); background: var(--glass-solid); }
   }
 </style>

@@ -225,3 +225,18 @@ The load of the graphics card in Edge at 2×, from the counters of Windows, was 
 **Safari has not been measured.** WebKit's build for Windows, the only one at hand, puts the page together on the processor: a frame takes 45–55 ms there before and after, of which the app's own work is 1–3 ms.
 
 An interaction test zooms and fails when a layer is copied onto the canvas or a gradient is filled there.
+
+### Every grid on the WebGL layer (2026-12-27)
+
+The square grid was on the layer already; the bent ones, the polar one, distance circles, the rim and every grid on its way in or out were still Canvas 2D paths. Firefox cuts such paths into triangles on the processor, some 2,000 pieces a frame while a grid moves. Now they are pieces on the layer, and the shader works out the wave that lights them, the rim they end at and the window they are seen in. Straight pieces without a halo go right onto the layer instead of through the texture of the strokes, which spares two passes over the screen.
+
+Window of 1900 × 930, 24 objects, Space, release builds, the UHD 620. The share of the display's frames that were lost, since medians hide this:
+
+| | Before | After |
+|---|---|---|
+| Firefox, K dragged | 22–32% | 7–8% |
+| Firefox, the second after a geometry is chosen | 45% | 18–22% |
+| Edge, K dragged | 2% | 1% |
+| WebKit for Windows, K dragged | 79–81% | 79–81% |
+
+WebKit for Windows still says nothing about Safari: whatever is left out of the picture, it loses as many. An interaction test compares every kind of grid with its Canvas 2D fallback, at rest and halfway.

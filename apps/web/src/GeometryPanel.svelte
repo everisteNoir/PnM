@@ -12,6 +12,7 @@
   import Outline from './Outline.svelte';
   import Slider from './Slider.svelte';
   import MathText from './lib/MathText.svelte';
+  import { scrolls } from './lib/scroll';
   import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, DomainKind, FlowKind, PnmEngine, PolyhedronKind } from './lib/types';
@@ -96,7 +97,7 @@
   export let settleBend: () => void;
   export let clearBlocked: () => void;
   export let toggleBend: () => void;
-  export let dockFoot: () => number;
+  export let clearing: () => { top: number; bottom: number; right: number };
 
   // --- The curvature slider ---
   /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
@@ -152,9 +153,9 @@
     const now = viewTarget ?? view;
     const size = radius * WORLD_SCALE * now.zoom;
     // On a phone the panel can reach over it: it then stands between the tools and the panel.
-    const head = dockFoot(), foot = document.getElementById('bend-panel')?.offsetTop ?? rect.height, over = foot < .7 * rect.height;
+    const { top: head, bottom: foot, right } = clearing(), over = foot < .7 * rect.height || right < rect.width;
     if (!over && size <= .43 * room && size >= .2 * room) return;
-    const framed = { x: 0, y: over ? (head + foot - rect.height) / 2 : 0, zoom: (over ? Math.max(.2 * room, Math.min(.4 * room, (foot - head) / 2 - 14)) : .4 * room) / (WORLD_SCALE * radius) };
+    const framed = { x: (right - rect.width) / 2, y: over ? (head + foot - rect.height) / 2 : 0, zoom: (over ? Math.max(.2 * room, Math.min(.4 * room, (foot - head) / 2 - 14)) : .4 * room) / (WORLD_SCALE * radius) };
     flatView = { was: flatView?.was ?? now, framed };
     glideTo(framed);
   }
@@ -562,14 +563,15 @@
   /** Lets the picker be as high as there is room for between the button and the toolbar, over which it only goes where that is little, and
    * keeps both its sides on the screen. */
   function rises(node: HTMLElement) {
-    const foot = node.offsetParent as HTMLElement;
     const measure = (): void => {
-      const { top, left, width } = foot.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
+      // On a phone it stands in the panel, elsewhere in its button.
+      const { top, left, width } = node.offsetParent!.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
       node.style.setProperty('--room', `${clear >= 380 ? clear : top - 22}px`);
       node.style.setProperty('--aside', `${Math.max(half + 12, Math.min(window.innerWidth - half - 12, middle)) - middle}px`);
     };
     const sizes = new ResizeObserver(measure);
-    sizes.observe(foot);
+    // The panel glides to its new width, and its button with it.
+    sizes.observe(node.closest('.bend-panel')!);
     sizes.observe(document.documentElement);
     measure();
     return { destroy: () => sizes.disconnect() };
@@ -770,7 +772,7 @@
 <svelte:window onpointerdowncapture={settleShape} onkeydowncapture={settleShape} />
 
 {#if bendShown}
-  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space || proj || !!prime} class:nine={ofNine(family) && !symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  <div id="bend-panel" use:scrolls bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space || proj || !!prime} class:nine={ofNine(family) && !symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
     {#if blocked}
       <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
         <p>No meaning there: {blocked.names}</p>

@@ -246,6 +246,9 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **Dragging K and choosing a geometry are smoother in Firefox.** Every grid is drawn by the graphics card now, with the wave it comes and goes
+  with, instead of being cut into thousands of pieces on the processor for each frame. In a window as large as the screen, frames lost in a drag
+  of K fell from about 27% to 8%, and those in the second after a geometry is chosen from about 45% to 20%. The picture is the same.
 - **Firefox no longer drops to 30 frames a second at times.** It moved the canvas from the graphics card to the processor when too much on it was
   painted with gradients, as the dark edge of the screen was, and from then on every frame waited 20 ms for the lines to be copied onto it. The
   edge is painted without gradients now, and nearly nothing is copied: the lines, the words and what lies under them are canvases of their own, which the browser
@@ -269,6 +272,11 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- **The words under the sliders no longer run into each other.** A name stands under its number, not beside it: *0 Minkowski* used to touch
+  *Anti-de Sitter +1*, and *0 Newtonian* touched *+1 rotation*.
+- **A phone held sideways has its own arrangement.** The panel of the geometry stands at the right and the figure is centred beside it; it used
+  to lie over the toolbar. On phones down to 320 pixels wide all buttons at the top and at the bottom are on the screen, and the list
+  of geometries stays on it when the phone is turned while the list is open.
 - **The panel stays as high as it is while Time leaves +1.** The Symmetry switch, which the planes there do not have, dropped into a row of its
   own before it was gone.
 - **A plane of the lower rows dragged to Time = +1 got stuck.** The figure could fall outside the hyperbolic or spherical plane it had
