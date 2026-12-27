@@ -27,6 +27,66 @@ html, body, #app { width: 100%; height: 100%; min-width: 320px; min-height: 420p
 body { overflow: hidden; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: default; }
+/* What the browser would draw in a way of its own, drawn the same in every one: sliders (Slider.svelte), the bar of a panel that
+   scrolls (lib/scroll.ts), and boxes to choose from, to count in and to tick. */
+.range { --thumb: 16px; position: relative; flex: none; display: block; width: 100%; min-width: 0; height: 20px; }
+.order-row label:not(.edges label) .range, .present header .range { flex: 1; width: auto; }
+.range input { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; appearance: none; }
+.range input::-webkit-slider-runnable-track { height: 100%; }
+.range input::-webkit-slider-thumb { width: var(--thumb); height: 100%; appearance: none; }
+.range input::-moz-range-thumb { width: var(--thumb); height: 100%; border: 0; border-radius: 0; }
+.range::before, .range-lit { position: absolute; top: calc(50% - 1.5px); left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); height: 3px; border-radius: 2px; }
+.range::before { content: ''; background: var(--line-strong); }
+.range-lit { background: var(--accent); transform-origin: 0 50%; transform: translateX(calc(var(--from) * 100%)) scaleX(calc(var(--at) - var(--from))); }
+/* As wide as the way of the thumb, so that its share of the way is a share of itself. */
+.range-thumb { position: absolute; top: 50%; left: calc(var(--thumb) / 2); right: calc(var(--thumb) / 2); height: 0; transform: translateX(calc(var(--at) * 100%)); }
+.range-thumb::after { content: ''; position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 9px rgba(var(--accent-rgb), .75); transition: scale .25s var(--ease), box-shadow .25s; }
+.range:hover .range-thumb::after { scale: 1.17; }
+.range.held .range-thumb::after { scale: 1.34; box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .22), 0 0 14px rgba(var(--accent-rgb), .9); }
+.range input:focus-visible ~ .range-thumb::after { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+@property --at { syntax: '<number>'; inherits: true; initial-value: 0; }
+.range.travels { transition: --at .22s var(--ease); }
+/* The marks under a slider: each has a tick where the thumb stops, its number right under that, and its name beside the number. */
+.stops { position: relative; height: 19px; margin-top: -4px; }
+.stops button { position: absolute; top: 0; left: calc(8px + var(--stop) * (100% - 16px)); display: flex; align-items: baseline; height: 100%; padding: 5px 0 0; white-space: nowrap; transition: left .3s var(--ease), color .2s; }
+.stops button::before { content: ''; position: absolute; left: -.5px; top: 0; width: 1px; height: 4px; background: var(--line-strong); transition: background .2s, height .2s var(--ease); }
+.stops button.current { color: var(--text); }
+.stops button.current::before, .stops button:hover::before { height: 5px; background: var(--accent); }
+.stops b { display: flex; justify-content: center; width: 0; font-weight: inherit; font-variant-numeric: tabular-nums; }
+.stops span { margin-left: calc(var(--digits) * .5ch + .45em); }
+/* At either end a number that is wider than the thumb goes on inwards, and so does the name. */
+.stops .first { left: 0; }
+.stops .last { left: auto; right: 0; flex-direction: row-reverse; }
+.stops .first::before { left: 7.5px; }
+.stops .last::before { left: auto; right: 7.5px; }
+.stops .first b, .stops .last b { width: auto; min-width: 16px; }
+.stops .first span { margin-left: .3em; }
+.stops .last span { margin: 0 .3em 0 0; }
+.scrolls { scrollbar-width: none; }
+.scrolls::-webkit-scrollbar { display: none; }
+.scroll-rail { position: sticky; top: 0; z-index: 4; flex: none; height: var(--pad-top); margin: calc(-1 * var(--pad-top)) 0 calc(-1 * var(--gap)); pointer-events: none; visibility: hidden; }
+.scroll-rail.more { visibility: visible; }
+.scroll-shade { position: absolute; left: calc(-1 * var(--pad-left)); right: calc(-1 * var(--pad-right)); height: 26px; opacity: 0; }
+.scroll-shade.head { top: 0; background: linear-gradient(var(--glass-solid), transparent); }
+.scroll-shade.foot { top: calc(var(--height) - 26px); background: linear-gradient(transparent, var(--glass-solid)); }
+.scroll-bar { position: absolute; top: 0; right: calc(-1 * var(--pad-right)); width: 11px; pointer-events: auto; opacity: 0; transition: opacity .35s; touch-action: none; }
+.scroll-bar::after { content: ''; position: absolute; inset: 0 3px 0 auto; width: 3px; border-radius: 2px; background: var(--muted); transition: width .2s var(--ease), background .2s; }
+.scrolls:hover > .scroll-rail .scroll-bar, .scroll-rail.busy .scroll-bar { opacity: .7; }
+.scroll-bar:hover::after, .scroll-bar:active::after { width: 5px; background: var(--text); }
+input[type=number] { appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { margin: 0; appearance: none; }
+input[type=checkbox] { position: relative; flex: none; width: 15px; height: 15px; margin: 0; border: 1px solid var(--line-strong); border-radius: 4.5px; appearance: none; cursor: pointer; transition: background .2s, border-color .2s; }
+input[type=checkbox]::after { content: ''; position: absolute; left: 3px; top: 3px; width: 7px; height: 4px; border: solid var(--bg); border-width: 0 0 1.6px 1.6px; rotate: -45deg; scale: 0; transition: scale .25s var(--ease); }
+input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::after { scale: 1; }
+input[type=checkbox]:disabled { opacity: .45; cursor: default; }
+input[type=color]::-webkit-color-swatch-wrapper { padding: 2px; }
+input[type=color]::-webkit-color-swatch { border: 0; border-radius: 4px; }
+input[type=color]::-moz-color-swatch { border: 0; border-radius: 4px; }
+select.name-input, .present select {
+  padding-right: 20px; appearance: none; cursor: pointer;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5' fill='none' stroke='%23a4a4b0' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 3 3 3-3'/%3E%3C/svg%3E") calc(100% - 7px) 50% / 8px 5px no-repeat, rgba(255, 255, 255, .06);
+}
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -192,8 +252,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
   position: absolute; bottom: calc(100% + 14px); left: 50%; z-index: 12; min-width: 232px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 16px;
   background: var(--glass-solid); border-color: var(--line-strong); transform-origin: bottom center; animation: flyout-in .45s var(--ease) both;
   translate: -50% 0;
-  /* A long family scrolls (wheel, scrollbar, or a drag / swipe) instead of running off the window. */
-  max-height: calc(100dvh - 118px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
+  /* A long family scrolls (wheel, bar, or a drag / swipe) instead of running off the window. */
+  max-height: calc(100dvh - 118px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
 }
 @keyframes flyout-in { from { opacity: 0; transform: translateY(10px) scale(.94); } to { opacity: 1; transform: none; } }
 .flyout-item { flex-shrink: 0; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 11px; color: var(--muted); font-size: 12px; text-align: left; transition: background .2s, color .2s, transform .4s var(--ease); }
@@ -319,7 +379,6 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .dash-chip:hover { background: rgba(255,255,255,.1); color: #fff; }
 .dash-chip.on { color: #fff; border-color: rgba(255,255,255,.55); background: rgba(255,255,255,.1); box-shadow: 0 0 12px rgba(255,255,255,.15); }
 .slider-row { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 8px; font-size: 11px; color: rgba(255,255,255,.65); }
-.slider-row input[type="range"] { width: 100%; accent-color: #fff; }
 .swatch-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .swatch { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: var(--c); cursor: pointer; transition: transform .3s var(--ease), box-shadow .3s; }
 .swatch:hover { transform: scale(1.18); }
@@ -327,13 +386,12 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .swatch-custom { width: 24px; height: 22px; padding: 0; border: 1px solid rgba(255,255,255,.3); border-radius: 6px; background: none; cursor: pointer; }
 
 /* Presentation timeline */
-.present { position: fixed; right: 16px; bottom: 16px; width: min(420px, calc(100vw - 32px)); max-height: 46vh; overflow: auto; padding: 10px 12px; display: grid; gap: 8px; z-index: 6; }
+.present { position: fixed; right: 16px; bottom: 16px; width: min(420px, calc(100vw - 32px)); max-height: 46vh; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; z-index: 6; }
 .present header { display: flex; align-items: center; gap: 8px; }
-.present header input[type=range] { flex: 1; accent-color: #fff; }
 .present .steps { display: flex; flex-wrap: wrap; gap: 6px; }
 .present .param-step { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; }
 .present .param-step input[type=number] { width: 56px; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 6px; font: inherit; }
-.present .param-step select { color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 4px; font: inherit; }
+.present .param-step select { color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding-block: 2px; padding-left: 6px; font: inherit; }
 .present .step-edit { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; opacity: .8; }
 .present .step-edit input { width: 58px; color: #fff; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 2px 6px; font: inherit; }
 .present ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
@@ -379,12 +437,11 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .hud-right .view-toggle[data-tip]:hover::after, .hud-right .view-toggle[data-tip].tip-show::after { transform: none; }
 .view3d-bar { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; }
 .view3d-bar .count { color: rgba(255,255,255,.55); font-size: 11.5px; padding-left: 4px; }
-.params { position: absolute; left: 16px; top: 76px; z-index: 6; width: 250px; max-height: 40vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: grid; gap: 8px; }
+.params { position: absolute; left: 16px; top: 76px; z-index: 6; width: 250px; max-height: 40vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 8px; }
 .params .slider { display: grid; grid-template-columns: 38px 1fr 62px; align-items: center; gap: 8px; font-size: 12px; }
 .params .slider.removable { grid-template-columns: 30px 1fr 62px 14px; }
 .params .slider button { padding: 0; color: rgba(255,255,255,.5); background: none; border: 0; font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
 .params .slider button:hover { color: #ff9b8a; }
-.params input[type=range] { accent-color: #fff; min-width: 0; }
 .params .num { width: 62px; padding: 2px 4px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); border-radius: 8px; font: inherit; }
 .formula { position: relative; display: inline-flex; align-items: center; gap: 6px; pointer-events: auto; }
 .formula-error { color: #ffb4a6; font-size: 11px; margin-left: 8px; }
@@ -509,7 +566,7 @@ html, body { touch-action: manipulation; }
 .row-action.danger:hover { color: #ff9b8a; }
 @media (pointer: coarse) { .row-action { opacity: 1; width: 34px; height: 34px; } .object-row { min-height: 44px; } }
 .app-shell { --fd-bottom: 20px; --pm-mobile: 0px; }
-.function-dock { position: absolute; left: 16px; bottom: var(--fd-bottom); z-index: 7; width: min(300px, calc(100vw - 32px)); max-height: 34vh; overflow: auto; padding: 10px; border-radius: 18px; display: grid; gap: 6px; }
+.function-dock { position: absolute; left: 16px; bottom: var(--fd-bottom); z-index: 7; width: min(300px, calc(100vw - 32px)); max-height: 34vh; overflow: auto; padding: 10px; border-radius: 18px; display: flex; flex-direction: column; gap: 6px; }
 .function-dock header { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 .function-dock .ref-title { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .function-dock .ref-title svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -540,7 +597,6 @@ button:focus-visible { outline-color: var(--accent); }
 .flyout-item.active { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), .35); }
 .dash-chip.on { border-color: rgba(var(--accent-rgb), .6); box-shadow: 0 0 12px rgba(var(--accent-rgb), .18); }
 .menu i.on { box-shadow: 0 0 14px rgba(var(--accent-rgb), .55); }
-.slider-row input[type="range"], .present header input[type=range], .params input[type=range] { accent-color: var(--accent); }
 
 /* ---- Welcome: shown over an empty sky, with a few examples to start from ---- */
 .menu-label { margin: 4px 10px 2px; color: var(--subtle); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
@@ -593,7 +649,7 @@ button:focus-visible { outline-color: var(--accent); }
   .landing-hint p { letter-spacing: .16em; }
 }
 /* The menu grew with the examples: it scrolls instead of running off a short window. */
-.menu { max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent; }
+.menu { max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain; }
 
 /* Presentation captions write themselves in word by word. */
 @keyframes write { from { opacity: 0; transform: translateY(5px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
@@ -618,7 +674,6 @@ button:focus-visible { outline-color: var(--accent); }
 /* The curvature slider of the curved plane, at the foot of the screen between the two corners. */
 .bend-panel { position: absolute; bottom: var(--bend-bottom); left: 50%; translate: -50% 0; z-index: 5; width: min(340px, calc(100vw - 32px)); padding: 8px 14px 6px; border-radius: 16px; display: flex; flex-direction: column; gap: 4px; }
 .bend-panel strong { align-self: center; font: 600 13px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
-.bend-panel input { width: 100%; }
 .bend-head { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 20px; }
 /* Beside the slider: the switch of the kaleidoscope, whose two numbers take the slider's place. */
 .bend-panel.roomy { width: min(400px, calc(100vw - 32px)); }
@@ -631,7 +686,7 @@ button:focus-visible { outline-color: var(--accent); }
   .nine .bend-fold { position: absolute; right: 8px; top: 6px; z-index: 1; }
   /* Its name stands beside the head of the panel. */
   .nine .time-row { border: 0; border-left: 1px solid var(--line); margin: -20px 0 0 14px; padding: 0 0 0 14px; }
-  .nine .time-slider { height: 100%; padding: 0; justify-content: flex-end; }
+  .nine .time-slider { height: 100%; padding: 0; gap: 4px; justify-content: flex-end; }
 }
 /* Between the view controls and the guide, where those leave it room. */
 @media (min-width: 1161px) { .bend-panel.nine { width: min(700px, calc(100vw - 662px)); } }
@@ -643,7 +698,6 @@ button:focus-visible { outline-color: var(--accent); }
 .k-slider { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .order-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .order-row label { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
-.order-row input { min-width: 0; flex: 1; }
 .order-row.edges { grid-template-columns: repeat(3, 1fr); }
 .edges label { flex-direction: column; align-items: stretch; gap: 0; text-align: center; font-size: 11px; color: var(--muted); }
 .edges b { color: #fff; font-variant-numeric: tabular-nums; }
@@ -677,7 +731,8 @@ button:focus-visible { outline-color: var(--accent); }
 .plane-menu button:disabled { opacity: .5; cursor: default; }
 .curv-group { margin: 2px 10px 4px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .bend-marks { display: flex; justify-content: space-between; }
-.bend-marks button { font-size: 10.5px; color: var(--muted); padding: 2px 4px; }
+.bend-marks button { font-size: 10.5px; color: var(--muted); }
+.bend-marks:not(.stops) button { padding: 2px 4px; }
 .bend-marks button:hover { color: #fff; }
 /* A normed plane with a fixed unit circle, and the domains of a Hilbert geometry. */
 .bend-note { margin: 2px 0 0; font-size: 11px; line-height: 1.4; color: var(--muted); text-align: center; }
@@ -708,8 +763,6 @@ button:focus-visible { outline-color: var(--accent); }
 .ck-menu.menu { width: 600px; padding: 8px 10px; display: grid; grid-template-columns: 1fr 224px; column-gap: 14px; max-height: calc(100dvh - 340px); overflow-x: hidden; }
 .ck-menu > .curv-group { grid-column: 1 / -1; }
 .ck-side { display: flex; flex-direction: column; justify-content: flex-start; border-left: 1px solid var(--line); padding-left: 12px; }
-.ck-side .bend-marks { flex-wrap: wrap; justify-content: space-between; }
-.ck-side .bend-marks button { width: auto; font-size: 10px; padding: 2px 3px; }
 .ck-side button:not(.ck-absolute) { padding: 4px 6px; font-size: 11px; min-height: 30px; }
 .ck-name { display: inline-flex; align-items: center; gap: 8px; }
 .ck-name svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -731,7 +784,6 @@ button:focus-visible { outline-color: var(--accent); }
 .ck-cell b { font-weight: 600; }
 .ck-check { display: block; position: absolute; top: 4px; right: 5px; width: 7px; height: 4px; border: solid currentColor; border-width: 0 0 1.5px 1.5px; rotate: -45deg; }
 .time-slider { display: flex; flex-direction: column; gap: 2px; padding: 4px 2px 2px; }
-.time-slider input { width: 100%; }
 .time-name { font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); text-align: center; }
 .time-name b { font: 600 11.5px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; color: #fff; letter-spacing: 0; text-transform: none; margin-left: 4px; }
 .time-row { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 2px; }
@@ -742,6 +794,9 @@ button:focus-visible { outline-color: var(--accent); }
   /* As high as that button, which would lie over the end of the Time slider otherwise. */
   .nine .bend-head { min-height: 44px; }
   .bend-marks button, .time-slider .bend-marks button, .plane-pick { min-height: 44px; }
+  .stops { height: 44px; margin-bottom: -6px; }
+  .range { height: 28px; }
+  .range input { inset: -4px 0 auto; height: 44px; }
 }
 /* On a narrow screen the corners take the whole bottom edge. */
 /* Where the view controls reach under it, the panel stands above them. */
@@ -773,7 +828,7 @@ button:focus-visible { outline-color: var(--accent); }
 .palette-backdrop { position: fixed; inset: 0; z-index: 55; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 12px 12px; background: rgba(0, 0, 0, .45); animation: fade .25s both; }
 .palette { width: min(520px, 100%); max-height: 70vh; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 18px; background: var(--glass-solid); border: 1px solid var(--line-strong); }
 .palette input { min-height: 38px; padding: 0 12px; border-radius: 11px; border: 1px solid var(--line-strong); background: transparent; color: var(--text); font-size: 13px; }
-.palette-list { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
+.palette-list { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
 .palette-list button { flex-shrink: 0; display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 0 12px; border-radius: 10px; color: var(--muted); font-size: 12px; text-align: left; }
 .palette-list button span { flex: 1; }
 .palette-list button small { color: var(--subtle); font-size: 10.5px; }
@@ -794,6 +849,9 @@ button:focus-visible { outline-color: var(--accent); }
 html[data-theme='manim'] .stage { background: #111111; }
 /* No soft light follows the pointer over the Manim stage. */
 html[data-theme='manim'] .aura { display: none; }
+/* A plain dot, as Manim draws one. */
+html[data-theme='manim'] .range-thumb::after { box-shadow: none; }
+html[data-theme='manim'] .range.held .range-thumb::after { box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .22); }
 html[data-theme='manim'] .globe-words { color: #e9dcc3; font: 17px/21px KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif; }
 html[data-ground='light'] .globe-words { color: var(--text); }
 
@@ -833,4 +891,5 @@ html[data-ground='light'] {
 }
 html[data-ground='light'] .zoom-pill button:hover { background: rgba(0, 0, 0, .07); color: var(--text); }
 html[data-ground='light'] .params .num { color: var(--text); background: rgba(0, 0, 0, .04); border-color: rgba(0, 0, 0, .22); }
+html[data-ground='light'] .range-thumb::after { background: var(--accent); box-shadow: none; }
 html[data-ground='light'] .loading-orb { background: var(--text); box-shadow: none; --ring-colour: rgba(0, 0, 0, .6); }

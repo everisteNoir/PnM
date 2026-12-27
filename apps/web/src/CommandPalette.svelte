@@ -5,6 +5,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { glide } from './lib/motion';
+  import { scrolls } from './lib/scroll';
 
   let { commands, onclose }: { commands: Command[]; onclose: () => void } = $props();
 
@@ -50,7 +51,7 @@
 <div class="palette-backdrop" role="presentation" onpointerdown={(event) => { if (event.target === event.currentTarget) onclose(); }}>
   <div class="palette glass" role="dialog" aria-modal="true" aria-label="Command palette" tabindex="-1" onkeydown={key} in:glide={{ y: -8, duration: 180 }} out:glide={{ y: -4, duration: 130 }}>
     <input bind:this={input} bind:value={query} oninput={() => (at = 0)} type="search" placeholder="Type a command or a tool…" aria-label="Search commands" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={found[at] ? `command-${found[at].id}` : undefined} />
-    <div class="palette-list" id="palette-list" role="listbox" bind:this={list}>
+    <div class="palette-list" id="palette-list" role="listbox" bind:this={list} use:scrolls>
       {#each found as command, index (command.id)}
         <button id="command-{command.id}" data-index={index} role="option" aria-selected={index === at} class:on={index === at} tabindex="-1" onpointermove={() => (at = index)} onclick={() => choose(command)}>
           <span>{command.label}</span><small>{command.group}</small>{#if command.keys}<kbd>{command.keys}</kbd>{/if}

@@ -18,6 +18,8 @@
   import KnowledgeGuide from './KnowledgeGuide.svelte';
   import Presentation from './Presentation.svelte';
   import MathText from './lib/MathText.svelte';
+  import Slider from './Slider.svelte';
+  import { scrolls } from './lib/scroll';
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
@@ -2226,14 +2228,11 @@
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
-  function changeParameter(parameter: ParameterInfo, input: HTMLInputElement): void {
-    const value = Number(input.value);
+  function changeParameter(parameter: ParameterInfo, value: number): void {
     if (!engine || !Number.isFinite(value)) return;
     try {
       engine.slide(parameter.name, value);
       slidersChanged();
-      // A number between two steps is not kept, also where the slider stays where it was.
-      if (parameter.step) input.value = String(parameters.find((p) => p.name === parameter.name)?.value);
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
@@ -4942,7 +4941,7 @@
           <svg viewBox="0 0 24 24">{@html ICONS.menu}</svg>
         </button>
         {#if menuOpen}
-          <div class="menu" role="menu" use:dragScroll out:glide={{ y: -6, duration: 170 }}>
+          <div class="menu" role="menu" use:dragScroll use:scrolls out:glide={{ y: -6, duration: 170 }}>
             <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
             <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb</small></button>
             <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
@@ -5011,7 +5010,7 @@
         <div class="curv-wrap surface-wrap" class:open={surfaceOpen} transition:unfold={{ gap: 8 }}>
           <button class:active={surfaceOpen} class="glass-button mode-toggle view-toggle" aria-label={`Model: ${shown.name}`} aria-haspopup="menu" aria-expanded={surfaceOpen} data-tip={surfaceOpen ? undefined : `${shown.name} · ${shown.note}`} onclick={() => (surfaceOpen = !surfaceOpen)}>{shown.name}</button>
           {#if surfaceOpen}
-            <div class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
+            <div use:scrolls class="menu curv-menu" role="menu" aria-label="Model" transition:glide>
               <p class="menu-keys curv-title">Model</p>
               {#each models3d as info (info.id)}
                 {#if info.id === 'ball' || info.id === 'space'}<p class="menu-keys curv-title">Space</p>{/if}
@@ -5051,12 +5050,12 @@
   {/if}
 
   {#if parameters.length}
-    <aside class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
+    <aside use:scrolls class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
       {#each parameters as parameter (parameter.name)}
         <div class="slider" class:removable={!embedded} transition:glide={{ y: 0, duration: 180 }}>
           <b>{parameter.name}</b>
-          <input type="range" min={parameter.min} max={parameter.max} step={parameter.step ?? ((parameter.max - parameter.min) / 200 || 0.01)} value={parameter.value} oninput={(e) => changeParameter(parameter, e.currentTarget)} aria-label={`Parameter ${parameter.name}`} />
-          <input class="num" type="number" min={parameter.step && parameter.min} step={parameter.step ?? 'any'} value={parameter.value} onchange={(e) => changeParameter(parameter, e.currentTarget)} aria-label={`Value of ${parameter.name}`} />
+          <Slider min={parameter.min} max={parameter.max} step={parameter.step ?? ((parameter.max - parameter.min) / 200 || 0.01)} value={parameter.value} label={`Parameter ${parameter.name}`} put={(to) => changeParameter(parameter, to)} />
+          <input class="num" type="number" min={parameter.step && parameter.min} step={parameter.step ?? 'any'} value={parameter.value} onchange={(e) => { changeParameter(parameter, Number(e.currentTarget.value)); if (parameter.step) e.currentTarget.value = String(parameters.find((p) => p.name === parameter.name)?.value); }} aria-label={`Value of ${parameter.name}`} />
           {#if !embedded}<button aria-label={`Remove the slider ${parameter.name}`} onclick={() => removeParameter(parameter.name)}>×</button>{/if}
         </div>
       {/each}
@@ -5073,7 +5072,7 @@
   {/if}
 
   {#if keysOpen}
-    <aside class="reference glass" aria-label="Keyboard shortcuts" out:glide={{ y: -8, duration: 200 }}>
+    <aside use:scrolls class="reference glass" aria-label="Keyboard shortcuts" out:glide={{ y: -8, duration: 200 }}>
       <header>
         <strong class="ref-title">Keyboard shortcuts</strong>
         <button class="report-close" aria-label="Close" onclick={() => (keysOpen = false)}>×</button>
@@ -5089,7 +5088,7 @@
   {/if}
 
   {#if toolbarOpen}
-    <aside class="reference glass toolbar-editor" aria-label="Customize toolbar" out:glide={{ y: -8, duration: 200 }}>
+    <aside use:scrolls class="reference glass toolbar-editor" aria-label="Customize toolbar" out:glide={{ y: -8, duration: 200 }}>
       <header>
         <strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.panel}</svg>Customize toolbar</strong>
         <span class="toolbar-editor-actions">
@@ -5119,7 +5118,7 @@
   {/if}
 
   {#if referenceOpen}
-    <aside class="reference glass" aria-label="Functions and equations" out:glide={{ y: -8, duration: 200 }}>
+    <aside use:scrolls class="reference glass" aria-label="Functions and equations" out:glide={{ y: -8, duration: 200 }}>
       <header>
         <strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions &amp; equations</strong>
         <button class="report-close" aria-label="Close" onclick={() => (referenceOpen = false)}>×</button>
@@ -5235,7 +5234,7 @@
     </div>
 
     {#if importReport}
-      <aside class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
+      <aside use:scrolls class="report glass" aria-label="Import report" out:glide={{ y: 10, duration: 200 }}>
         <header>
           <strong>{importReport.format} import</strong>
           <button class="report-close" aria-label="Close report" onclick={() => importReport = null}>×</button>
@@ -5276,7 +5275,7 @@
             {#key current.id}<svg class="swap" viewBox="0 0 24 24">{@html iconOf(current.id, dockView)}</svg>{/key}
           </button>
           {#if openGroup === group.id}
-            <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll out:glide={{ y: 8, duration: 150 }}>
+            <div class="flyout glass" role="menu" aria-label={group.label} use:dragScroll use:scrolls out:glide={{ y: 8, duration: 150 }}>
               {#each group.tools as id, at (id)}
                 {@const item = toolMeta(id)}
                 {#if at > 0 && isExtra(id) && !isExtra(group.tools[at - 1]) && !toolbarPrefs.order[group.id]}<i class="flyout-line" aria-hidden="true"></i>{/if}
@@ -5295,7 +5294,7 @@
     </nav>
 
     {#if tool === 'function'}
-      <aside class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
+      <aside use:scrolls class="function-dock glass" aria-label="Functions" bind:offsetHeight={functionDockHeight} transition:glide={{ y: 14, duration: 240 }}>
         <header><strong class="ref-title"><svg viewBox="0 0 24 24" aria-hidden="true">{@html ICONS.docs}</svg>Functions</strong><span class="count-pill">{functionObjects.length}</span></header>
         {#if functionObjects.length === 0}
           <p class="function-empty">Type a formula in the bar and press Enter.</p>

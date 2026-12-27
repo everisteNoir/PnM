@@ -1,6 +1,8 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
   import { glide } from './lib/motion';
+  import { scrolls } from './lib/scroll';
+  import Slider from './Slider.svelte';
   import { fixedPoints, toneOf } from './lib/palette';
   import { groupObjects, parentMap, GROUP_MODES, type GroupMode } from './lib/objectGroups';
   import { isTransform, layerBit, objectDetails as detailsOf, objectSymbol, objectTitle } from './lib/objects';
@@ -161,7 +163,7 @@
   $: lockedLayers = snapshot.locked_layers ?? 0;
 </script>
 
-<aside class:inspector-open={open} class="inspector glass" aria-hidden={!open}>
+<aside use:scrolls class:inspector-open={open} class="inspector glass" aria-hidden={!open}>
   {#if tool !== 'function'}
   <section class="inspector-section" transition:glide={{ y: 6, duration: 200 }}>
     <div class="panel-heading"><strong>Objects</strong><span class="count-pill">{needle ? `${shownObjects.length} / ` : ''}{snapshot.objects.length}</span></div>
@@ -173,7 +175,7 @@
         <button role="tab" class:on={groupMode === mode.id} aria-selected={groupMode === mode.id} data-tip={mode.hint} onclick={() => setGroupMode(mode.id)}>{mode.label}</button>
       {/each}
     </div>
-    <div class="object-list">
+    <div class="object-list" use:scrolls>
       {#if snapshot.objects.length === 0}
         <div class="empty-list">Nothing yet — press <kbd>P</kbd> and click the canvas.</div>
       {:else if shownObjects.length === 0}
@@ -226,7 +228,7 @@
       {#if solveReport}
         <p class="solve-note {solveReport.status}">{solveReport.message}</p>
       {/if}
-      <div class="object-list">
+      <div class="object-list" use:scrolls>
         {#each snapshot.constraints ?? [] as constraint, index}
           <div class="object-row constraint-row">
             <span class="object-label">{constraint.type.replace('_', ' ')} · {Object.values(constraint.data).map((v) => (Number.isInteger(v) ? `P${v}` : v.toFixed(2))).join(' ')}</span>
@@ -327,16 +329,16 @@
               {/each}
             </div>
           {/each}
-          <label class="slider-row"><span>Thickness</span><input type="range" min="0.5" max="8" step="0.1" value={currentStyle.width ?? 1.7} oninput={(event) => applyStyle({ width: Number(event.currentTarget.value) })} /></label>
-          <label class="slider-row"><span>Opacity</span><input type="range" min="0.1" max="1" step="0.05" value={currentStyle.opacity ?? 1} oninput={(event) => applyStyle({ opacity: Number(event.currentTarget.value) })} /></label>
+          <label class="slider-row"><span>Thickness</span><Slider min={0.5} max={8} step={0.1} value={currentStyle.width ?? 1.7} put={(to) => applyStyle({ width: to })} /></label>
+          <label class="slider-row"><span>Opacity</span><Slider min={0.1} max={1} step={0.05} value={currentStyle.opacity ?? 1} put={(to) => applyStyle({ opacity: to })} /></label>
           {#if isTransform(selectedObject)}
             <button class="mini-toggle" onclick={() => startMorph(selectedObject!.id)}>Replay the transformation</button>
           {/if}
           {#if selectedObject.kind.type === 'measure' || selectedObject.kind.type === 'graph_area'}
-            <label class="slider-row"><span>Text size</span><input type="range" min="8" max="40" step="1" value={currentStyle.text_size ?? 12} oninput={(event) => applyStyle({ text_size: Number(event.currentTarget.value) })} /></label>
+            <label class="slider-row"><span>Text size</span><Slider min={8} max={40} step={1} value={currentStyle.text_size ?? 12} put={(to) => applyStyle({ text_size: to })} /></label>
           {/if}
           {#if isPointObject(selectedObject)}
-            <label class="slider-row"><span>Point size</span><input type="range" min="2" max="12" step="0.5" value={currentStyle.point_size ?? 4.4} oninput={(event) => applyStyle({ point_size: Number(event.currentTarget.value) })} /></label>
+            <label class="slider-row"><span>Point size</span><Slider min={2} max={12} step={0.5} value={currentStyle.point_size ?? 4.4} put={(to) => applyStyle({ point_size: to })} /></label>
           {/if}
           <div class="swatch-row" role="group" aria-label="Colour">
             {#each SWATCHES as swatch}

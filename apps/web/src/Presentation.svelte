@@ -1,5 +1,7 @@
 <script lang="ts">
   import { glide } from './lib/motion';
+  import { scrolls } from './lib/scroll';
+  import Slider from './Slider.svelte';
   import { Stack } from './lib/layers';
   import { startRecording, type Recording } from './lib/record';
   import { invalidateImplicit, type CanvasView } from './lib/renderer';
@@ -223,11 +225,11 @@
   function scrub(value: number): void { void endRecording(false); cancelAnimationFrame(playHandle); playing = false; showFrame(value); }</script>
 
 {#if presenting}
-  <aside class="present glass" aria-label="Presentation timeline" transition:glide>
+  <aside use:scrolls class="present glass" aria-label="Presentation timeline" transition:glide>
     <header>
       <strong>Presentation</strong>
       <button class="pbtn" onclick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
-      <input type="range" min="0" max={Math.max(1, presentTotal)} value={presentTime} aria-label="Timeline position" oninput={(e) => scrub(Number(e.currentTarget.value))} />
+      <Slider min={0} max={Math.max(1, presentTotal)} value={presentTime} label="Timeline position" put={scrub} />
       <button class="pbtn" class:on={recording !== null} onclick={() => void recordVideo()}>{recording ? 'Stop recording' : 'Record video'}</button>
       <button class="pbtn" onclick={stopPresenting}>Exit</button>
     </header>

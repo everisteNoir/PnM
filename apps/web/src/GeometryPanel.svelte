@@ -9,6 +9,7 @@
   import { slide } from 'svelte/transition';
   import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import Outline from './Outline.svelte';
+  import Slider from './Slider.svelte';
   import MathText from './lib/MathText.svelte';
   import { MENU, MORE, NORMED, PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, SPACES, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
@@ -98,7 +99,6 @@
   // --- The curvature slider ---
   /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
   $: kMarks = family === 'cayley_klein' || family === 'minkowski' ? CK_CELLS.filter((cell) => cell.k2 === Math.sign(documentT)).map((cell) => cell.name) : ['hyperbolic', 'flat', 'positive'];
-  let bendSlider: HTMLInputElement | null = null;
   /** One drag, or one run of key presses, of the slider is one undo step. */
   function beginBend(): void {
     stopBend();
@@ -110,7 +110,6 @@
   function stoppedShort(goal: number): void {
     if (blocked) blocked = { ...blocked, k: goal };
     stopBend();
-    if (bendSlider) bendSlider.value = String(documentK);
   }
 
   /** The plane follows the slider smoothly, however far it is asked to go at once. */
@@ -252,7 +251,6 @@
   /** The kind of angle the plane is on its way to, while it is; `timeNamed` when the slider travels with it. */
   let timeGoal: number | null = null;
   let timeNamed = false;
-  let timeSlider: HTMLInputElement | null = null;
   /** A cell of the table that a switch on the way to it could not reach yet. */
   let pendingCell: CkCell | null = null;
   let cellBusy = false;
@@ -382,9 +380,6 @@
     rest(what);
     engine?.begin_action();
   }
-  const beginByKey = (what: keyof typeof chases) => (e: KeyboardEvent): void => {
-    if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) begin(what);
-  };
   /** What a slider sets follows it smoothly, however far it is asked to go at once. */
   function chase(what: keyof typeof chases, from: number, goal: number, put: (at: number) => void, ms = 80): void {
     goals[what] = goal;
@@ -483,9 +478,6 @@
     rest('start');
     engine?.begin_action();
   }
-  const beginCountByKey = (e: KeyboardEvent): void => {
-    if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginCount();
-  };
   function setCount(count: number): void {
     if (!ringed || !engine || count === (chain?.count ?? gasket?.depth)) return;
     crossfade();
@@ -634,7 +626,6 @@
     if (timeFrame) return;
     if (blocked?.time !== undefined || timeGoal === documentT || !enterCk(timeGoal)) {
       stopTime();
-      if (timeSlider) timeSlider.value = String(documentT);
       return;
     }
     let at = documentT, last = performance.now();
@@ -845,22 +836,20 @@
       {@const turn = goals.around ?? spaceTurn}
       <div class="time-slider">
         <span class="time-name">Turn <b>{Math.round(turn * 180 / Math.PI)}°</b></span>
-        <input type="range" min="0" max={2 * Math.PI} step={Math.PI / 180} value={turn} aria-label="Turn: brings the far half of space to the middle (180°) and back (360°)" aria-valuetext="{Math.round(turn * 180 / Math.PI)}°" onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => turnTo(Number(e.currentTarget.value))} />
-        <div class="bend-marks">
-          <button onclick={() => turnTo(0, 420)}>0° <span>near half</span></button>
-          <button onclick={() => turnTo(Math.PI, 420)}>180° <span>far half</span></button>
-          <button onclick={() => turnTo(2 * Math.PI, 420)}>360° <span>all round</span></button>
-        </div>
+        <Slider min={0} max={2 * Math.PI} step={Math.PI / 180} value={turn} label="Turn: brings the far half of space to the middle (180°) and back (360°)" said="{Math.round(turn * 180 / Math.PI)}°" put={turnTo} marks={[
+          { at: 0, text: '0°', name: 'near half', pick: () => turnTo(0, 420) },
+          { at: Math.PI, text: '180°', name: 'far half', pick: () => turnTo(Math.PI, 420) },
+          { at: 2 * Math.PI, text: '360°', name: 'all round', pick: () => turnTo(2 * Math.PI, 420) },
+        ]} />
       </div>
     {:else if normed}
       {@const gauge = snapshot.geometry?.gauge}
       {#if (gauge?.kind ?? 'lp') === 'lp'}
-        <input type="range" min="0" max="1" step="0.005" value={1 - (gaugeGoal ?? gauge?.q ?? 0)} aria-label="p: the norm, from taxicab (1) through Euclid (2) to Chebyshev (∞)" onpointerdown={beginGauge} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginGauge(); }} oninput={(e) => setGauge('lp', snapQ(1 - Number(e.currentTarget.value)))} />
-        <div class="bend-marks">
-          <button onclick={() => gaugeTo(1)}>1 taxicab</button>
-          <button onclick={() => gaugeTo(.5)}>2 Euclid</button>
-          <button onclick={() => gaugeTo(0)}>∞ Chebyshev</button>
-        </div>
+        <Slider min={0} max={1} step={0.005} value={1 - (gaugeGoal ?? gauge?.q ?? 0)} label="p: the norm, from taxicab (1) through Euclid (2) to Chebyshev (∞)" begin={beginGauge} put={(to) => setGauge('lp', snapQ(1 - to))} marks={[
+          { at: 0, text: '1', name: 'taxicab', pick: () => gaugeTo(1) },
+          { at: .5, text: '2', name: 'Euclid', pick: () => gaugeTo(.5) },
+          { at: 1, text: '∞', name: 'Chebyshev', pick: () => gaugeTo(0) },
+        ]} />
       {/if}
       <p class="bend-note">Drag the marks of the unit circle to shape it, and its middle to raise a wind. {#if gauge?.kind === 'polygon'}<button class="link" transition:glide={{ y: 0, duration: 200 }} onclick={() => reshape((share) => setGauge('hexagon', 0, share))}>Regular hexagon</button> {/if}{#if gauge?.wind}<button class="link" transition:glide={{ y: 0, duration: 200 }} onclick={() => reshape((share) => changeGauge((engine) => engine.still_air(share), share))}>Still air</button>{/if}</p>
     {:else if hilbert}
@@ -873,12 +862,7 @@
       </div>
       <p class="bend-note">Drag a corner to shape the domain, or pull out a side.</p>
     {:else if prime}
-      <input type="range" min="0" max={PRIMES.length - 1} step="1" value={PRIMES.indexOf(prime)} aria-label="p: the prime that the plane counts by" aria-valuetext={String(prime)} onpointerdown={() => engine?.begin_action()} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) engine?.begin_action(); }} oninput={(e) => setPrime(PRIMES[Number(e.currentTarget.value)])} />
-      <div class="bend-marks">
-        {#each PRIMES as p (p)}
-          <button class:current={p === prime} onclick={() => { engine?.begin_action(); setPrime(p); }}>{p}</button>
-        {/each}
-      </div>
+      <Slider min={0} max={PRIMES.length - 1} value={PRIMES.indexOf(prime)} label="p: the prime that the plane counts by" said={String(prime)} begin={() => engine?.begin_action()} put={(to) => setPrime(PRIMES[to])} marks={PRIMES.map((p, at) => ({ at, text: String(p), pick: () => { engine?.begin_action(); setPrime(p); } }))} />
       <p class="bend-note"><MathText text={finiteSays(prime)} /></p>
     {:else if inversive}
       <div class="domain-row" role="radiogroup" aria-label="Kind of flow">
@@ -886,20 +870,19 @@
           <button role="radio" aria-checked={flowKind === entry.kind} class:current={flowKind === entry.kind} data-tip={entry.says} onclick={() => setFlowKind(entry.kind)}>{entry.name}</button>
         {/each}
       </div>
-      <input type="range" min="-1" max="1" step="0.005" value={goals.flow ?? motion?.flow ?? 0} aria-label="Flow: how far the plane is carried from one point towards the other" onpointerdown={() => rest('flow')} onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => { const to = Number(e.currentTarget.value); flowTo(Math.abs(to) < .015 ? 0 : to); }} />
-      <div class="bend-marks">
-        <button onclick={() => flowTo(-1, 420)}>−1 <span>back</span></button>
-        <button onclick={asDrawn}>0 <span>as drawn</span></button>
-        <button onclick={() => flowTo(1, 420)}>+1 <span>on</span></button>
-      </div>
+      <Slider min={-1} max={1} step={0.005} from={0} value={goals.flow ?? motion?.flow ?? 0} label="Flow: how far the plane is carried from one point towards the other" begin={() => rest('flow')} put={(to) => flowTo(Math.abs(to) < .015 ? 0 : to)} marks={[
+        { at: -1, text: '−1', name: 'back', pick: () => flowTo(-1, 420) },
+        { at: 0, text: '0', name: 'as drawn', pick: asDrawn },
+        { at: 1, text: '+1', name: 'on', pick: () => flowTo(1, 420) },
+      ]} />
       {#if chain || gasket}
         <div class="time-row" transition:slide={{ duration: 320 }}>
           <div class="order-row">
             {#if chain}
-              <label>{chain.count} circles<input type="range" min="3" max="36" step="1" value={chain.count} aria-label="How many circles are in the chain" onpointerdown={beginCount} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginCountByKey} oninput={(e) => setCount(Number(e.currentTarget.value))} /></label>
-              <label>Start {Math.round(goals.start ?? chain.turn)}°<input type="range" min="-180" max="180" step="1" value={goals.start ?? chain.turn} aria-label="Where the chain starts" onpointerdown={beginCount} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginCountByKey} oninput={(e) => startAt(Number(e.currentTarget.value))} /></label>
+              <label>{chain.count} circles<Slider min={3} max={36} value={chain.count} label="How many circles are in the chain" begin={beginCount} put={setCount} /></label>
+              <label>Start {Math.round(goals.start ?? chain.turn)}°<Slider min={-180} max={180} from={0} value={goals.start ?? chain.turn} label="Where the chain starts" begin={beginCount} put={startAt} /></label>
             {:else if gasket}
-              <label>{gasket.depth} deep<input type="range" min="0" max="9" step="1" value={gasket.depth} aria-label="How deep the packing goes" onpointerdown={beginCount} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginCountByKey} oninput={(e) => setCount(Number(e.currentTarget.value))} /></label>
+              <label>{gasket.depth} deep<Slider min={0} max={9} value={gasket.depth} label="How deep the packing goes" begin={beginCount} put={setCount} /></label>
             {/if}
           </div>
         </div>
@@ -927,18 +910,17 @@
             <div class="order-row edges" transition:slide={{ duration: 260 }}>
               {#each EDGES as { goal, name }, i (goal)}
                 {@const edge = goals[goal] ?? solid.size[i]}
-                <label><span>{name} <b>{edge.toFixed(1)}</b></span><input type="range" min={BOX_EDGES[0]} max={BOX_EDGES[1]} step="0.1" value={edge} aria-label="{name} of the box" onpointerdown={() => begin(goal)} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey(goal)} oninput={(e) => edgeTo(i, Number(e.currentTarget.value))} /></label>
+                <label><span>{name} <b>{edge.toFixed(1)}</b></span><Slider min={BOX_EDGES[0]} max={BOX_EDGES[1]} step={0.1} value={edge} label="{name} of the box" begin={() => begin(goal)} put={(to) => edgeTo(i, to)} /></label>
               {/each}
             </div>
           {/if}
           <div class="time-row">
             <div class="time-slider">
               <span class="time-name">Fold <b>{(goals.fold ?? (mode === '3d' ? fold : 0)).toFixed(2)}</b></span>
-              <input type="range" min="0" max="1" step="0.005" value={goals.fold ?? (mode === '3d' ? fold : 0)} aria-label="Fold: from the net (0) to the solid (1), keeping every length" onpointerdown={() => rest('fold')} onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => foldTo(Number(e.currentTarget.value))} />
-              <div class="bend-marks">
-                <button onclick={() => foldTo(0, 420)}>0 net</button>
-                <button onclick={() => foldTo(1, 420)}>1 solid</button>
-              </div>
+              <Slider min={0} max={1} step={0.005} value={goals.fold ?? (mode === '3d' ? fold : 0)} label="Fold: from the net (0) to the solid (1), keeping every length" begin={() => rest('fold')} put={foldTo} marks={[
+                { at: 0, text: '0', name: 'net', pick: () => foldTo(0, 420) },
+                { at: 1, text: '1', name: 'solid', pick: () => foldTo(1, 420) },
+              ]} />
             </div>
           </div>
         </div>
@@ -959,38 +941,30 @@
                 </div>
               </div>
             {/if}
-            <input type="range" min={surface.min} max={surface.max} step={(surface.max - surface.min) / 200} value={surfaceSize} aria-label={surface.of} onpointerdown={() => begin('size')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('size')} oninput={(e) => easeSize(Number(e.currentTarget.value))} />
-            <div class="bend-marks">
-              {#each surface.marks as [size, name] (surface.id + size)}
-                <button onclick={() => sizeTo(size)}>{size} <span in:glide={{ y: 0, duration: 220 }}>{name}</span></button>
-              {/each}
-            </div>
+            <Slider min={surface.min} max={surface.max} step={(surface.max - surface.min) / 200} value={surfaceSize} label={surface.of} begin={() => begin('size')} put={easeSize} marks={surface.marks.map(([size, name]) => ({ at: size, text: String(size), name, pick: () => sizeTo(size) }))} />
             {#if surface.id === 'wormhole' && mode === '3d'}
               <div class="time-row" transition:slide={{ duration: 320 }}>
                 <div class="time-slider">
                   <span class="time-name">Twist <b>{(goals.twist ?? twist).toFixed(2)}</b></span>
-                  <input type="range" min="0" max="1" step="0.005" value={goals.twist ?? twist} aria-label="Twist: from the catenoid (0) to the helicoid (1), keeping every length" onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => twistTo(Number(e.currentTarget.value))} />
-                  <div class="bend-marks">
-                    <button onclick={() => twistTo(0, 420)}>0 catenoid</button>
-                    <button onclick={() => twistTo(1, 420)}>1 helicoid</button>
-                  </div>
+                  <Slider min={0} max={1} step={0.005} value={goals.twist ?? twist} label="Twist: from the catenoid (0) to the helicoid (1), keeping every length" put={twistTo} marks={[
+                    { at: 0, text: '0', name: 'catenoid', pick: () => twistTo(0, 420) },
+                    { at: 1, text: '1', name: 'helicoid', pick: () => twistTo(1, 420) },
+                  ]} />
                 </div>
               </div>
             {/if}
           {:else if massHoles.length && strings}
-            <input type="range" min="0" max={SLIDER_PART} step={1 / 720} value={goals.mass ?? massHoles[0].mass} aria-label={oneHole ? 'What is missing round the selected cosmic string' : 'What is missing round each cosmic string'} aria-valuetext={degreesOf(goals.mass ?? massHoles[0].mass)} onpointerdown={() => begin('mass')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('mass')} oninput={(e) => easeMass(snapPart(Number(e.currentTarget.value)))} />
-            <div class="bend-marks">
-              <button onclick={() => massTo(0)}>0 flat</button>
-              {#key !!oneHole || allHoles.length < 2}<button onclick={() => massTo(SLIDER_PART / 2)}>{degreesOf(SLIDER_PART / 2)} <span in:glide={{ y: 0, duration: 220 }}>{oneHole && allHoles.length > 1 ? 'this string' : allHoles.length > 1 ? 'all strings' : 'missing'}</span></button>{/key}
-              <button onclick={() => massTo(SLIDER_PART)}>{degreesOf(SLIDER_PART)} half a turn</button>
-            </div>
+            <Slider min={0} max={SLIDER_PART} step={1 / 720} value={goals.mass ?? massHoles[0].mass} label={oneHole ? 'What is missing round the selected cosmic string' : 'What is missing round each cosmic string'} said={degreesOf(goals.mass ?? massHoles[0].mass)} begin={() => begin('mass')} put={(to) => easeMass(snapPart(to))} marks={[
+              { at: 0, text: '0', name: 'flat', pick: () => massTo(0) },
+              { at: SLIDER_PART / 2, text: degreesOf(SLIDER_PART / 2), name: oneHole && allHoles.length > 1 ? 'this string' : allHoles.length > 1 ? 'all strings' : 'missing', pick: () => massTo(SLIDER_PART / 2) },
+              { at: SLIDER_PART, text: degreesOf(SLIDER_PART), name: 'half a turn', pick: () => massTo(SLIDER_PART) },
+            ]} />
           {:else if massHoles.length}
-            <input type="range" min="0" max={SLIDER_MASS} step="0.01" value={goals.mass ?? massHoles[0].mass} aria-label={oneHole ? 'Mass of the selected black hole' : 'Mass of the black holes'} onpointerdown={() => begin('mass')} onpointerup={(e) => e.currentTarget.blur()} onkeydown={beginByKey('mass')} oninput={(e) => easeMass(snapMass(Number(e.currentTarget.value)))} />
-            <div class="bend-marks">
-              <button onclick={() => massTo(0)}>0 flat</button>
-              {#key !!oneHole || allHoles.length < 2}<button onclick={() => massTo(1)}>1 <span in:glide={{ y: 0, duration: 220 }}>{oneHole && allHoles.length > 1 ? 'this hole' : allHoles.length > 1 ? 'all holes' : 'mass'}</span></button>{/key}
-              <button onclick={() => massTo(SLIDER_MASS)}>{SLIDER_MASS} heavy</button>
-            </div>
+            <Slider min={0} max={SLIDER_MASS} step={0.01} value={goals.mass ?? massHoles[0].mass} label={oneHole ? 'Mass of the selected black hole' : 'Mass of the black holes'} begin={() => begin('mass')} put={(to) => easeMass(snapMass(to))} marks={[
+              { at: 0, text: '0', name: 'flat', pick: () => massTo(0) },
+              { at: 1, text: '1', name: oneHole && allHoles.length > 1 ? 'this hole' : allHoles.length > 1 ? 'all holes' : 'mass', pick: () => massTo(1) },
+              { at: SLIDER_MASS, text: String(SLIDER_MASS), name: 'heavy', pick: () => massTo(SLIDER_MASS) },
+            ]} />
           {:else}
             <p class="bend-note">Without a {strings ? 'string' : 'hole'} this is the flat plane. <button class="link" onclick={firstHole}>Put a {strings ? 'cosmic string' : 'black hole'} in it</button></p>
           {/if}
@@ -1005,7 +979,7 @@
           {@const shown = orders ?? [symmetry.p, symmetry.q]}
           <div class="order-row" in:glide={{ y: 0, duration: 260 }}>
             {#each ['p', 'q'] as name, i (name)}
-              <label><MathText text={`$${name} = ${shown[i]}$`} /><input type="range" min="3" max="12" step="1" value={shown[i]} aria-label={i ? 'q: how many meet at each corner' : 'p: the sides of the polygons'} onpointerup={(e) => e.currentTarget.blur()} oninput={(e) => { const to = Number(e.currentTarget.value); void setOrders(i ? shown[0] : to, i ? to : shown[1]); }} /></label>
+              <label><MathText text={`$${name} = ${shown[i]}$`} /><Slider min={3} max={12} value={shown[i]} label={i ? 'q: how many meet at each corner' : 'p: the sides of the polygons'} put={(to) => void setOrders(i ? shown[0] : to, i ? to : shown[1])} /></label>
             {/each}
           </div>
           <div class="bend-marks" in:glide={{ y: 0, duration: 260 }}>
@@ -1014,12 +988,7 @@
             <button onclick={() => void setOrders(5, 3)}>{'{5, 3}'} ball</button>
           </div>
         {:else}
-    <input bind:this={bendSlider} type="range" min="-1" max="1" step="0.01" value={bendGoal !== null && !bendNamed ? bendGoal : documentK} aria-label="Curvature K" onpointerdown={beginBend} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginBend(); }} oninput={(e) => easeBend(snapK(Number(e.currentTarget.value)))} />
-    <div class="bend-marks">
-      {#each kMarks as name, index (index)}
-        <button onclick={() => bendTo(index - 1)}>{['−1', '0', '+1'][index]} {#key name}<span in:glide={{ y: 0, duration: 220 }}>{name}</span>{/key}</button>
-      {/each}
-    </div>
+          <Slider min={-1} max={1} step={0.01} from={0} value={bendGoal !== null && !bendNamed ? bendGoal : documentK} label="Curvature K" begin={beginBend} put={(to) => easeBend(snapK(to))} marks={kMarks.map((name, index) => ({ at: index - 1, text: ['−1', '0', '+1'][index], name, pick: () => bendTo(index - 1) }))} />
         {/if}
       </div>
       {#if repeats}
@@ -1030,12 +999,11 @@
       <div class="time-row" transition:slide={{ duration: 320 }}>
         <div class="time-slider">
           <span class="time-name">Time <b>{formatK(Number(documentT.toFixed(2)))}</b></span>
-          <input bind:this={timeSlider} type="range" min="-1" max="1" step="0.01" value={timeGoal !== null && !timeNamed ? timeGoal : documentT} aria-label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" onpointerdown={beginTime} onpointerup={(e) => e.currentTarget.blur()} onkeydown={(e) => { if (!e.repeat && (e.key.startsWith('Arrow') || e.key.startsWith('Page') || e.key === 'Home' || e.key === 'End')) beginTime(); }} oninput={(e) => easeTime(Number(e.currentTarget.value))} />
-          <div class="bend-marks">
-            <button onclick={() => void timeTo(-1)}>−1 relativistic</button>
-            <button onclick={() => void timeTo(0)}>0 Newtonian</button>
-            <button onclick={() => void timeTo(1)}>+1 rotation</button>
-          </div>
+          <Slider min={-1} max={1} step={0.01} from={0} value={timeGoal !== null && !timeNamed ? timeGoal : documentT} label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" begin={beginTime} put={easeTime} marks={[
+            { at: -1, text: '−1', name: 'relativistic', pick: () => void timeTo(-1) },
+            { at: 0, text: '0', name: 'Newtonian', pick: () => void timeTo(0) },
+            { at: 1, text: '+1', name: 'rotation', pick: () => void timeTo(1) },
+          ]} />
         </div>
       </div>
     {/if}
