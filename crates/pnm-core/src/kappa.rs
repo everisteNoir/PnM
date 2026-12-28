@@ -1018,8 +1018,8 @@ impl Construction {
     /// The grid of the plane, as polylines with how strongly each is drawn: the lines crossing each axis
     /// squarely at distances a power of two apart, which at `K = 0` is the square grid. Lines come in and go
     /// out gradually as the picture is scaled, and fade where they crowd against the boundary. `extent` is how
-    /// far from the origin the picture reaches. Drawn as the Klein disk, or on the way there, it is the grid of that
-    /// picture, whose lines are straight.
+    /// far from the origin the picture reaches. In another model, and on the way there, the same lines are drawn as
+    /// `map` shows them, so that the grid turns with the figure.
     pub fn kappa_grid(&self, map: ViewMap, extent: f64, ppu: f64) -> Vec<(f64, Vec<f64>)> {
         const MOST: f64 = 60.0;
         // Lines closer on screen than this are not drawn; they are at full strength twice as far apart.
@@ -1048,21 +1048,19 @@ impl Construction {
             extent
         };
         let count = (farthest / step).min(MOST).floor() as i32;
-        let tolerance = 0.5 / ppu;
-        let (rim, klein) = (self.scales().0, map.weights()[1] > 0.0);
-        let seen = |p: Vec2| {
-            if klein {
-                map.point(p * (1.0 / rim))
-            } else {
-                p
-            }
-        };
+        let rim = self.scales().0;
+        let tolerance = 0.5 / (ppu * map.strain());
+        let seen = |p: Vec2| map.carried_point(p, rim);
+        // The half plane shows places near the boundary anywhere on the screen.
+        let whole = map.weights()[2] > 0.0;
         // The farthest a point of the screen is from the origin, as a length of the plane, and how far from the foot
         // of a line `d` out along an axis such a point can lie; `None` when the screen takes in the whole plane.
         let screen = extent * plane.root() / 2.0;
         let reach = |d: f64| -> Option<f64> {
             let far = 2.0 * plane.atn(extent / 2.0);
-            if plane.0 < 0.0 {
+            if whole {
+                None
+            } else if plane.0 < 0.0 {
                 (screen < 0.99).then_some(far)
             } else {
                 let (s, e) = (plane.root(), far);
@@ -1079,7 +1077,7 @@ impl Construction {
                 let distance = f64::from(n) * step;
                 let at = plane.along(Vec2::ZERO, axis, distance);
                 // A line whose nearest point is past the screen has nothing on it; near K = 0 that is most of them.
-                if at.length() > extent * 1.05 {
+                if !whole && at.length() > extent * 1.05 {
                     continue;
                 }
                 let mut weight = if n % 2 == 0 { 1.0 } else { finer };
@@ -1088,7 +1086,7 @@ impl Construction {
                     let gap = seen(at).distance(seen(before)) * ppu;
                     weight *= ((gap - CROWDED_PX) / (CLEAR_PX - CROWDED_PX)).clamp(0.0, 1.0);
                 }
-                if weight <= 0.02 {
+                if weight.is_nan() || weight <= 0.02 {
                     continue;
                 }
                 let Some(mut line) = Line::new(plane, at, across, 1.0) else {
@@ -1101,12 +1099,8 @@ impl Construction {
                     // traced out to a distance of hundreds of screens.
                     (line.lo, line.hi) = (-reach, reach);
                 }
-                let mut run = outline(plane, &Shape::Line(line), tolerance);
-                for [x, y] in run.as_chunks_mut::<2>().0 {
-                    let p = seen(Vec2::new(*x, *y));
-                    (*x, *y) = (p.x, p.y);
-                }
-                out.push((weight, run));
+                let run = outline(plane, &Shape::Line(line), tolerance);
+                out.push((weight, map.carried(run, rim, ppu)));
             }
         }
         out
@@ -1116,7 +1110,7 @@ impl Construction {
     /// thirty degrees, in the same form as [`Self::kappa_grid`]. It is what the positive curvature is drawn with:
     /// the circles are the parallels and the lines the meridians of the sphere, whose south pole is the
     /// antipode of the origin.
-    pub fn kappa_polar_grid(&self, extent: f64, ppu: f64) -> Vec<(f64, Vec<f64>)> {
+    pub fn kappa_polar_grid(&self, map: ViewMap, extent: f64, ppu: f64) -> Vec<(f64, Vec<f64>)> {
         const MOST: f64 = 60.0;
         const FADE_PX: f64 = 34.0;
         const CROWDED_PX: f64 = 6.0;
@@ -1131,7 +1125,9 @@ impl Construction {
         let ppu = ppu.max(f64::MIN_POSITIVE);
         let step = (FADE_PX / ppu).log2().ceil().exp2().clamp(1.0, REACH);
         let finer = ((step * ppu - FADE_PX) / FADE_PX).clamp(0.0, 1.0);
-        let tolerance = 0.5 / ppu;
+        let rim = self.scales().0;
+        let tolerance = 0.5 / (ppu * map.strain());
+        let seen = |p: Vec2| map.carried_point(p, rim);
         let axis = Vec2::new(1.0, 0.0);
         let farthest = if plane.0 > 0.0 {
             plane.half_turn()
@@ -1145,18 +1141,19 @@ impl Construction {
             let radius = f64::from(n) * step;
             let at = plane.along(Vec2::ZERO, axis, radius);
             // A circle whose nearest point is past the screen has nothing on it.
-            if at.length() > extent * 1.05 {
+            if seen(at).length() > extent * 1.05 {
                 continue;
             }
             let mut weight = if n % 2 == 0 { 1.0 } else { finer };
             let before = plane.along(Vec2::ZERO, axis, radius - step);
-            weight *= ((at.distance(before) * ppu - CROWDED_PX) / (CLEAR_PX - CROWDED_PX))
-                .clamp(0.0, 1.0);
-            if weight <= 0.02 {
+            let gap = seen(at).distance(seen(before)) * ppu;
+            weight *= ((gap - CROWDED_PX) / (CLEAR_PX - CROWDED_PX)).clamp(0.0, 1.0);
+            if weight.is_nan() || weight <= 0.02 {
                 continue;
             }
             if let Some(ring) = Ring::new(plane, Vec2::ZERO, radius) {
-                out.push((weight, outline(plane, &Shape::Ring(ring), tolerance)));
+                let run = outline(plane, &Shape::Ring(ring), tolerance);
+                out.push((weight, map.carried(run, rim, ppu)));
             }
         }
         // Only as far along a line as the screen reaches.
@@ -1172,7 +1169,8 @@ impl Construction {
                 continue;
             };
             (line.lo, line.hi) = (-far.min(plane.half_turn()), far.min(plane.half_turn()));
-            out.push((1.0, outline(plane, &Shape::Line(line), tolerance)));
+            let run = outline(plane, &Shape::Line(line), tolerance);
+            out.push((1.0, map.carried(run, rim, ppu)));
         }
         out
     }
@@ -1617,7 +1615,7 @@ mod tests {
         for k in [0.2, 0.6, 1.0] {
             let c = Construction::new_curvature(k).unwrap();
             let plane = Kappa(k);
-            let lines = c.kappa_polar_grid(6.0, 100.0);
+            let lines = c.kappa_polar_grid(c.view_map(), 6.0, 100.0);
             assert!(!lines.is_empty(), "K {k}");
             let (mut circles, mut rays) = (0, 0);
             for (strength, run) in &lines {
@@ -1661,6 +1659,57 @@ mod tests {
                 assert!(p.length() < 2.0 + 1e-9);
             }
             assert!(first.length() > 1.99 && last.length() > 1.99);
+        }
+    }
+
+    #[test]
+    fn the_grid_turns_from_one_model_into_the_next() {
+        use crate::geometry::GeometryModel::{
+            EllipticDisk, Gnomonic, KleinDisk, PoincareDisk, Sphere, UpperHalfPlane,
+        };
+        type Grid = Vec<(f64, Vec<f64>)>;
+        // How far the grid `to` has a point from the nearest line of `from`, in the middle of the picture.
+        let apart = |from: &Grid, to: &Grid| {
+            let points = |run: &[f64]| -> Vec<Vec2> {
+                run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect()
+            };
+            let from: Vec<Vec<Vec2>> = from.iter().map(|(_, run)| points(run)).collect();
+            to.iter()
+                // A line may come in or go out on the way, faint as it is then.
+                .filter(|(strength, _)| *strength > 0.1)
+                .flat_map(|(_, run)| points(run))
+                .filter(|p| p.length() < 1.9)
+                .map(|p| {
+                    from.iter()
+                        .flat_map(|run| run.windows(2))
+                        .map(|w| crate::view::off_chord(p, w[0], w[1]))
+                        .fold(f64::MAX, f64::min)
+                })
+                .fold(0.0, f64::max)
+        };
+        for (k, elliptic, here, there) in [
+            (-1.0, false, PoincareDisk, KleinDisk),
+            (-1.0, false, PoincareDisk, UpperHalfPlane),
+            (-1.0, false, UpperHalfPlane, KleinDisk),
+            (1.0, false, Sphere, Gnomonic),
+            (1.0, true, EllipticDisk, Gnomonic),
+        ] {
+            let c = crate::Construction::new().bent(k, elliptic).unwrap();
+            let at = |t: f64| -> Grid {
+                let map = c.view_between(here, there, t);
+                if k > 0.0 {
+                    c.kappa_polar_grid(map, 6.0, 400.0)
+                } else {
+                    c.kappa_grid(map, 6.0, 400.0)
+                }
+            };
+            // It leaves the one model and comes to the other without a jump, and does move on the way.
+            assert!(apart(&at(0.0), &at(1e-3)) < 0.01, "{here:?} {there:?}");
+            assert!(
+                apart(&at(1.0), &at(1.0 - 1e-3)) < 0.01,
+                "{here:?} {there:?}"
+            );
+            assert!(apart(&at(1.0), &at(0.0)) > 0.1, "{here:?} {there:?}");
         }
     }
 

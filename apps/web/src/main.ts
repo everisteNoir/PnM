@@ -4,6 +4,7 @@ import './app.css';
 import { asked, embedded } from './lib/embed';
 import { onLight } from './lib/ground';
 import { prefetchMath } from './lib/math';
+import { prepareCopies } from './lib/renderer';
 import { loadTheme } from './lib/theme';
 
 // iOS Safari still zooms the whole page on a pinch whatever the viewport says; the canvases do their own zooming.
@@ -24,6 +25,6 @@ const app = mount(App, {
 });
 
 // KaTeX comes once the app is up and the browser is idle, ready for the first formula. A frame has none but those of its figure.
-if (!embedded) prefetchMath();
+if (!embedded) prefetchMath(prepareCopies);
 
 export default app;

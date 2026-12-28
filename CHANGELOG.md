@@ -163,7 +163,7 @@ All notable changes to PnM are documented here.
 - **Polyhedra**, among the spaces of Riemann: the surface of a box, whose edges you choose, a regular tetrahedron or a regular octahedron, cut
   open and laid flat as its net. A line goes straight on over every edge, and where the net ends it goes on from the edge that is glued there;
   pointing at a cut edge lights up its partner. A segment takes the shortest way of all, over whichever faces that leads, as for the ant
-  on the box. In 3D the net folds itself up to the solid with the figure on it, and the **Fold** slider lays it flat again without
+  on the box. In 3D the net folds itself up from the ground to the solid with the figure on it, and the **Fold** slider lays it flat again without
   changing a length. Two examples: Dudeney's spider and fly, and a triangle with three right angles round a corner.
 - **Spherical space**, the 3-sphere, in 3D beside the globe (the *Model* button). A straight line comes back to where it began, a plane is a
   sphere, two planes always meet, and nothing is farther than half a turn away. The **Turn** slider brings the far half of the space near. It has
@@ -215,13 +215,19 @@ All notable changes to PnM are documented here.
 - **A shorter menu.** The examples are one row, which unfolds into the list when it is clicked.
 - **Every geometry is in one list,** beside the table of the nine Cayley–Klein planes, in folders by the larger kind it belongs to:
   **Riemann** (black holes, wormhole, pottery, cosmic strings, polyhedra, torus, Möbius strip, Klein bottle), **Finsler** (ℓp, hexagonal,
-  Hilbert) and **Incidence** (projective, inversive, finite). The list scrolls, its folders fold and stay as they were left, and it opens
-  at the geometry in use, whose name is on the button. In 3D it has the surfaces that can be seen there. It is one tap from any geometry to
+  Hilbert) and **Incidence** (projective, inversive, finite). The folders are closed at first and stay as they are left; that of the
+  geometry in use is open. The list scrolls and opens at that geometry, whose name is on the button. In 3D it has the surfaces that can be seen there. It is one tap from any geometry to
   any other; there is no **Riemann** or **More** to open first, and the row of spaces in the panel is gone, which is lower now.
 - **Every grid comes and goes in one manner.** In the Space theme it goes out from the origin like a ripple with a soft, brighter front; in
   the Manim look each line draws itself from its middle to both ends, those near the origin first. That is so when it is switched
   on or off, when one geometry, model or theme takes the place of another, when the square grid gives way to the polar one as K
   passes 0, and in 3D for the floor and the grid on a surface. No grid is cut off by a hard circle on its way any more.
+- **One grid all the way from one model to the next.** When a disk, a sphere or a Cayley–Klein chart turns into another model, its grid turns
+  with the figure instead of going away and coming anew. The upper half-plane, and the elliptic plane seen from its middle, have a grid too.
+- **Bending flat from any model is one movement.** From the Klein disk, the upper half-plane or the gnomonic view the figure no longer jumps
+  at K = 0, the camera arrives together with the plane, and undo goes back the same way.
+- **The Time slider closes to the side when Symmetry is switched on,** while the panel narrows, and opens again from there. The first
+  kaleidoscope comes without a halt.
 - **The 3D scene changes its size smoothly** when a figure grows or shrinks, and the cells of its floor halve little by little, as those of the
   grid of the plane do, instead of jumping from 1 to 2, 5 and 10.
 - **Sliders, scrollbars, lists and boxes look the same in every browser.** Each mark of a slider is a tick where the handle stops, with
@@ -246,6 +252,9 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **Dragging K and choosing a geometry are smoother in Firefox.** Every grid is drawn by the graphics card now, with the wave it comes and goes
+  with, instead of being cut into thousands of pieces on the processor for each frame. In a window as large as the screen, frames lost in a drag
+  of K fell from about 27% to 8%, and those in the second after a geometry is chosen from about 45% to 20%. The picture is the same.
 - **Firefox no longer drops to 30 frames a second at times.** It moved the canvas from the graphics card to the processor when too much on it was
   painted with gradients, as the dark edge of the screen was, and from then on every frame waited 20 ms for the lines to be copied onto it. The
   edge is painted without gradients now, and nearly nothing is copied: the lines, the words and what lies under them are canvases of their own, which the browser
@@ -269,6 +278,11 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- **The words under the sliders no longer run into each other.** A name stands under its number, not beside it: *0 Minkowski* used to touch
+  *Anti-de Sitter +1*, and *0 Newtonian* touched *+1 rotation*.
+- **A phone held sideways has its own arrangement.** The panel of the geometry stands at the right and the figure is centred beside it; it used
+  to lie over the toolbar. On phones down to 320 pixels wide all buttons at the top and at the bottom are on the screen, and the list
+  of geometries stays on it when the phone is turned while the list is open.
 - **The panel stays as high as it is while Time leaves +1.** The Symmetry switch, which the planes there do not have, dropped into a row of its
   own before it was gone.
 - **A plane of the lower rows dragged to Time = +1 got stuck.** The figure could fall outside the hyperbolic or spherical plane it had

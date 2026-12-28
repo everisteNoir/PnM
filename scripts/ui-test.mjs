@@ -400,6 +400,9 @@ const inked = async (page, act) => {
   const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!['/empty', '/around'].includes(location.pathname)) {
     window.words = {};
     const { fillText, arc, setLineDash, beginPath, moveTo, lineTo, stroke } = CanvasRenderingContext2D.prototype;
+    // All of it goes through Canvas 2D, as on a machine without a graphics card: nothing is drawn unseen.
+    const { getContext } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return kind === 'webgl2' ? null : getContext.call(this, kind, ...more); };
     let last = null;
     // What the last frame stroked on the figure: its lines as [[x, y], ...] and the radii of its arcs.
     window.strokes = [];
@@ -587,9 +590,18 @@ const ways = (frames) => frames[0].map((_, k) => {
 const glide = async (page, steps, at, extra = {}) => {
   for (let i = 0; i < steps; i++) { const [x, y] = at(i); await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, ...extra }); await sleep(16); }
 };
+/** Opens every folder of the list of geometries. */
+const openFolders = async (page) => {
+  await page.until(`!!document.querySelector('.geo-list')`, 'the list of geometries');
+  await page.evaluate(`document.querySelectorAll('.geo-head[aria-expanded="false"]').forEach((head) => head.click())`);
+  // They begin to slide open a frame after the click.
+  await page.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  await page.until(`!document.querySelector('.geo-head[aria-expanded="false"]') && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.matches?.('.geo-rows'))`, 'the folders to open');
+};
 /** Chooses a geometry of the list beside the table of the nine. */
 const choose = async (page, name) => {
   if (!(await page.evaluate(`!!document.querySelector('.geo-list')`))) await page.press('button[aria-label="Geometry"]');
+  await openFolders(page);
   await page.until(`(() => { const row = [...document.querySelectorAll('.geo-row')].find((n) => n.textContent.includes(${JSON.stringify(name)})); row?.scrollIntoView({ block: 'center' }); return !!row; })()`, `${name} in the list of geometries`);
   await page.press('.geo-row', name);
 };
@@ -2518,7 +2530,7 @@ const TESTS = [
       await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
     };
     await tool('Circles touching three');
-    for (const at of [[-4.5, 1], [4.2, 1], [-1, -2.5]]) await page.click(...await onScreen(page, ...at));
+    for (const at of [[-4.5, 1], [4.2, 1], [-.8, -1.9]]) await page.click(...await onScreen(page, ...at));
     await page.untilDraft((list) => list.filter((o) => o.kind.type === 'apollonius').length === 8, 'the eight circles of Apollonius');
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => list.length === 9, 'all eight undone in one step');
@@ -3890,17 +3902,70 @@ const TESTS = [
     await page.press('button[aria-label="Switch to 2D"]');
     await page.until(`!!document.querySelector('.curv-toggle')`, 'the geometry button');
   }],
-  ['keeps the panel as high as it is while Time takes the kaleidoscope away and brings it back', async (page) => {
+  ['keeps the grid on the screen and the figure in its place while one model turns into another', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Toggle axes"]');
+    await still(page);
+    const cell = async (name) => { await page.press('button[aria-label="Geometry"]'); await page.press('.ck-cell', name); };
+    const model = () => page.press('button.view-toggle');
+    /** The grid may turn, but where it is before and after there is some of it all the way. */
+    const keeps = async (what, act) => {
+      const light = (await trail(page, '.geometry-canvas', [[560, 330], [720, 330], [560, 470], [720, 470]], act).catch((e) => { throw new Error(`${what}: ${e.message}`); })).map((f) => f.reduce((sum, p) => sum + p.light, 0));
+      const ends = Math.min(light[0], light.at(-1)), least = Math.min(...light);
+      expect(ends > 1500, `${what}: there is no grid (${light[0]}, ${light.at(-1)})`);
+      expect(least > .45 * ends, `${what}: the grid goes away, down to ${(least / ends).toFixed(2)} of what it is at rest`);
+    };
+    for (const plane of ['Co-Euclidean', 'de Sitter']) {
+      await cell(plane);
+      await bent(page);
+      await keeps(`the ${plane} chart with true angles`, model);
+      await keeps(`the ${plane} chart again`, model);
+    }
+    // A figure of one point, followed on its way from the sphere and the disk to the flat plane.
+    await start(page);
+    for (const guide of ['axes', 'grid']) await page.press(`button[aria-label="Toggle ${guide}"]`);
+    await page.key('p');
+    await page.click(760, 320);
+    await page.key('v');
+    await page.click(300, 200);
+    for (const [bend, turns] of [['hyperbolic', 1], ['positive', 1], ['hyperbolic', 2]]) {
+      await page.press('.bend-marks button', bend);
+      await bent(page);
+      for (let i = 0; i < turns; i++) { await model(); await bent(page); await still(page); }
+      const way = await page.evaluate(`new Promise((done) => {
+        const front = document.querySelector('.geometry-canvas'), small = document.createElement('canvas'), at = small.getContext('2d', { willReadFrequently: true }), way = [], from = performance.now();
+        small.width = front.width / 2; small.height = front.height / 2;
+        const step = (now) => {
+          at.clearRect(0, 0, small.width, small.height);
+          for (const layer of front.parentElement.querySelectorAll('canvas')) if (layer.style.display !== 'none') at.drawImage(layer, 0, 0, small.width, small.height);
+          const d = at.getImageData(0, 0, small.width, small.height).data;
+          let sum = 0, x = 0, y = 0;
+          // The point is the only bright thing.
+          for (let i = 0; i < d.length; i += 4) { const v = d[i] * d[i + 3] / 255; if (v > 200) { const p = i / 4; sum++; x += p % small.width; y += Math.floor(p / small.width); } }
+          if (sum) way.push([now, 2 * x / sum, 2 * y / sum]);
+          if (now - from < 2500) requestAnimationFrame(step); else done(way);
+        };
+        [...document.querySelectorAll('.bend-marks button')].find((b) => b.textContent.includes('flat')).click();
+        requestAnimationFrame(step);
+      })`);
+      expect(way.length > 10, `the point is not seen on its way (${way.length})`);
+      // Pixels in a millisecond, over the time of the last two frames, for one of them can be short after a long one.
+      const speed = way.slice(2).map(([t, x, y], i) => Math.hypot(x - way[i + 1][1], y - way[i + 1][2]) / Math.max(33, t - way[i][0]));
+      expect(Math.max(...speed) < .7, `from ${bend}, model ${turns}, the point jumps: ${Math.max(...speed).toFixed(2)} pixels in a millisecond`);
+    }
+  }],
+  ['keeps the panel as high as it is while the kaleidoscope comes and goes, with Time beside it', async (page) => {
     await start(page);
     await page.press('button[aria-label="Geometry"]');
     await page.until(`!!document.querySelector('.symmetry-switch') && document.getAnimations().every((a) => a.playState !== 'running')`, 'the panel');
     for (const [mark, shown] of [['Newtonian', false], ['rotation', true]]) {
       await page.evaluate(`(() => {
         window.seen = []; window.sampling = true;
-        const look = () => {
+        const mine = seen, look = () => {
+          if (seen !== mine || !sampling) return;
           const box = (s) => document.querySelector(s)?.getBoundingClientRect();
-          seen.push([box('.bend-panel').height, box('.k-row').height, box('.symmetry-switch')?.width ?? 0, box('.k-slider').width]);
-          if (sampling) requestAnimationFrame(look);
+          mine.push([box('.bend-panel').height, box('.k-row').height, box('.symmetry-switch')?.width ?? 0, box('.k-slider').width]);
+          requestAnimationFrame(look);
         };
         look();
       })()`);
@@ -3913,6 +3978,29 @@ const TESTS = [
       expect(of(2).some((w) => w > none + 5 && w < full - 5), `the switch jumped: ${[...new Set(of(2).map(Math.round))]}`);
       const steps = of(3).slice(1).map((w, k) => Math.abs(w - of(3)[k]));
       expect(Math.max(...steps) < full * .6, `the slider beside it jumped by ${Math.max(...steps)}`);
+    }
+    // Switched on, the kaleidoscope takes the place of Time, whose half closes from the side.
+    for (const on of [true, false]) {
+      await page.evaluate(`(() => {
+        // Its own list: the loop of the turn before can still have a frame to come.
+        const mine = window.seen = [];
+        window.sampling = true;
+        const look = () => {
+          if (seen !== mine || !sampling) return;
+          const panel = document.querySelector('.bend-panel').getBoundingClientRect(), time = document.querySelector('.time-row')?.getBoundingClientRect();
+          mine.push([panel.height, panel.width, time?.width ?? 0, time ? time.top - panel.top : 0]);
+          requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+      await page.press('.symmetry-switch');
+      await page.until(`!!document.querySelector('.time-row') === ${!on} && document.getAnimations().every((a) => a.playState !== 'running')`, `Time to ${on ? 'go' : 'come back'}`);
+      const seen = await page.evaluate(`(sampling = false, seen)`), of = (i) => seen.map((s) => s[i]), what = `with Symmetry ${on ? 'on' : 'off'}`;
+      expect(Math.max(...of(0)) - Math.min(...of(0)) < 1, `the panel was ${[...new Set(of(0).map(Math.round))]} high ${what}`);
+      expect(of(1).some((w) => w > Math.min(...of(1)) + 9 && w < Math.max(...of(1)) - 9), `the panel jumped to its width ${what}`);
+      expect(of(2).some((w) => w > 9 && w < Math.max(...of(2)) - 9), `Time ${on ? 'was gone' : 'was there'} at once`);
+      const beside = seen.filter((s) => s[2]).map((s) => s[3]);
+      expect(Math.max(...beside) - Math.min(...beside) < 1, `Time fell under the other slider ${what}: ${[...new Set(beside.map((y) => y.toFixed(1)))]}`);
     }
   }],
   ['groups the tools of space by what they make, and leads from a surface of the hyperbolic plane to its solids', async (page) => {
@@ -4875,23 +4963,29 @@ const TESTS = [
     const folders = () => page.evaluate(`[...document.querySelectorAll('.geo-list .geo-head')].map((head) => head.querySelector('b').textContent + ': ' + [...(document.getElementById(head.getAttribute('aria-controls'))?.querySelectorAll('.geo-row') ?? [])].map((row) => row.dataset.geometry).join(' ')).join(' | ')`);
     await list();
     const all = 'Riemann: holes wormhole wheel strings polyhedral torus mobius klein_bottle | Finsler: lp hexagonal hilbert | Incidence: projective inversive finite';
+    const reopen = async () => {
+      await page.key('Escape');
+      await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
+      await list();
+    };
+    // All of them are closed at first, and one that is opened stays so on this device.
+    expect((await folders()) === 'Riemann:  | Finsler:  | Incidence: ', `at first the list is ${await folders()}`);
+    const fold = () => page.press('.geo-head[aria-controls="geo-finsler"]');
+    await fold();
+    await page.until(`document.querySelectorAll('#geo-finsler .geo-row').length === 3 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.id === 'geo-finsler')`, 'the folder to open');
+    await reopen();
+    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Incidence: ', `with one folder open the list is ${await folders()}`);
+    await fold();
+    await page.until(`!document.querySelector('#geo-finsler')`, 'the folder to close');
+    await openFolders(page);
     expect((await folders()) === all, `the list is ${await folders()}`);
-    // A folder that is folded stays so on this device.
-    const fold = async () => { await page.evaluate(`document.querySelector('.geo-list').scrollTo(0, 1e4)`); await page.press('.geo-head[aria-controls="geo-finsler"]'); };
-    await fold();
-    await page.until(`document.querySelector('.geo-list') && !document.querySelector('#geo-finsler')`, 'the folder to close');
-    await page.key('Escape');
-    await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
-    await list();
-    expect((await folders()) === all.replace('lp hexagonal hilbert', ''), `with one folder closed the list is ${await folders()}`);
-    await fold();
-    await page.until(`document.querySelectorAll('#geo-finsler .geo-row').length === 3 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.id === 'geo-finsler')`, 'the folder to open again');
     const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
     const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
     // From one to the next; a flow has no place on the finite plane, and the last two begin a new drawing.
     for (const [id, test] of Object.entries(leads)) {
       if (id === 'finite' || id === 'hilbert' || id === 'projective') await start(page);
       await list();
+      await openFolders(page);
       await page.until(`(() => { const row = document.querySelector('[data-geometry="${id}"]'); row?.scrollIntoView({ block: 'center' }); return !!row; })()`, id);
       const name = await page.evaluate(`document.querySelector('[data-geometry="${id}"] b').textContent`);
       await page.press(`[data-geometry="${id}"]`);
@@ -4945,35 +5039,49 @@ const TESTS = [
           const off = at - (q.left + 8 + b.style.getPropertyValue('--stop') * (q.width - 16));
           if (Math.abs(off) > 1) out.push('the mark ' + b.textContent + ' of ' + input.ariaLabel + ' is ' + off.toFixed(1) + ' px off');
         }
+        const words = [...marks.children].map((b) => { const range = document.createRange(); range.selectNodeContents(b); return range.getBoundingClientRect(); });
+        words.forEach((r, i) => { if (i && r.left - words[i - 1].right < 6) out.push('"' + marks.children[i - 1].textContent + '" runs into "' + marks.children[i].textContent + '"'); });
       }
       return out;
     })()`;
     const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the page to come to rest');
-    const check = async (where) => { await rest(); const found = await page.evaluate(faults); expect(!found.length, `${where}: ${found.join('; ')}`); };
-    try {
-      for (const [width, height] of [[1280, 800], [1366, 620], [820, 1180], [390, 844]]) {
+    // Each thing is opened once and then seen in every window, the last of them the one it was opened in.
+    const check = async (what) => {
+      for (const [width, height] of [[1366, 620], [1180, 800], [820, 1180], [390, 844], [320, 568], [844, 390], [568, 320], [1280, 800]]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-        await start(page);
-        const at = `at ${width} × ${height}`;
-        await check(`the panel ${at}`);
-        await page.press('button[aria-label="Geometry"]');
-        await check(`the picker ${at}`);
-        for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(`${name} ${at}`); }
-        await page.key('k', 'ctrl');
-        await check(`the commands ${at}`);
-        await page.key('Escape');
-        await page.press('button[aria-label="Menu"]');
-        await check(`the menu ${at}`);
-        await page.key('Escape');
+        await page.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`);
+        await rest();
+        const found = await page.evaluate(faults);
+        expect(!found.length, `${what} at ${width} × ${height}: ${found.join('; ')}`);
       }
+    };
+    try {
+      await start(page);
+      await check('the panel');
+      await page.press('button[aria-label="Geometry"]');
+      await check('the picker');
+      // Under the sliders of K and Time stand the names of a whole row of the table.
+      for (const name of ['Galilean', 'de Sitter']) {
+        await page.press('.ck-cell', name);
+        await page.until(`!document.querySelector('.ck-menu') && document.querySelector('.stops .current span')?.textContent === '${name}'`, name);
+        await check(name);
+        await page.press('button[aria-label="Geometry"]');
+      }
+      for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(name); }
+      await page.key('k', 'ctrl');
+      await check('the commands');
+      await page.key('Escape');
+      await page.press('button[aria-label="Menu"]');
+      await check('the menu');
+      await page.key('Escape');
     } finally {
       await page.send('Emulation.setScrollbarsHidden', { hidden: true });
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     }
   }],
-  ['stands no panel over another and never moves the page, on a laptop, a tablet and a phone', async (page) => {
+  ['stands no panel over another and never moves the page, on a laptop, a tablet and a phone, also on its side', async (page) => {
     const faults = `(() => {
-      const box = (e) => e.getBoundingClientRect(), out = [], sheet = innerWidth <= 760 && document.querySelector('.inspector-open');
+      const box = (e) => e.getBoundingClientRect(), out = [], sheet = innerWidth <= 760 && innerHeight > 520 && document.querySelector('.inspector-open');
       const meet = (a, b) => { const p = box(a), q = box(b); return Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1; };
       // On a phone the list of objects is a sheet over what is at the bottom.
       const panels = [...document.querySelectorAll('.bend-panel, .inspector-open, .present, .params, .function-dock, .zoom-pill, .dock, .hud > .glass-button, .hud .curv-toggle')].filter((e) => e.checkVisibility() && !(sheet && e !== sheet && box(e).bottom > box(sheet).top));
@@ -4984,7 +5092,7 @@ const TESTS = [
     const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the page to come to rest');
     const check = async (where) => { await rest(); const found = await page.evaluate(faults); expect(!found.length, `${where}: ${found.join('; ')}`); };
     try {
-      for (const [width, height] of [[1280, 800], [1024, 700], [820, 1180], [390, 844], [360, 740]]) {
+      for (const [width, height] of [[1280, 800], [1024, 700], [820, 1180], [390, 844], [360, 740], [844, 390], [568, 320]]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         await start(page);
         const at = `at ${width} × ${height}`;
@@ -4993,9 +5101,11 @@ const TESTS = [
         await check(`the sphere ${at}`);
         // The examples are far down in the menu: none of it may push the page up.
         await page.press('button[aria-label="Menu"]');
+        await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.includes('Examples')).scrollIntoView({ block: 'center' })`);
         await page.press('[role="menuitem"]', 'Examples');
-        await page.until(`!!document.querySelector('#menu-examples')`, 'the examples');
+        await page.until(`!!document.querySelector('#menu-examples')`, `the examples ${at}`);
         await rest();
+        await page.evaluate(`[...document.querySelectorAll('#menu-examples button')].find((e) => e.textContent.includes('Waves')).scrollIntoView({ block: 'center' })`);
         await page.press('#menu-examples button', 'Waves');
         await page.until(`!!document.querySelector('.params')`, 'the slider of the example');
         await check(`a slider ${at}`);
@@ -5003,7 +5113,7 @@ const TESTS = [
         await check(`the timeline ${at}`);
         await page.press('button[aria-label="Objects and properties"]');
         await check(`the timeline and the objects ${at}`);
-        if (width <= 760) {
+        if (width <= 760 || height <= 520) {
           // What the panel of the geometry made way for goes when it is asked for.
           expect(!await page.evaluate(`!!document.querySelector('.bend-panel')`), `the panel of the geometry stayed under the others ${at}`);
           await page.press('.curv-toggle');
@@ -5061,6 +5171,55 @@ const TESTS = [
     // A point far out makes the scene larger, step by step.
     const seen = (await trail(page, '.space3d', [[640, 640]], () => page.click(330, 330))).map(([f]) => f.print);
     expect(new Set(seen).size > 8, `the scene changes its size in ${new Set(seen).size} pictures`);
+  }],
+  ['draws every grid the same with WebGL as with Canvas 2D, at rest and on its way', async (page) => {
+    // The clock of the page stands still when it is told to, so that both are seen at the same moment.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const real = HTMLCanvasElement.prototype.getContext, now = performance.now.bind(performance), frame = window.requestAnimationFrame.bind(window);
+      let held = null, lost = 0;
+      performance.now = () => held ?? now() - lost;
+      window.requestAnimationFrame = (f) => frame(() => f(performance.now()));
+      window.hold = (ms) => { held = (held ?? now() - lost) + ms; };
+      window.release = () => { lost = now() - held; held = null; };
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        if (kind !== 'webgl2') return real.call(this, kind, options);
+        return window.name === 'refuse' ? null : (window.layer = real.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false }));
+      };
+    }` });
+    /** How light each 8 by 8 pixels of the picture are. */
+    const look = () => page.evaluate(`(() => {
+      const from = ${drawn()}, across = from.width >> 3, down = from.height >> 3, sums = Array(across * down).fill(0);
+      const { data } = from.getContext('2d').getImageData(0, 0, from.width, from.height);
+      for (let y = 0; y < down * 8; y++) for (let x = 0; x < across * 8; x++) { const i = 4 * (y * from.width + x); sums[(y >> 3) * across + (x >> 3)] += (data[i] + data[i + 1] + data[i + 2]) * data[i + 3] / 255; }
+      return sums.map((v) => Math.round(v / 6.4) / 10);
+    })()`);
+    const seen = { layer: [], canvas: [] };
+    try {
+      for (const way of ['canvas', 'layer']) {
+        await page.evaluate(`window.name = '${way === 'canvas' ? 'refuse' : ''}'`);
+        await start(page);
+        expect(await page.evaluate('!!window.layer') === (way === 'layer'), `the ${way} was not used`);
+        for (const place of ['hyperbolic', 'positive', 'flat', 'Black holes', 'Torus', 'Taxicab']) {
+          if (/^[a-z]/.test(place)) { await page.press('.bend-marks button', place); await bent(page); } else await choose(page, place);
+          await still(page);
+          seen[way].push([`${place}, at rest`, await look()]);
+          await page.press('button[aria-label="Toggle grid"]');
+          await still(page);
+          await page.evaluate(`document.querySelector('button[aria-label="Toggle grid"]').click(); hold(0); new Promise((done) => { let left = 12; const on = () => { if (!left--) return done(); hold(40); requestAnimationFrame(on); }; requestAnimationFrame(on); })`);
+          seen[way].push([`${place}, on its way`, await look()]);
+          await page.evaluate('release()');
+          await still(page);
+        }
+      }
+    } finally {
+      await page.evaluate(`window.name = ''`);
+      await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+    seen.canvas.forEach(([what, was], i) => {
+      const sum = (all) => all.reduce((a, v) => a + v, 0), light = sum(was), off = sum(seen.layer[i][1].map((v, k) => Math.abs(v - was[k]))) / light;
+      expect(light > 5000, `${what}: the drawing is empty (${light})`);
+      expect(off < .1, `${what}: ${(off * 100).toFixed(1)}% of the light is another`);
+    });
   }],
 ];
 

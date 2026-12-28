@@ -51,10 +51,10 @@
   <span class="range-lit"></span><span class="range-thumb"></span>
 </span>
 {#if marks.length}
-  <div class="bend-marks stops">
+  <div class="bend-marks stops" class:named={marks.some((mark) => mark.name)}>
     {#each marks as mark, index (index)}
       {@const stop = share(mark.at)}
-      <button class:first={stop < .04} class:last={stop > .96} class:current={Math.abs(mark.at - value) <= (step === 'any' ? 0 : step / 2)} style:--stop={stop} style:--digits={[...mark.text].length} onclick={mark.pick}><b>{mark.text}</b>{#if mark.name}{' '}{#key mark.name}<span in:glide={{ y: 0, duration: 220 }}>{mark.name}</span>{/key}{/if}</button>
+      <button class:first={stop < .04} class:last={stop > .96} class:current={Math.abs(mark.at - value) <= (step === 'any' ? 0 : step / 2)} style:--stop={stop} onclick={mark.pick}><b>{mark.text}</b>{#if mark.name}{' '}{#key mark.name}<span in:glide={{ y: 0, duration: 220 }}>{mark.name}</span>{/key}{/if}</button>
     {/each}
   </div>
 {/if}

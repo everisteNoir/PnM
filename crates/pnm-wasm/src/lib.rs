@@ -1376,7 +1376,10 @@ impl PnmEngine {
     /// `[count, strength, x0, y0, ..., count, strength, ...]`.
     pub fn curvature_polar_grid(&self, extent: f64, pixels_per_unit: f64) -> Vec<f64> {
         let mut out = Vec::new();
-        for (strength, run) in self.construction.kappa_polar_grid(extent, pixels_per_unit) {
+        for (strength, run) in
+            self.construction
+                .kappa_polar_grid(self.view(), extent, pixels_per_unit)
+        {
             out.push((run.len() / 2) as f64);
             out.push(strength);
             out.extend(run);
@@ -2852,11 +2855,6 @@ impl PnmEngine {
         if let Some(base) = self.turn_base.take() {
             self.construction = base;
         }
-    }
-
-    /// The radii of the latitude circles of the spherical plane view.
-    pub fn spherical_latitude(&self) -> Vec<f64> {
-        self.construction.view_latitudes(self.view())
     }
 
     /// The boundary of the model shown as a polyline where it is not the unit circle (empty when there is none

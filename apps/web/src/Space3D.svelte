@@ -31,6 +31,8 @@
   export let surface = '';
   /** How much of the view the panel at the bottom covers, and the tools at the top. */
   export let foot = 0;
+  /** How much of it the panel covers at the right, in a low window. */
+  export let aside = 0;
   export let head = 0;
   /** Where a point of the construction is on the plane, to keep a drag on a surface near it. */
   export let onspot: (id: number) => { x: number; y: number } | undefined = () => undefined;
@@ -976,7 +978,7 @@
   $: if (!visible) wasVisible = false;
   $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball || closed ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball });
   $: if (viewer && visible) { follow(globe, ball, closed, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.spreadNet(); viewer.intro(); } }
-  $: { viewer?.set({ mesh, tint, foot, head }); viewer?.kick(); }
+  $: { viewer?.set({ mesh, tint, foot, head, aside }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
    *  The viewer is never assigned to: that would count as a change of it, and read every scene twice. */
   function follow(..._watched: unknown[]): void { sync(wasVisible); }

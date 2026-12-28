@@ -102,7 +102,7 @@ The plane is the **net** of a box, whose three edges are chosen from 0.5 to 6, o
 - **A segment is the shortest way of all.** Straight ways through every row of faces are tried, and the shortest is kept, so it may cross faces that one would not expect; when two are equally short, it is always the same one. The example *The spider and the fly* is a riddle by Henry Dudeney of 1903.
 - **All curvature is in the corners.** At a corner of a box 90° of the full turn are missing, at one of the tetrahedron 180°, at one of the octahedron 120°, and it adds up to 720° on each of them (Descartes). A triangle has 180° and what is missing at the corners inside it.
 - **A circle** is every place at that distance, so it has corners where two ways round a corner of the solid are equally long.
-- **In 3D the net folds up to the solid**, with the figure on it; the **Fold** slider lays it flat again. No length changes on the way. Tools work on the solid as on the net, at every fold.
+- **In 3D the net folds up from the ground to the solid**, with the figure on it: the first face is the bottom, and the others rise round it; the **Fold** slider lays it flat again. No length changes on the way. Tools work on the solid as on the net, at every fold.
 
 The tools are point, line, segment, ray, perpendicular and its foot, midpoint, intersection, circles, compass, a point on a curve, angle, measures (distance, length, radius, area of a circle) and text. There are no polygons yet.
 

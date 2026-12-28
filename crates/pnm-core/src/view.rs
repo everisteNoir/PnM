@@ -232,6 +232,12 @@ impl ViewMap {
             && self.moved.is_none()
     }
 
+    /// Whether it draws positions elsewhere than where the document keeps them, but for its magnification.
+    pub(crate) fn turns(self) -> bool {
+        let (from, to) = self.ends();
+        moves(from) || moves(to)
+    }
+
     /// The models that count just now: one of them when the map has arrived at an end.
     fn ends(self) -> (GeometryModel, GeometryModel) {
         if self.t >= 1.0 {
@@ -369,6 +375,11 @@ impl ViewMap {
         stretch(self.from).max(stretch(self.to)) * self.chart
     }
 
+    /// [`ViewMap::stretch`] without the magnification of the whole picture.
+    pub(crate) fn strain(self) -> f64 {
+        stretch(self.from).max(stretch(self.to))
+    }
+
     /// The position in the document's coordinates of what is drawn at `v`, in the model arrived at.
     /// A position outside the model comes back where no point can be put.
     pub fn back(self, v: Vec2) -> Vec2 {
@@ -442,6 +453,24 @@ impl ViewMap {
             .into_iter()
             .flat_map(|p| [p.x, p.y])
             .collect()
+    }
+
+    /// The point `p` of a bent plane whose boundary has the radius `rim`, as this map shows it.
+    pub(crate) fn carried_point(self, p: Vec2, rim: f64) -> Vec2 {
+        if self.turns() {
+            self.point(p * (1.0 / rim))
+        } else {
+            p
+        }
+    }
+
+    /// The same for a whole outline.
+    pub(crate) fn carried(self, mut run: Vec<f64>, rim: f64, pixels_per_unit: f64) -> Vec<f64> {
+        if !self.turns() {
+            return run;
+        }
+        run.iter_mut().for_each(|v| *v /= rim);
+        self.outline(&run, pixels_per_unit, 0.5)
     }
 
     /// [`ViewMap::outline`] for an outline that may hold gaps and pen marks (see `elliptic`): they stay where
@@ -830,16 +859,6 @@ impl Construction {
             }
         }
         conics
-    }
-
-    /// The radii of the latitude circles of the spherical grid, as far as the model shows them.
-    pub fn view_latitudes(&self, map: ViewMap) -> Vec<f64> {
-        Construction::spherical_latitude_radii()
-            .into_iter()
-            .map(|r| Vec2::new(r, 0.0))
-            .filter(|p| map.is_plain() || map.drawable(*p))
-            .map(|p| map.point(p).x)
-            .collect()
     }
 
     /// Every angle as `(id, vertex, first arm, anticlockwise sweep, size)`: the first three say how it is

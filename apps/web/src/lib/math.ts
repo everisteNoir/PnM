@@ -43,11 +43,12 @@ export function loadMath(): Promise<Katex> {
 
 /**
  * Starts fetching KaTeX once the page has loaded, a little after, when the browser has nothing else to do, so
- * that it never competes with the engine starting up and the first formula is still ready when shown.
+ * that it never competes with the engine starting up and the first formula is still ready when shown. Then comes `also`.
  */
-export function prefetchMath(): void {
+export function prefetchMath(also: () => void): void {
   const idle = (window as Window & { requestIdleCallback?: (run: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
-  const later = () => setTimeout(() => (idle ? idle(() => void loadMath(), { timeout: 4000 }) : void loadMath()), 1500);
+  const run = (): void => { void loadMath(); also(); };
+  const later = () => setTimeout(() => (idle ? idle(run, { timeout: 4000 }) : run()), 1500);
   if (document.readyState === 'complete') later();
   else window.addEventListener('load', later, { once: true });
 }

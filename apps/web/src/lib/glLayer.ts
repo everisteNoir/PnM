@@ -28,9 +28,14 @@ export interface Dot {
 /** How far, in CSS pixels, a chord may stray from its arc. */
 const FLATNESS = 0.05;
 
+/** A wave that a grid comes or goes with: how broad its soft edge is in pixels, how far behind the edge its crest ends, and how much brighter a grid is there. */
+export const FRONT_PX = 220, CREST_END = 1.7, CREST = .55;
+/** How many of them one path can be under. */
+const WAVES = 3;
+
 const PIECE_FLOATS = 6;
 const ARC_FLOATS = 8;
-/** Past this radius, in device pixels, single precision is too coarse for the exact way, and an arc is cut into pieces. */
+/** Past this radius, in device pixels, single precision is too coarse for the exact way, and an arc is cut into pieces; a straight piece this long is cut to the canvas. */
 const ARC_LIMIT = 20000;
 const DOT_FLOATS = 20;
 const LONE_FLOATS = 20;
@@ -70,9 +75,19 @@ void main() {
 const PIECE_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 at; flat in vec4 ends; flat in float before; flat in float strong;
-uniform vec2 radii; uniform vec4 dash;
+uniform vec2 radii; uniform vec4 dash, ink; uniform vec3 rim, origin; uniform vec2 waves[${WAVES}];
 out vec4 cover;
 ${NEAREST_DASH}
+// origin: where the waves go out from, and how broad their edge is; waves: how far each has come, and whether lines come (1) or go (2) behind it.
+float light() {
+  float lit = 1.0, away = distance(at, origin.xy);
+  for (int i = 0; i < ${WAVES}; i++) {
+    if (waves[i].y == 0.0) continue;
+    float behind = (waves[i].x - away) / origin.z, come = smoothstep(0.0, 1.0, behind), crest = behind > 0.0 && behind < ${CREST_END} ? sin(3.14159265 * behind / ${CREST_END}) : 0.0;
+    lit *= waves[i].y > 1.5 ? 1.0 - come : come + ${CREST} * crest * crest;
+  }
+  return lit;
+}
 void main() {
   vec2 d = ends.zw - ends.xy, q = at - ends.xy;
   float away, period = dash.x + dash.y + dash.z + dash.w;
@@ -80,7 +95,9 @@ void main() {
     float l = max(length(d), 1e-6);
     away = length(vec2(nearestDash(dot(q, d) / l, l, before, dash, period), (q.x * d.y - q.y * d.x) / l));
   } else away = length(q - d * clamp(dot(q, d) / max(dot(d, d), 1e-12), 0.0, 1.0));
-  cover = vec4(clamp(radii + .5 - away, 0.0, 1.0) * strong, 0.0, 1.0);
+  float inside = rim.z > 0.0 ? clamp(rim.z + .5 - distance(at, rim.xy), 0.0, 1.0) : 1.0;
+  vec2 c = clamp(radii + .5 - away, 0.0, 1.0) * strong * inside * light();
+  cover = ink.a > 0.0 ? vec4(ink.rgb, 1.0) * ink.a * c.y : vec4(c, 0.0, 1.0);
 }`;
 /** An arc is a band of quads along its circle; how near a pixel is to the circle is worked out exactly. */
 const ARC_STEPS = 48;
@@ -214,6 +231,13 @@ void main() {
   left = vec4(seen(at.x) * seen(at.y) * seen(far.x) * seen(far.y));
 }`;
 
+/** One even strength, all over a shape. */
+const VEIL_FRAGMENT = `#version 300 es
+precision highp float;
+uniform float part;
+out vec4 colour;
+void main() { colour = vec4(0.0, 0.0, 0.0, part); }`;
+
 /** A triangle whose corners go round one way, in pixels from the lower left corner. */
 const TRIANGLE_FRAGMENT = `#version 300 es
 precision highp float;
@@ -236,6 +260,12 @@ export class CurveLayer implements PathSink {
   /** How strong the straight pieces traced next are, from 0 to 1, within one stroke: a line can fade along its way
    *  without a seam, since where two pieces meet the stronger one counts. */
   strength = 1;
+  /** The circle that the straight pieces of the path end at, as its centre and radius; none if the radius is 0. */
+  private rim: readonly number[] = [0, 0, 0];
+  private origin: readonly number[] = [0, 0, 1];
+  private readonly waves = new Float32Array(2 * WAVES);
+  /** The part of the canvas that the path is seen in: left, top, right, bottom. */
+  private window: readonly number[] = [-Infinity, -Infinity, Infinity, Infinity];
   private box = [Infinity, Infinity, -Infinity, -Infinity];
   private x = 0; private y = 0; private startX = 0; private startY = 0; private open = false;
   private width = 1; private height = 1; private dpr = 1; private margin = 0;
@@ -247,9 +277,9 @@ export class CurveLayer implements PathSink {
   private readonly at: (program: WebGLProgram, name: string) => WebGLUniformLocation | null;
 
   private constructor(
-    private readonly gl: WebGL2RenderingContext, private readonly piece: WebGLProgram, private readonly lay: WebGLProgram, private readonly dotProgram: WebGLProgram, private readonly arcProgram: WebGLProgram, private readonly loneProgram: WebGLProgram, private readonly edge: WebGLProgram, private readonly head: WebGLProgram,
-    private readonly pieceArray: WebGLVertexArrayObject, private readonly layArray: WebGLVertexArrayObject, private readonly dotArray: WebGLVertexArrayObject, private readonly arcArray: WebGLVertexArrayObject, private readonly loneArray: WebGLVertexArrayObject,
-    private readonly buffer: WebGLBuffer, private readonly dotBuffer: WebGLBuffer, private readonly arcBuffer: WebGLBuffer, private readonly loneBuffer: WebGLBuffer, private readonly texture: WebGLTexture, private readonly target: WebGLFramebuffer,
+    private readonly gl: WebGL2RenderingContext, private readonly piece: WebGLProgram, private readonly lay: WebGLProgram, private readonly dotProgram: WebGLProgram, private readonly arcProgram: WebGLProgram, private readonly loneProgram: WebGLProgram, private readonly edge: WebGLProgram, private readonly head: WebGLProgram, private readonly veil: WebGLProgram,
+    private readonly pieceArray: WebGLVertexArrayObject, private readonly layArray: WebGLVertexArrayObject, private readonly dotArray: WebGLVertexArrayObject, private readonly arcArray: WebGLVertexArrayObject, private readonly loneArray: WebGLVertexArrayObject, private readonly veilArray: WebGLVertexArrayObject,
+    private readonly buffer: WebGLBuffer, private readonly dotBuffer: WebGLBuffer, private readonly arcBuffer: WebGLBuffer, private readonly loneBuffer: WebGLBuffer, private readonly veilBuffer: WebGLBuffer, private readonly texture: WebGLTexture, private readonly target: WebGLFramebuffer,
   ) {
     this.canvas = gl.canvas as HTMLCanvasElement;
     const known = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
@@ -278,9 +308,9 @@ export class CurveLayer implements PathSink {
       gl.linkProgram(made);
       return gl.getProgramParameter(made, gl.LINK_STATUS) ? made : null;
     };
-    const piece = program(PIECE_VERTEX, PIECE_FRAGMENT), lay = program(LAY_VERTEX, LAY_FRAGMENT), dot = program(DOT_VERTEX, DOT_FRAGMENT), arc = program(ARC_VERTEX, ARC_FRAGMENT), lone = program(LONE_VERTEX, LONE_FRAGMENT), edge = program(LAY_VERTEX, EDGE_FRAGMENT), head = program(LAY_VERTEX, TRIANGLE_FRAGMENT);
-    if (!piece || !lay || !dot || !arc || !lone || !edge || !head) return null;
-    const corners = gl.createBuffer(), buffer = gl.createBuffer(), dotBuffer = gl.createBuffer(), arcBuffer = gl.createBuffer(), loneBuffer = gl.createBuffer(), texture = gl.createTexture(), target = gl.createFramebuffer();
+    const piece = program(PIECE_VERTEX, PIECE_FRAGMENT), lay = program(LAY_VERTEX, LAY_FRAGMENT), dot = program(DOT_VERTEX, DOT_FRAGMENT), arc = program(ARC_VERTEX, ARC_FRAGMENT), lone = program(LONE_VERTEX, LONE_FRAGMENT), edge = program(LAY_VERTEX, EDGE_FRAGMENT), head = program(LAY_VERTEX, TRIANGLE_FRAGMENT), veil = program(LAY_VERTEX, VEIL_FRAGMENT);
+    if (!piece || !lay || !dot || !arc || !lone || !edge || !head || !veil) return null;
+    const corners = gl.createBuffer(), buffer = gl.createBuffer(), dotBuffer = gl.createBuffer(), arcBuffer = gl.createBuffer(), loneBuffer = gl.createBuffer(), veilBuffer = gl.createBuffer(), texture = gl.createTexture(), target = gl.createFramebuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const array = (): WebGLVertexArrayObject => {
@@ -304,6 +334,11 @@ export class CurveLayer implements PathSink {
       return made;
     };
     const dotArray = instances(array(), dotBuffer, 5), arcArray = instances(gl.createVertexArray(), arcBuffer, 2), loneArray = instances(gl.createVertexArray(), loneBuffer, 5);
+    const veilArray = gl.createVertexArray();
+    gl.bindVertexArray(veilArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, veilBuffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const pieceArray = array();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(1);
@@ -313,7 +348,7 @@ export class CurveLayer implements PathSink {
     gl.vertexAttribPointer(2, 2, gl.FLOAT, false, PIECE_FLOATS * 4, 16);
     gl.vertexAttribDivisor(2, 1);
     gl.canvas.addEventListener('webglcontextlost', lost, { once: true });
-    return new CurveLayer(gl, piece, lay, dot, arc, lone, edge, head, pieceArray, layArray, dotArray, arcArray, loneArray, buffer, dotBuffer, arcBuffer, loneBuffer, texture, target);
+    return new CurveLayer(gl, piece, lay, dot, arc, lone, edge, head, veil, pieceArray, layArray, dotArray, arcArray, loneArray, veilArray, buffer, dotBuffer, arcBuffer, loneBuffer, veilBuffer, texture, target);
   }
 
   get lost(): boolean { return this.gl.isContextLost(); }
@@ -352,6 +387,9 @@ export class CurveLayer implements PathSink {
   beginPath(): void {
     this.used = this.run = this.arcCount = 0;
     this.strength = 1;
+    this.rim = [0, 0, 0];
+    this.waves.fill(0);
+    this.window = [-Infinity, -Infinity, Infinity, Infinity];
     this.arcRuns.length = 0;
     this.open = this.uploaded = false;
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -367,6 +405,16 @@ export class CurveLayer implements PathSink {
     this.add(this.x, this.y, x, y, this.run);
     this.run += length;
     this.x = x; this.y = y;
+  }
+
+  /** Lets the straight pieces of this path be seen only inside a circle. */
+  within(cx: number, cy: number, radius: number): void { this.rim = [cx, cy, radius]; }
+  /** Lets this path be seen only in a rectangle. */
+  inside(left: number, top: number, right: number, bottom: number): void { this.window = [left, top, right, bottom]; }
+  /** Waves that go out from a place, each so many pixels far: the straight pieces of this path stand behind them, or `out` in front of them. */
+  under(cx: number, cy: number, waves: readonly { reach: number; out: boolean }[]): void {
+    this.origin = [cx, cy, FRONT_PX];
+    waves.forEach(({ reach, out }, i) => { this.waves[2 * i] = reach * this.dpr; this.waves[2 * i + 1] = out ? 2 : 1; });
   }
 
   closePath(): void { if (this.open) this.lineTo(this.startX, this.startY); }
@@ -433,7 +481,19 @@ export class CurveLayer implements PathSink {
   }
 
   private add(x0: number, y0: number, x1: number, y1: number, run: number): void {
-    const { width, height, margin } = this;
+    const { width, height, margin } = this, dx = x1 - x0, dy = y1 - y0;
+    if (Math.abs(dx) + Math.abs(dy) > ARC_LIMIT / this.dpr) {
+      let from = 0, to = 1;
+      for (const [start, way, size] of [[x0, dx, width], [y0, dy, height]]) if (way) {
+        const a = (-margin - start) / way, b = (size + margin - start) / way;
+        from = Math.max(from, Math.min(a, b));
+        to = Math.min(to, Math.max(a, b));
+      }
+      if (!(from < to)) return;
+      run += from * Math.hypot(dx, dy);
+      x1 = x0 + dx * to; y1 = y0 + dy * to;
+      x0 += dx * from; y0 += dy * from;
+    }
     const left = Math.min(x0, x1), right = Math.max(x0, x1), top = Math.min(y0, y1), bottom = Math.max(y0, y1);
     // A piece with an end that is no number is left out too.
     if (!(right >= -margin && bottom >= -margin && left <= width + margin && top <= height + margin)) return;
@@ -446,10 +506,12 @@ export class CurveLayer implements PathSink {
     if (bottom > box[3]) box[3] = bottom;
   }
 
-  /** Strokes the path, over what is on the layer; `alpha` fades the whole stroke. The path stays, as in Canvas 2D. */
-  stroke(style: CurveStroke, alpha = 1): void {
+  /** Strokes the path, over what is on the layer; `alpha` fades the whole stroke. The path stays, as in Canvas 2D.
+   *  `ruled`: straight pieces without a halo go right onto the layer, where the stronger counts; that spares filling the whole of the
+   *  texture and of the layer. */
+  stroke(style: CurveStroke, alpha = 1, ruled = false): void {
     const { gl } = this, dash = style.dash?.length ? style.dash : null;
-    if (this.used / PIECE_FLOATS + this.arcCount === 1) { this.queue(style, alpha, dash); return; }
+    if (this.used / PIECE_FLOATS + this.arcCount === 1 && !this.rim[2] && !this.waves[1] && this.window[0] === -Infinity) { this.queue(style, alpha, dash); return; }
     if (dash && this.arcCount) {
       for (let i = 0, a = this.arcs; i < this.arcCount; i++) {
         const o = i * ARC_FLOATS, turn = a[o + 3], length = a[o + 5];
@@ -469,15 +531,19 @@ export class CurveLayer implements PathSink {
     gl.enable(gl.BLEND);
     // Only the box round the path is touched: many small curves in styles of their own cost no more than they cover.
     const [left, top, right, bottom] = this.box, k = this.dpr, pad = Math.max(halo, core) + 2, high = this.canvas.height;
-    const x = Math.max(0, Math.floor(left * k - pad)), y = Math.max(0, Math.floor(high - bottom * k - pad));
-    const w = Math.min(this.canvas.width, Math.ceil(right * k + pad)) - x, h = Math.min(high, Math.ceil(high - top * k + pad)) - y;
+    const [from, above, to, below] = this.window.map((v) => Math.round(v * k));
+    const x = Math.max(0, from, Math.floor(left * k - pad)), y = Math.max(0, high - below, Math.floor(high - bottom * k - pad));
+    const w = Math.min(this.canvas.width, to, Math.ceil(right * k + pad)) - x, h = Math.min(high, high - above, Math.ceil(high - top * k + pad)) - y;
     if (w <= 0 || h <= 0) return;
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(x, y, w, h);
     // The largest coverage of any piece, at each pixel.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.target);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.blendEquation(gl.MAX);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ruled ? null : this.target);
+    if (!ruled) gl.clear(gl.COLOR_BUFFER_BIT);
+    if (ruled) {
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    } else gl.blendEquation(gl.MAX);
     const brush = (program: WebGLProgram, array: WebGLVertexArrayObject, buffer: WebGLBuffer, data: Float32Array): void => {
       gl.useProgram(program);
       gl.bindVertexArray(array);
@@ -490,6 +556,11 @@ export class CurveLayer implements PathSink {
     if (count) {
       brush(this.piece, this.pieceArray, this.buffer, this.pieces.subarray(0, this.used));
       gl.uniform4f(this.at(this.piece, 'dash'), (dash?.[0] ?? 0) * k, (dash?.[1] ?? 0) * k, (dash?.[2] ?? 0) * k, (dash?.[3] ?? 0) * k);
+      const [r, g, b] = channels(style.rgb);
+      gl.uniform4f(this.at(this.piece, 'ink'), r, g, b, ruled ? style.coreAlpha * alpha : 0);
+      gl.uniform3f(this.at(this.piece, 'rim'), this.rim[0] * k, this.rim[1] * k, this.rim[2] * k);
+      gl.uniform3f(this.at(this.piece, 'origin'), this.origin[0] * k, this.origin[1] * k, this.origin[2] * k);
+      gl.uniform2fv(this.at(this.piece, 'waves'), this.waves);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
     }
     if (arcs) {
@@ -497,7 +568,7 @@ export class CurveLayer implements PathSink {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * (ARC_STEPS + 1), arcs);
     }
     this.uploaded = true;
-    this.layDown(style, alpha);
+    if (!ruled) this.layDown(style, alpha);
     gl.disable(gl.SCISSOR_TEST);
   }
 
@@ -519,9 +590,12 @@ export class CurveLayer implements PathSink {
   // --- The copies of a kaleidoscope ---
 
   private painter: CopyPainter | null | undefined;
+  private painterReady: (() => CopyPainter | null) | undefined;
+  /** Has the graphics card make the programs for the copies, which takes it a while, before they are needed. */
+  prepareCopies(): void { this.painterReady ??= CopyPainter.make(this.gl); }
   /** Takes the copies of this frame; false where the graphics card cannot draw them. */
   beginCopies(now: Kaleidoscope, cx: number, cy: number, scale: number): boolean {
-    this.painter ??= CopyPainter.make(this.gl);
+    if (this.painter === undefined) { this.prepareCopies(); this.painter = this.painterReady!(); }
     this.painter?.begin(now, cx, cy, scale, this.dpr);
     return !!this.painter;
   }
@@ -596,15 +670,9 @@ export class CurveLayer implements PathSink {
     for (let i = 0; i < 4; i++) out[o++] = (dash?.[i] ?? 0) * k;
   }
 
-  /** Draws the lines stroked so far, each by itself, on a layer that is still empty: where two cross, the stronger counts, not both. */
-  rule(): void {
-    this.drawLone(this.gl.MAX);
-  }
-
-  private drawLone(blend: number = this.gl.FUNC_ADD): void {
+  private drawLone(): void {
     if (!this.loneCount) return;
     this.over(this.loneProgram, this.loneArray, this.loneBuffer, this.lone.subarray(0, this.loneCount * LONE_FLOATS));
-    this.gl.blendEquation(blend);
     this.gl.drawArraysInstanced(this.gl.TRIANGLE_STRIP, 0, 2 * (ARC_STEPS + 1), this.loneCount);
     this.loneCount = 0;
   }
@@ -667,6 +735,19 @@ export class CurveLayer implements PathSink {
     this.gl.uniform1f(this.at(this.dotProgram, 'dpr'), this.dpr);
     this.gl.drawArraysInstanced(this.gl.TRIANGLE_STRIP, 0, 4, this.dotCount);
     this.dotCount = 0;
+  }
+
+  /** Takes away `part` of what is on the layer inside a ring, given as x, y, x, y…, whose every place its first one sees. */
+  erase(ring: readonly number[], part: number): void {
+    const { gl, dpr, canvas: { width, height } } = this, corners = Float32Array.from(ring, (v, i) => (i % 2 ? 1 - v * dpr / height * 2 : v * dpr / width * 2 - 1));
+    this.onto();
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(this.veil);
+    gl.bindVertexArray(this.veilArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.veilBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STREAM_DRAW);
+    gl.uniform1f(this.at(this.veil, 'part'), part);
+    gl.drawArrays(gl.TRIANGLE_FAN, 0, corners.length / 2);
   }
 
   /** Draws whatever is still waiting. */

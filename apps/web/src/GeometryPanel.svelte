@@ -7,12 +7,13 @@
 
 <script lang="ts">
   import { slide } from 'svelte/transition';
-  import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
+  import { beside, CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import GeometryList from './GeometryList.svelte';
   import Outline from './Outline.svelte';
   import Slider from './Slider.svelte';
   import MathText from './lib/MathText.svelte';
-  import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
+  import { scrolls } from './lib/scroll';
+  import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, movesPoints, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, DomainKind, FlowKind, PnmEngine, PolyhedronKind } from './lib/types';
 
@@ -84,7 +85,10 @@
   export let refresh: (sliding?: boolean) => void;
   export let redraw: () => void;
   export let kick: () => void;
-  export let glideTo: (target: CanvasView) => void;
+  /** Which model the plane is drawn in; a half plane is closed into the disk before it is bent flat. */
+  export let model: string;
+  export let closeHalfPlane: () => number;
+  export let glideTo: (target: CanvasView, ms?: number) => void;
   export let crossfade: () => void;
   export let bend: (k: number, asElliptic?: boolean, remove?: boolean) => void;
   export let steer: (k1: number, k2: number) => void;
@@ -96,7 +100,7 @@
   export let settleBend: () => void;
   export let clearBlocked: () => void;
   export let toggleBend: () => void;
-  export let dockFoot: () => number;
+  export let clearing: () => { top: number; bottom: number; right: number };
 
   // --- The curvature slider ---
   /** The names under the K slider: in a Cayley–Klein plane, those of the three cells of the row it is in. */
@@ -135,11 +139,12 @@
     bendFrame = requestAnimationFrame(step);
   }
 
-  /** The camera for a named curvature: the whole plane comes into view, and the flat one comes back as it was. */
-  function frameBend(target: number): void {
+  /** The camera for a named curvature, there in `ms`: the whole plane comes into view, and the flat one comes back as it was. */
+  function frameBend(target: number, ms = 0): void {
     const near = (a: CanvasView, b: CanvasView) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.zoom - b.zoom) < .002;
     if (target === 0) {
-      if (flatView && near(viewTarget ?? view, flatView.framed)) glideTo(flatView.was);
+      // Some models draw the plane twice as large as it is once it is flat.
+      if (flatView && near(viewTarget ?? view, flatView.framed)) glideTo({ ...flatView.was, zoom: flatView.was.zoom / (movesPoints(model) ? 2 : 1) }, ms);
       flatView = null;
       return;
     }
@@ -152,13 +157,14 @@
     const now = viewTarget ?? view;
     const size = radius * WORLD_SCALE * now.zoom;
     // On a phone the panel can reach over it: it then stands between the tools and the panel.
-    const head = dockFoot(), foot = document.getElementById('bend-panel')?.offsetTop ?? rect.height, over = foot < .7 * rect.height;
+    const { top: head, bottom: foot, right } = clearing(), over = foot < .7 * rect.height || right < rect.width;
     if (!over && size <= .43 * room && size >= .2 * room) return;
-    const framed = { x: 0, y: over ? (head + foot - rect.height) / 2 : 0, zoom: (over ? Math.max(.2 * room, Math.min(.4 * room, (foot - head) / 2 - 14)) : .4 * room) / (WORLD_SCALE * radius) };
+    const framed = { x: (right - rect.width) / 2, y: over ? (head + foot - rect.height) / 2 : 0, zoom: (over ? Math.max(.2 * room, Math.min(.4 * room, (foot - head) / 2 - 14)) : .4 * room) / (WORLD_SCALE * radius) };
     flatView = { was: flatView?.was ?? now, framed };
-    glideTo(framed);
+    glideTo(framed, ms);
   }
 
+  const BEND_MS = 900;
   /** Bends the plane smoothly to a named curvature, deleting what stands in the way when `remove`. */
   function bendTo(target: number, remove = false): void {
     const kept = flatView;
@@ -166,15 +172,16 @@
     flatView = kept;
     const from = documentK;
     if (from === target && !remove) return;
-    const started = performance.now();
+    const started = performance.now() + (Math.sign(target) === Math.sign(from) ? 0 : closeHalfPlane());
     let framed = false;
     bendGoal = target;
     bendNamed = true;
     const step = (now: number): void => {
-      const t = Math.max(0, Math.min(1, (now - started) / 900));
+      if (now < started) { bendFrame = requestAnimationFrame(step); return; }
+      const t = Math.min(1, (now - started) / BEND_MS);
       bend(t < 1 ? from + (target - from) * eased(t) : target, elliptic, remove);
       // The size of the boundary is known once the plane is curved.
-      if (!framed && (target === 0 || documentK !== 0)) { framed = true; frameBend(target); }
+      if (!framed && (target === 0 || documentK !== 0)) { framed = true; frameBend(target, BEND_MS * (1 - t)); }
       if (blocked || !bendable) { stoppedShort(target); return; }
       if (t < 1) bendFrame = requestAnimationFrame(step);
       else stopBend();
@@ -562,14 +569,15 @@
   /** Lets the picker be as high as there is room for between the button and the toolbar, over which it only goes where that is little, and
    * keeps both its sides on the screen. */
   function rises(node: HTMLElement) {
-    const foot = node.offsetParent as HTMLElement;
     const measure = (): void => {
-      const { top, left, width } = foot.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
+      // On a phone it stands in the panel, elsewhere in its button.
+      const { top, left, width } = node.offsetParent!.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
       node.style.setProperty('--room', `${clear >= 380 ? clear : top - 22}px`);
       node.style.setProperty('--aside', `${Math.max(half + 12, Math.min(window.innerWidth - half - 12, middle)) - middle}px`);
     };
     const sizes = new ResizeObserver(measure);
-    sizes.observe(foot);
+    // The panel glides to its new width, and its button with it.
+    sizes.observe(node.closest('.bend-panel')!);
     sizes.observe(document.documentElement);
     measure();
     return { destroy: () => sizes.disconnect() };
@@ -770,7 +778,7 @@
 <svelte:window onpointerdowncapture={settleShape} onkeydowncapture={settleShape} />
 
 {#if bendShown}
-  <div id="bend-panel" bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space || proj || !!prime} class:nine={ofNine(family) && !symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  <div id="bend-panel" use:scrolls bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space || proj || !!prime} class:nine={ofNine(family)} class:alone={!!symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
     {#if blocked}
       <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
         <p>No meaning there: {blocked.names}</p>
@@ -968,18 +976,22 @@
       <div class="k-slider">
         {#if symmetry && repeats}
           {@const shown = orders ?? [symmetry.p, symmetry.q]}
-          <div class="order-row" in:glide={{ y: 0, duration: 260 }}>
-            {#each ['p', 'q'] as name, i (name)}
-              <label><MathText text={`$${name} = ${shown[i]}$`} /><Slider min={3} max={12} value={shown[i]} label={i ? 'q: how many meet at each corner' : 'p: the sides of the polygons'} put={(to) => void setOrders(i ? shown[0] : to, i ? to : shown[1])} /></label>
-            {/each}
-          </div>
-          <div class="bend-marks" in:glide={{ y: 0, duration: 260 }}>
-            <button onclick={() => void setOrders(7, 3)}>{'{7, 3}'} hyperbolic</button>
-            <button onclick={() => void setOrders(4, 4)}>{'{4, 4}'} flat</button>
-            <button onclick={() => void setOrders(5, 3)}>{'{5, 3}'} ball</button>
+          <div class="k-face" in:glide={{ y: 0, duration: 320 }} out:glide={{ y: 0, duration: 120 }}>
+            <div class="order-row">
+              {#each ['p', 'q'] as name, i (name)}
+                <label><MathText text={`$${name} = ${shown[i]}$`} /><Slider min={3} max={12} value={shown[i]} label={i ? 'q: how many meet at each corner' : 'p: the sides of the polygons'} put={(to) => void setOrders(i ? shown[0] : to, i ? to : shown[1])} /></label>
+              {/each}
+            </div>
+            <div class="bend-marks">
+              <button onclick={() => void setOrders(7, 3)}>{'{7, 3}'} hyperbolic</button>
+              <button onclick={() => void setOrders(4, 4)}>{'{4, 4}'} flat</button>
+              <button onclick={() => void setOrders(5, 3)}>{'{5, 3}'} ball</button>
+            </div>
           </div>
         {:else}
-          <Slider min={-1} max={1} step={0.01} from={0} value={bendGoal !== null && !bendNamed ? bendGoal : documentK} label="Curvature K" begin={beginBend} put={(to) => easeBend(snapK(to))} marks={kMarks.map((name, index) => ({ at: index - 1, text: ['−1', '0', '+1'][index], name, pick: () => bendTo(index - 1) }))} />
+          <div class="k-face" in:glide={{ y: 0, duration: 320 }} out:glide={{ y: 0, duration: 120 }}>
+            <Slider min={-1} max={1} step={0.01} from={0} value={bendGoal !== null && !bendNamed ? bendGoal : documentK} label="Curvature K" begin={beginBend} put={(to) => easeBend(snapK(to))} marks={kMarks.map((name, index) => ({ at: index - 1, text: ['−1', '0', '+1'][index], name, pick: () => bendTo(index - 1) }))} />
+          </div>
         {/if}
       </div>
       {#if repeats}
@@ -987,7 +999,7 @@
       {/if}
     </div>
     {#if ofNine(family) && !symmetry}
-      <div class="time-row" transition:slide={{ duration: 320 }}>
+      <div class="time-row" transition:beside>
         <div class="time-slider">
           <span class="time-name">Time <b>{formatK(Number(documentT.toFixed(2)))}</b></span>
           <Slider min={-1} max={1} step={0.01} from={0} value={timeGoal !== null && !timeNamed ? timeGoal : documentT} label="Time: the kind of angle, from a Lorentz boost (−1) through a Galilean shear (0) to a turn (+1)" begin={beginTime} put={easeTime} marks={[

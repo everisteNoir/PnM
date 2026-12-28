@@ -1,4 +1,5 @@
-import { cubicOut } from 'svelte/easing';
+import { cubicInOut, cubicOut } from 'svelte/easing';
+import { slide } from 'svelte/transition';
 
 interface GlideOptions { y?: number; from?: number; duration?: number; }
 
@@ -30,6 +31,18 @@ export function unfold(node: Element, { duration = 320, gap = 0 }: { duration?: 
     duration,
     easing: cubicOut,
     css: (t: number, u: number) => `width:${t * width}px;padding-inline:${t * left}px ${t * right}px;margin-right:${-u * gap}px;min-width:0;opacity:${t};scale:${.5 + .5 * t};${t < 1 ? 'overflow:clip;' : ''}`,
+  };
+}
+
+/** Opens or closes the second half of a panel whose halves stand side by side: the first one gets its room, and it is seen only
+ * while there is enough of it. Where they stand one above the other it slides. */
+export function beside(node: Element) {
+  if (getComputedStyle(node.parentElement!).display !== 'flex') return slide(node, { duration: 320 });
+  const style = getComputedStyle(node), [margin, padding] = [parseFloat(style.marginLeft), parseFloat(style.paddingLeft)];
+  return {
+    duration: 420,
+    easing: cubicInOut,
+    css: (t: number) => `flex-basis:calc(${t} * (50% - ${margin}px));margin-left:${t * margin}px;padding-left:${t * padding}px;border-left-width:${t}px;opacity:${Math.max(0, 2 * t - 1)};`,
   };
 }
 

@@ -47,22 +47,19 @@ button:disabled { cursor: default; }
 .range input:focus-visible ~ .range-thumb::after { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 @property --at { syntax: '<number>'; inherits: true; initial-value: 0; }
 .range.travels { transition: --at .22s var(--ease); }
-/* The marks under a slider: each has a tick where the thumb stops, its number right under that, and its name beside the number. */
+/* The marks under a slider: each has a tick where the thumb stops, its number right under that, and its name under the number. */
 .stops { position: relative; height: 19px; margin-top: -4px; }
-.stops button { position: absolute; top: 0; left: calc(8px + var(--stop) * (100% - 16px)); display: flex; align-items: baseline; height: 100%; padding: 5px 0 0; white-space: nowrap; transition: left .3s var(--ease), color .2s; }
-.stops button::before { content: ''; position: absolute; left: -.5px; top: 0; width: 1px; height: 4px; background: var(--line-strong); transition: background .2s, height .2s var(--ease); }
+.stops.named { height: 31px; }
+.stops button { position: absolute; top: 0; left: calc(8px + var(--stop) * (100% - 16px)); translate: -50% 0; display: flex; flex-direction: column; align-items: center; height: 100%; padding: 5px 0 0; line-height: 13px; white-space: nowrap; transition: left .3s var(--ease), color .2s; }
+.stops button::before { content: ''; position: absolute; left: calc(50% - .5px); top: 0; width: 1px; height: 4px; background: var(--line-strong); transition: background .2s, height .2s var(--ease); }
 .stops button.current { color: var(--text); }
 .stops button.current::before, .stops button:hover::before { height: 5px; background: var(--accent); }
-.stops b { display: flex; justify-content: center; width: 0; font-weight: inherit; font-variant-numeric: tabular-nums; }
-.stops span { margin-left: calc(var(--digits) * .5ch + .45em); }
-/* At either end a number that is wider than the thumb goes on inwards, and so does the name. */
-.stops .first { left: 0; }
-.stops .last { left: auto; right: 0; flex-direction: row-reverse; }
+.stops b { min-width: 16px; text-align: center; font-weight: inherit; font-variant-numeric: tabular-nums; }
+/* The words at the ends keep inside the rail; their numbers stay under the marks. */
+.stops .first { left: 0; translate: none; align-items: flex-start; }
+.stops .last { left: auto; right: 0; translate: none; align-items: flex-end; }
 .stops .first::before { left: 7.5px; }
 .stops .last::before { left: auto; right: 7.5px; }
-.stops .first b, .stops .last b { width: auto; min-width: 16px; }
-.stops .first span { margin-left: .3em; }
-.stops .last span { margin: 0 .3em 0 0; }
 .scrolls { scrollbar-width: none; }
 .scrolls::-webkit-scrollbar { display: none; }
 .scroll-rail { position: sticky; top: 0; z-index: 4; flex: none; height: var(--pad-top); margin: calc(-1 * var(--pad-top)) 0 calc(-1 * var(--gap)); pointer-events: none; visibility: hidden; }
@@ -389,7 +386,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .swatch-custom { width: 24px; height: 22px; padding: 0; border: 1px solid rgba(255,255,255,.3); border-radius: 6px; background: none; cursor: pointer; }
 
 /* Presentation timeline */
-.present { position: fixed; right: 16px; bottom: max(76px, var(--bend-room, 0px)); transition: right .32s var(--ease), bottom .32s var(--ease); width: min(420px, calc(100vw - 32px)); max-height: 46vh; overflow: auto; padding: 10px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 6; }
+.present { position: fixed; right: 16px; bottom: max(76px, var(--bend-room, 0px)); transition: right .32s var(--ease), bottom .32s var(--ease); width: min(420px, calc(100vw - 32px)); max-height: min(46vh, calc(100dvh - max(76px, var(--bend-room, 0px)) - 166px)); overflow: auto; padding: 10px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 6; }
 .present header { display: flex; align-items: center; gap: 8px; }
 .present .steps { display: flex; flex-wrap: wrap; gap: 6px; }
 .present .param-step { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; }
@@ -504,7 +501,7 @@ html, body { touch-action: manipulation; }
 @media (pointer: coarse) {
   .dock-button { width: 46px; height: 46px; }
   .zoom-pill { height: 48px; }
-  .zoom-pill button { width: 40px; height: 40px; }
+  .zoom-pill button { width: clamp(31px, (100vw - 101px) / 7, 40px); height: 40px; }
   .flyout-item { min-height: 46px; }
   .glass-button { width: 44px; height: 44px; }
   .hint3d { max-width: calc(100% - 700px); }
@@ -707,15 +704,22 @@ button:focus-visible { outline-color: var(--accent); }
 /* Beside the slider: the switch of the kaleidoscope, whose two numbers take the slider's place. */
 .bend-panel.roomy { width: min(400px, calc(100vw - 32px)); }
 /* The K slider and the Time slider side by side, as low as the first alone; on a phone one above the other. */
-@media (min-width: 700px) {
-  .bend-panel { transition: width .32s var(--ease), bottom .32s var(--ease); }
+@media (min-width: 700px) and (min-height: 521px) {
+  /* The second half comes and goes in the same time and manner (`beside` in motion.ts). */
+  .bend-panel { --half: .42s cubic-bezier(.65, 0, .35, 1); transition: width var(--half), bottom .32s var(--ease); }
   .bend-panel.nine { width: min(700px, calc(100vw - 32px)); }
-  .nine .sliders { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .nine .bend-head { justify-content: flex-start; margin-right: calc(50% + 14px); }
+  .bend-panel.nine.alone { width: min(400px, calc(100vw - 32px)); }
+  .nine .sliders { display: flex; }
+  /* As high with the numbers of the kaleidoscope as with the K slider, also while there is little room for them. */
+  .nine .k-row { flex: 1; min-width: 0; min-height: 51px; }
+  .nine .k-face .bend-marks { flex-wrap: nowrap; }
+  .nine .bend-head { justify-content: flex-start; margin-right: calc(50% + 14px); transition: margin-right var(--half); }
+  .nine.alone .bend-head { margin-right: 28px; }
   .nine .bend-fold { position: absolute; right: 8px; top: 6px; z-index: 1; }
   /* Its name stands beside the head of the panel. */
-  .nine .time-row { border: 0; border-left: 1px solid var(--line); margin: -20px 0 0 14px; padding: 0 0 0 14px; }
-  .nine .time-slider { height: 100%; padding: 0; gap: 4px; justify-content: flex-end; }
+  .nine .time-row { flex: 0 0 calc(50% - 14px); min-width: 0; overflow-x: clip; border: 0; border-left: 1px solid var(--line); margin: -20px 0 0 14px; padding: 0 0 0 14px; }
+  /* As wide as its words need, also while its half closes over it. */
+  .nine .time-slider { height: 100%; min-width: 200px; padding: 0; gap: 4px; justify-content: flex-end; }
 }
 /* Between the view controls and the guide, where those leave it room. */
 @media (min-width: 1161px) { .bend-panel.nine { width: min(700px, calc(100vw - 662px)); } }
@@ -724,7 +728,9 @@ button:focus-visible { outline-color: var(--accent); }
 /* As high as the switch beside the slider, also where that is not shown. */
 .k-row { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .k-slider .bend-marks button { white-space: nowrap; }
-.k-slider { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The K slider and the numbers of the kaleidoscope lie over each other while one gives way to the other. */
+.k-slider { flex: 1; display: grid; align-items: center; min-width: 0; }
+.k-face { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .order-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .order-row label { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
 .order-row.edges { grid-template-columns: repeat(3, 1fr); }
@@ -761,6 +767,7 @@ button:focus-visible { outline-color: var(--accent); }
 .curv-group { margin: 2px 10px 4px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .bend-marks { display: flex; justify-content: space-between; }
 .bend-marks button { font-size: 10.5px; color: var(--muted); }
+.bend-marks:not(.stops) { flex-wrap: wrap; }
 .bend-marks:not(.stops) button { padding: 2px 4px; }
 .bend-marks button:hover { color: #fff; }
 /* A normed plane with a fixed unit circle, and the domains of a Hilbert geometry. */
@@ -777,8 +784,6 @@ button:focus-visible { outline-color: var(--accent); }
 .outlines { display: grid; gap: 3px; }
 .wheel-row.low .outlines { display: flex; }
 .outlines button { font-size: 11px; color: var(--muted); padding: 4px 10px; border-radius: 6px; text-align: left; transition: color .18s, background .18s; }
-/* On a phone held sideways the panel has to fit between the tools and the view controls. */
-@media (max-height: 520px) { .outline { width: 119px !important; height: 80px !important; } .outlines { grid-template-columns: 1fr 1fr; } }
 .outlines button:hover { color: #fff; }
 .outlines button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
 /* The panel folded: one pill where it stands, which keeps showing K while the plane bends. */
@@ -843,7 +848,7 @@ html[data-theme='manim'] .geo-light { box-shadow: inset 0 0 0 1px rgba(var(--acc
   /* This one looks as slim as it is with a mouse; the room it takes a finger from is the same. */
   .plane-pick { position: relative; min-height: 30px; }
   .plane-pick::after { content: ''; position: absolute; inset: -8px -3px; }
-  .stops { height: 44px; margin-bottom: -6px; }
+  .stops, .stops.named { height: 44px; margin-bottom: -6px; }
   .range { height: 28px; }
   .range input { inset: -8px 0 auto; height: 44px; }
   .range:has(+ .stops) input { inset: -4px 0 auto; }
@@ -858,22 +863,74 @@ html[data-theme='manim'] .geo-light { box-shadow: inset 0 0 0 1px rgba(var(--acc
 @media (max-width: 1289px) and (pointer: coarse) { :root { --bend-bottom: 78px; } }
 @media (max-width: 1080px) { .hint3d { max-width: calc(100% - 32px); bottom: var(--above-bend, 80px); } }
 /* On a phone the header of the panel can be wider than the screen. */
+@media (max-width: 340px) { .hint { font-size: 10.5px; line-height: 1.2; } .dock .dock-button { width: 40px; } .hud { gap: 4px; } .hud-right:has(.view-toggle) { gap: 2px; } .hud-right:has(.view-toggle) .glass-button:not(.view-toggle) { width: 31px; } .hud-right .glass-button.view-toggle { padding: 0 3px; font-size: 10px; } }
 @media (max-width: 440px) { .bend-head { flex-wrap: wrap; gap: 4px 8px; } .plane-pick small { display: none; } }
+/* On the smallest phones the panel ends under the tools and scrolls, and the words of the 3D view stand below it, where those of the plane do. */
+@media (max-width: 340px) and (min-height: 521px) {
+  .bend-head { gap: 4px; }
+  .bend-panel { max-height: calc(100dvh - var(--bend-bottom) - 176px); padding-inline: 10px; }
+  .bend-panel:not(:has(.ck-menu)) { overflow: hidden auto; overscroll-behavior: contain; }
+  .plane-pick { padding-inline: 7px; }
+  .bend-panel > * { flex: none; }
+  .outline { width: 178px !important; height: 120px !important; }
+  .bending .hint3d { left: 12px; right: 58px; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 52px); width: fit-content; max-width: none; margin: 0 auto; padding: 3px 8px; font-size: 10.5px; line-height: 1.25; transform: none; }
+}
 /* The words at the bottom stop short of the button of the guide. */
 @media (max-width: 640px) {
   .guide-button ~ .hint { padding: 0 58px 0 12px; }
-  body:has(.guide-button) .app-shell:not(.bending) .hint3d { left: 12px; right: 58px; width: fit-content; max-width: none; margin: 0 auto; transform: none; }
+  body:has(.guide-button) .app-shell:not(.bending, .low) .hint3d { left: 12px; right: 58px; width: fit-content; max-width: none; margin: 0 auto; transform: none; }
 }
-/* A phone on its side: the geometries lie over the panel they belong to. */
-@media (min-width: 761px) and (max-height: 520px) { .app-shell { --bend-bottom: 68px; } .ck-menu.menu { bottom: calc(10px - var(--bend-bottom)); height: min(calc(100dvh - 20px), 408px); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
 /* The sliders of the drawing stand under it there. */
-@media (max-width: 760px) { .app-shell { --bend-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px + var(--pm-h, 0px)); } .bending .params { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px); } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); bottom: calc(10px - var(--bend-bottom)); height: min(calc(100dvh - 76px), 620px); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; } .ck-menu.lone { height: auto; max-height: min(calc(100dvh - 76px), 620px); grid-template-rows: minmax(0, 1fr); } .ck-menu .ck-cell { min-height: 46px; gap: 2px; } .ck-menu .ck-cell svg { width: 22px; height: 22px; } .geo-list { border-left: 0; margin-left: -10px; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
+@media (max-width: 760px) { .app-shell { --bend-bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px + var(--pm-h, 0px)); } .bending .params { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px); } .ck-menu.menu { width: min(360px, calc(100vw - 24px)); bottom: calc(10px - var(--bend-bottom)); height: auto; max-height: min(calc(100dvh - 76px), 620px); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; } .ck-menu.lone { grid-template-rows: minmax(0, 1fr); } .ck-menu .ck-cell { min-height: 46px; gap: 2px; } .ck-menu .ck-cell svg { width: 22px; height: 22px; } .geo-list { border-left: 0; margin-left: -10px; border-top: 1px solid var(--line); } .bend-head .plane-wrap:has(.ck-menu) { position: static; } }
 @media (max-width: 760px) {
   .curv-toggle { width: 44px; padding: 0; justify-content: center; }
   .curv-toggle span { display: none; }
   .curv-wrap { position: static; }
   .curv-menu { position: fixed; top: calc(max(10px, env(safe-area-inset-top)) + 54px); right: 10px; left: auto; width: min(288px, calc(100vw - 20px)); }
 }
+
+/* ---- A window as low as a phone held sideways ----
+   What stands at the bottom elsewhere stands at the right, below the tools, and the figure has the room beside it.
+   `--taken` is how much of the right that is. */
+.app-shell.low { --side: min(340px, calc(100vw - 318px)); --taken: 0px; --tools: 126px; --bend-bottom: 12px; --foot: 12px; --fd-bottom: 64px; }
+.app-shell.low.bending { --taken: calc(var(--side) + 12px); }
+.app-shell.low.presenting { --taken: min(432px, calc(100vw - 306px)); }
+.app-shell.low:has(.guide-open) { --taken: min(392px, calc(100vw - 306px)); }
+.app-shell.low.inspecting { --taken: min(302px, calc(100vw - 306px)); }
+.low .dock { top: 64px; }
+.low .dock-button { max-width: calc((100vw - 34px) / 13); }
+.low .zoom-pill { bottom: 12px; }
+.low .bend-panel, .low .bend-panel.nine { left: auto; right: 12px; translate: none; width: var(--side); max-height: calc(100dvh - var(--tools) - 12px); }
+.low .bend-panel:not(:has(.ck-menu)) { overflow: hidden auto; overscroll-behavior: contain; }
+.low .bend-panel > * { flex: none; }
+.low .outline { width: 162px !important; height: 109px !important; }
+.low .bend-head { flex-wrap: wrap; row-gap: 4px; }
+.low .bend-head .plane-wrap:has(.ck-menu) { position: static; }
+.low .ck-menu.menu { left: auto; right: 0; bottom: 0; translate: none; width: min(640px, calc(100vw - 24px)); height: min(calc(100dvh - 24px), 408px); grid-template-columns: minmax(0, 1fr) min(258px, 46%); grid-template-rows: minmax(0, 1fr); }
+.low .ck-menu.lone { width: 286px; height: auto; max-height: calc(100dvh - 24px); grid-template-columns: minmax(0, 1fr); }
+.low .geo-list { border-top: 0; border-left: 1px solid var(--line); margin-left: 0; }
+@media (max-width: 760px) {
+  .low .ck-menu.menu { width: min(360px, calc(100vw - 24px)); height: auto; max-height: min(calc(100dvh - 76px), 620px); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); row-gap: 6px; }
+  .low .geo-list { border-left: 0; margin-left: -10px; border-top: 1px solid var(--line); }
+}
+.low .hint { top: var(--tools); bottom: auto; right: var(--taken); max-width: none; padding: 0 12px; line-height: 1.35; transition: right .32s var(--ease), opacity .25s; }
+@media (max-width: 640px) { .low .hint { font-size: 10.5px; line-height: 1.2; } }
+.low:has(.reference) .hint, .low.presenting.inspecting :is(.hint, .caption) { opacity: 0; }
+.app-shell.low .hint3d { left: 64px; right: calc(var(--taken) + 12px); bottom: 64px; width: fit-content; max-width: none; margin: 0 auto; transform: none; }
+.low .caption { top: calc(var(--tools) + 8px); bottom: auto; left: calc((100vw - var(--taken)) / 2); max-width: calc(100vw - var(--taken) - 24px); }
+.app-shell.low .guide-button { left: 12px; right: auto; bottom: 64px; transition: opacity .25s, visibility .25s; }
+.app-shell.low.presenting.inspecting .guide-button { opacity: 0; visibility: hidden; }
+.app-shell.low .guide { left: auto; right: 12px; bottom: 12px; width: calc(var(--taken) - 12px); max-height: calc(100% - var(--tools) - 12px); overflow: hidden auto; scrollbar-width: none; background: var(--glass-solid); }
+.app-shell.low .guide > * { flex: none; }
+.low .inspector { top: var(--tools); left: auto; right: 12px; bottom: 12px; width: calc(var(--taken) - 12px); height: auto; border-radius: 20px; background: var(--glass-solid); }
+.low .present { right: 12px; bottom: 12px; width: calc(var(--taken) - 12px); max-height: calc(100dvh - var(--tools) - 12px); background: var(--glass-solid); }
+.low.inspecting .present { right: calc(var(--taken) + 12px); bottom: 64px; width: min(420px, calc(100vw - var(--taken) - 24px)); max-height: calc(100dvh - var(--tools) - 64px - var(--pm-h)); }
+.app-shell.low .params { left: 64px; right: auto; bottom: 64px; width: min(230px, calc(100vw - 378px)); max-height: calc(100dvh - var(--tools) - 100px); }
+.app-shell.low.presenting.inspecting .params { left: auto; right: calc(var(--taken) + 12px); bottom: calc(64px + var(--present-h)); width: min(420px, calc(100vw - var(--taken) - 24px)); }
+.app-shell.low:has(.function-dock) .params { left: auto; right: 12px; bottom: 12px; width: min(300px, calc(100vw - 340px)); }
+.low .function-dock { left: 12px; right: auto; width: min(300px, calc(100vw - 318px)); max-height: calc(100dvh - var(--tools) - 100px); }
+/* Two fingers or the wheel zoom as well: on the smallest the view controls leave the panel its room. */
+@media (max-width: 760px) { .low .zoom-pill [aria-label="Zoom out"], .low .zoom-pill [aria-label="Zoom in"] { display: none; } .low .plane-pick small { display: none; } .low .bend-head { gap: 8px; } }
 
 /* ---- Context menu and command palette ---- */
 .context-menu { position: fixed; z-index: 60; min-width: 208px; padding: 6px; display: flex; flex-direction: column; gap: 2px; border-radius: 14px; background: var(--glass-solid); border: 1px solid var(--line-strong); }

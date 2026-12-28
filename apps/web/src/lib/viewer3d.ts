@@ -623,7 +623,7 @@ export class Viewer3D {
     const lit = (id: number) => id > 0 && (id === this.selected || id === this.hover || this.marked.has(id));
     const manim = isManim(), light = glow(), c = this.pc, fade = this.veil ?? this.horizon;
     return layer.drawSpace(sets, {
-      turn: [c.sy, c.cy, c.sp, c.cp], view: [c.width / 2, c.middle, c.unit, c.perspective ? c.distance : 0],
+      turn: [c.sy, c.cy, c.sp, c.cp], view: [c.centre, c.middle, c.unit, c.perspective ? c.distance : 0],
       fade: fade ? [fade.from, fade.to, this.veil ? 1 : 2] : [0, 0, 0], front: this.sheet && this.front.columns ? this.front : null, sphere: this.globe, behind: .38,
     }, ({ id }) => ({
       rgb: manim && lit(id) ? MANIM_GOLD : hexToRgb(this.copyInk.get(id)) ?? (manim ? MANIM_INK : WHITE),
@@ -638,7 +638,7 @@ export class Viewer3D {
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'snug' | 'foot' | 'head' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'snug' | 'foot' | 'head' | 'aside' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -853,7 +853,7 @@ export class Viewer3D {
         const toward = c.distance + y1 * c.cp - z * c.sp;
         // Too near the eye is no place on the screen, like the gap between two lines.
         const unit = !c.perspective ? c.unit : toward < c.distance * 0.01 ? NaN : c.unit * c.distance / toward;
-        pts[k] = c.width / 2 + (x * c.cy + y * c.sy) * unit;
+        pts[k] = c.centre + (x * c.cy + y * c.sy) * unit;
         pts[k + 1] = c.middle - (y1 * c.sp + z * c.cp) * unit;
       }
       return { dim, pts };
@@ -950,9 +950,12 @@ export class Viewer3D {
   /** How much of the canvas a panel covers at the bottom, and the tools at the top while it does: the scene is shown in the middle of the rest. */
   foot = 0;
   head = 0;
+  /** The same at the right, where the panel stands in a low window. */
+  aside = 0;
   /** The parts of them that the scene has made room for so far. */
   private taken = 0;
   private above = 0;
+  private moved = 0;
   /** The scene size fitted now. */
   get fitted(): number { return this.extent; }
   /** The smallest scene size the view fits (the globe is a unit sphere and fills the window more than a room of solids). */
@@ -1029,7 +1032,7 @@ export class Viewer3D {
   ray(px: number, py: number): { eye: Vec3; look: Vec3 } {
     this.prepare();
     const c = this.pc;
-    const sx = (px - c.width / 2) / c.unit, sy = (c.middle - py) / c.unit;
+    const sx = (px - c.centre) / c.unit, sy = (c.middle - py) / c.unit;
     // View space is (across, depth, up); this is the inverse of `project`.
     const turn = (x: number, depth: number, up: number): Vec3 => {
       const y1 = depth * c.cp + up * c.sp;
@@ -1143,7 +1146,7 @@ export class Viewer3D {
   globeAt(px: number, py: number): Vec3 | null {
     this.prepare();
     const c = this.pc;
-    const sx = (px - c.width / 2) / c.unit, sy = (c.middle - py) / c.unit;
+    const sx = (px - c.centre) / c.unit, sy = (c.middle - py) / c.unit;
     // View space is (across, depth, up); the eye looks along +depth.
     const o = c.perspective ? { x: 0, y: -c.distance, z: 0 } : { x: sx, y: -c.distance, z: sy };
     const d = c.perspective ? { x: sx, y: c.distance, z: sy } : { x: 0, y: 1, z: 0 };
@@ -1161,7 +1164,7 @@ export class Viewer3D {
   rayAt(px: number, py: number): Float64Array {
     this.prepare();
     const c = this.pc;
-    const sx = (px - c.width / 2) / c.unit, sy = (c.middle - py) / c.unit;
+    const sx = (px - c.centre) / c.unit, sy = (c.middle - py) / c.unit;
     const o = c.perspective ? { x: 0, y: -c.distance, z: 0 } : { x: sx, y: -c.distance, z: sy };
     const d = c.perspective ? { x: sx, y: c.distance, z: sy } : { x: 0, y: 1, z: 0 };
     const world = (v: Vec3) => { const y1 = v.y * c.cp + v.z * c.sp; return [v.x * c.cy - y1 * c.sy, v.x * c.sy + y1 * c.cy, v.z * c.cp - v.y * c.sp]; };
@@ -1298,14 +1301,14 @@ export class Viewer3D {
   }
 
   /** Camera constants for one frame, so projecting thousands of points does no trig or layout reads. */
-  private pc = { width: 800, height: 600, middle: 300, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
+  private pc = { width: 800, height: 600, centre: 400, middle: 300, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
 
   private prepare(): void {
     const { width, height } = this.size();
-    const { yaw, pitch, zoom, perspective } = this.camera, free = height - this.taken;
+    const { yaw, pitch, zoom, perspective } = this.camera, free = height - this.taken, across = width - this.moved;
     this.pc = {
-      width, height, middle: (free + this.above) / 2, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
-      unit: (Math.min(width, free) * 0.42 / this.room) * zoom, distance: this.room * 3.2, perspective,
+      width, height, centre: across / 2, middle: (free + this.above) / 2, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
+      unit: (Math.min(across, free) * 0.42 / this.room) * zoom, distance: this.room * 3.2, perspective,
     };
   }
 
@@ -1466,7 +1469,7 @@ export class Viewer3D {
       if (toward < c.distance * 0.01) return null;
       k = c.distance / toward;
     }
-    return { x: c.width / 2 + x1 * c.unit * k, y: c.middle - up * c.unit * k, depth };
+    return { x: c.centre + x1 * c.unit * k, y: c.middle - up * c.unit * k, depth };
   }
 
   /** Distance in front of the camera (perspective) minus the nearest distance that is still drawn; linear in the point. */
@@ -1531,7 +1534,7 @@ export class Viewer3D {
    *  outside of all that is seen, so none reaches behind it. */
   private meshOf(faces: Float64Array, map?: (v: Vec3) => Vec3): Mesh & { whole: boolean } {
     const at = new Float64Array(4 * faces.length / 3), sizes: number[] = [], veil = this.veil;
-    const { sy, cy, sp, cp, unit, distance, perspective, width, middle } = this.pc;
+    const { sy, cy, sp, cp, unit, distance, perspective, centre, middle } = this.pc;
     let i = 0, whole = true;
     const tones: number[] | undefined = isManim() ? [] : undefined, out = tones && wayOut(faces);
     eachCorner(faces, (x, y, z) => {
@@ -1542,7 +1545,7 @@ export class Viewer3D {
       }
       if (map) ({ x, y, z } = map({ x, y, z }));
       const y1 = y * cy - x * sy, depth = y1 * cp - z * sp, k = perspective ? unit * distance / Math.max(distance + depth, distance * .01) : unit;
-      at[i++] = width / 2 + (x * cy + y * sy) * k;
+      at[i++] = centre + (x * cy + y * sy) * k;
       at[i++] = middle - (y1 * sp + z * cp) * k;
       at[i++] = depth;
       const seen = at[i++] = veil ? this.seen({ x, y, z }) : 1;
@@ -1681,7 +1684,7 @@ export class Viewer3D {
     if (skinned) this.normalsFor(items);
     // The ball of hyperbolic space looks the same from every side, as its light turns with the eye: its skin is kept
     // until the ball is shown in another size.
-    const skinOf = `${this.pc.width},${this.pc.height},${this.pc.middle},${this.pc.unit},${this.pc.distance},${this.pc.perspective}`;
+    const skinOf = `${this.pc.width},${this.pc.centre},${this.pc.height},${this.pc.middle},${this.pc.unit},${this.pc.distance},${this.pc.perspective}`;
     const firstSkin = skinned && this.bent ? items.find((item) => item.label === 'skin') : undefined;
     const keptSkin = firstSkin && this.ballSkin?.first === firstSkin && this.ballSkin.of === skinOf ? this.ballSkin.list : null;
     const meshT = this.meshStep(performance.now());
@@ -2115,10 +2118,11 @@ export class Viewer3D {
       this.camera.pitch = pitch + byPitch * p;
       if (p >= 1) this.turn = null;
     }
-    const room = Math.min(this.foot, height / 2) - this.taken, over = (this.foot && this.head) - this.above, settled = Math.abs(room) < .5 && Math.abs(over) < .5;
+    const room = Math.min(this.foot, height / 2) - this.taken, over = (this.foot && this.head) - this.above, right = this.aside - this.moved, settled = Math.abs(room) < .5 && Math.abs(over) < .5 && Math.abs(right) < .5;
     const follow = settled ? 1 : 1 - Math.exp(-Math.min(48, this.last ? now - this.last : 16) / 90);
     this.taken += room * follow;
     this.above += over * follow;
+    this.moved += right * follow;
     this.ringed = null;
     const passed = Math.min(48, this.last ? now - this.last : 16), gap = Math.log(this.extent / this.room);
     this.netP = Math.min(1, this.netP + passed / GRID_MS);
