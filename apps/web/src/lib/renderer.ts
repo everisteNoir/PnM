@@ -733,20 +733,10 @@ const MOVING_LEVELS = 2 * GRID_LEVELS;
 /** How long the pieces are that lines are cut into to be brighter in one place than in another. */
 const PIECE_PX = 26;
 /**
- * What the lines of a grid are traced with, `at` a strength of so many `MOVING_LEVELS`. On the layer they are one stroke that carries
- * every strength; on a Canvas 2D, where a stroke has one, they are sorted into a path for each.
+ * What the lines of a grid are traced with, `at` a strength of so many `MOVING_LEVELS`.
  */
-interface GridPen { at: (level: number) => PathSink; stroke: (ink: string, alpha: number) => void }
-function gridPen(on: CanvasRenderingContext2D | CurveLayer): GridPen {
-  if (on instanceof CurveLayer) {
-    // A crest is brighter than a full line, and 1 is the most that a piece can have.
-    const most = 1 + CREST;
-    on.beginPath();
-    return {
-      at: (level) => { on.strength = level / MOVING_LEVELS / most; return on; },
-      stroke: (ink, alpha) => on.stroke(plainStroke(ink, 1, alpha * most), 1, true),
-    };
-  }
+interface GridPen { at: (level: number) => Path2D; stroke: (ink: string, alpha: number) => void }
+function gridPen(on: CanvasRenderingContext2D): GridPen {
   const paths: (Path2D | undefined)[] = [];
   return {
     at: (level) => (paths[level] ??= new Path2D()),
@@ -760,27 +750,25 @@ function gridPen(on: CanvasRenderingContext2D | CurveLayer): GridPen {
   };
 }
 /** Strokes what a pen has traced of a grid, up to the sides of its surface or the rim of its plane. */
-function strokeGrid(on: CanvasRenderingContext2D | CurveLayer, pen: GridPen, grid: GridPicture, cx: number, cy: number, scale: number): void {
-  const context = on instanceof CurveLayer ? null : on;
-  context?.save();
+function strokeGrid(on: CanvasRenderingContext2D, pen: GridPen, grid: GridPicture, cx: number, cy: number, scale: number): void {
+  on.save();
   if (grid.glued) clipToDomain(on, grid.glued, cx, cy, scale);
   if (grid.bent) clipToRim(on, grid.bent, cx, cy, scale);
   pen.stroke(grid.ink, grid.alpha);
-  context?.restore();
+  on.restore();
 }
 /**
  * A grid that is on its way. In Space it goes out from the origin like a ripple with a soft edge and a brighter crest; in the
- * Manim look each line draws itself from its middle to both ends, those near the origin first. The layer lights the lines of the ripple
- * by itself; for a Canvas 2D they are cut into pieces.
+ * Manim look each line draws itself from its middle to both ends, those near the origin first. Short pieces keep its moving light consistent.
  */
-function drawMovingGrid(on: CanvasRenderingContext2D | CurveLayer, grid: GridPicture, fronts: Front[], near: number, far: number, width: number, height: number, cx: number, cy: number, scale: number): void {
+function drawMovingGrid(on: CanvasRenderingContext2D, grid: GridPicture, fronts: Front[], near: number, far: number, width: number, height: number, cx: number, cy: number, scale: number): void {
   // The square grid gives way to the polar one in the same manner as the plane takes on positive curvature, and back again.
   const mix = grid.bent?.polarMix ?? 0;
   if (grid.bent && mix > 0 && mix < 1) {
     for (const out of [true, false]) drawMovingGrid(on, { ...grid, bent: { ...grid.bent, polarMix: out ? 0 : 1 } }, [...fronts, { p: mix, out }], near, far, width, height, cx, cy, scale);
     return;
   }
-  const pen = gridPen(on), { at } = pen, layer = on instanceof CurveLayer ? on : null;
+  const pen = gridPen(on), { at } = pen;
   /** How far the edge of a wave has come, in pixels. */
   const reachOf = (p: number): number => near + easeInOut(p) * (far - near + CREST_END * FRONT_PX);
   /** Draws one line, `points` in pixels, that is `strength` strong once it has come. */
@@ -788,7 +776,7 @@ function drawMovingGrid(on: CanvasRenderingContext2D | CurveLayer, grid: GridPic
     const full = Math.max(0, Math.ceil(strength * GRID_LEVELS) * 2 - 1);
     if (!full || points.length < 4) return;
     // A line that runs far out is cut to the canvas first: it would fall into no end of pieces, or take too long to draw itself.
-    if ((grid.manim || !layer) && points.some((v) => Math.abs(v) > 6 * Math.max(width, height) + 200)) {
+    if (points.some((v) => Math.abs(v) > 6 * Math.max(width, height) + 200)) {
       const cut = clipToView(points, { x: -width / 2, y: height / 2, zoom: 1 / WORLD_SCALE }, width, height);
       let run: number[] = [];
       for (let i = 0; i < cut.length; i += 2) if (Number.isNaN(cut[i])) { lay(run, strength); run = []; } else run.push(cut[i], cut[i + 1]);
@@ -796,12 +784,6 @@ function drawMovingGrid(on: CanvasRenderingContext2D | CurveLayer, grid: GridPic
       return;
     }
     if (grid.manim) { create(points, full); return; }
-    if (layer) {
-      const line = at(full);
-      line.moveTo(points[0], points[1]);
-      for (let i = 2; i + 1 < points.length; i += 2) line.lineTo(points[i], points[i + 1]);
-      return;
-    }
     let last = 0, path: PathSink | null = null;
     for (let i = 2; i + 1 < points.length; i += 2) {
       const [ax, ay, bx, by] = [points[i - 2], points[i - 1], points[i], points[i + 1]], pieces = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / PIECE_PX));
@@ -860,7 +842,6 @@ function drawMovingGrid(on: CanvasRenderingContext2D | CurveLayer, grid: GridPic
       lay(points, strength);
     }
   };
-  if (!grid.manim) layer?.under(cx, cy, fronts.map(({ p, out }) => ({ reach: reachOf(p), out })));
   if (grid.light) {
     const { finer } = gridStep(scale);
     let points: number[] = [], strength = 1;
@@ -973,13 +954,13 @@ export function drawConstruction(
   if (gone) {
     // One grid takes the place of the other as a wave goes out from the origin; with none to come, the old one goes back there.
     const [near, far] = span(), stay = Math.min(gone.p, laid ? 1 : 1 - turned);
-    if (stay > 0) drawMovingGrid(ruled ?? below(), gone, [{ p: stay, out: false }, ...(laid ? [{ p: turned, out: true }] : [])], near, far, width, height, cx, cy, scale);
+    if (stay > 0) drawMovingGrid(below(), gone, [{ p: stay, out: false }, ...(laid ? [{ p: turned, out: true }] : [])], near, far, width, height, cx, cy, scale);
   }
   if (laid && (turned < 1 || gridP < 1 || (laid.bent && laid.bent.polarMix > 0 && laid.bent.polarMix < 1))) {
     const [near, far] = span();
-    drawMovingGrid(ruled ?? below(), laid, [{ p: Math.min(turned, gridP), out: false }], near, far, width, height, cx, cy, scale);
+    drawMovingGrid(below(), laid, [{ p: Math.min(turned, gridP), out: false }], near, far, width, height, cx, cy, scale);
   } else if (laid) {
-    const on = ruled ?? below(), pen = gridPen(on);
+    const on = below(), pen = gridPen(on);
     if (laid.light) {
       // Rays of light that ran side by side far away: the square grid they are without a hole.
       const { finer } = gridStep(scale), between = Math.round((isManim() ? .3 * Math.max(.4, finer) : finer) * MOVING_LEVELS);
@@ -1005,7 +986,7 @@ export function drawConstruction(
 
   if (gridP > 0.002 && distanceShape) {
     const ink = rgbOf({ color: (isManim() ? MANIM_TONES : TONES).circle }), full = (isManim() ? .5 : .3) * Math.min(1, gridP * 1.6);
-    const rings = (runs: ArrayLike<number>, alpha: number) => { const pen = gridPen(ruled ?? below()); traceRuns(pen, runs, cx, cy, scale); pen.stroke(ink, alpha); };
+    const rings = (runs: ArrayLike<number>, alpha: number) => { const pen = gridPen(below()); traceRuns(pen, runs, cx, cy, scale); pen.stroke(ink, alpha); };
     if (distanceShape.left > .002) rings(distanceShape.leaving, full * distanceShape.left);
     rings(distanceShape.rings, full);
   }
