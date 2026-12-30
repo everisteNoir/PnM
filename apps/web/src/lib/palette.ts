@@ -50,7 +50,7 @@ const KINDS: Record<Tone, string[]> = {
   fixed: [],
   glider: ['point_on', 'offset'],
   derived: ['midpoint', 'center', 'antipode', 'pole', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'infinity', 'mobius_image', 'curve_inversion', 'mobius_curve', 'line_plane', 'line_sphere', 'line_circle', 'plane_touch', 'angle', 'line_angle'],
-  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'orthogonal', 'apollonius', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane', 'tilted_plane'],
+  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'fold', 'orthogonal', 'apollonius', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane', 'tilted_plane'],
   circle: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'steiner_chain', 'gasket', 'sphere', 'sphere_radius', 'plane_sphere', 'dandelin', 'cone_touch'],
   conic: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'conic_matrix', 'plane_cone'],
   polygon: ['polygon', 'cube', 'pyramid', 'prism', 'cone', 'frustum', 'revolution'],

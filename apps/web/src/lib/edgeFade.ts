@@ -1,4 +1,4 @@
-/** How far from the border of a canvas things begin to dissolve, in CSS pixels. */
+/** How far from the border of a canvas things begin to dissolve, in CSS pixels; on a small one an eighth of it. */
 export const EDGE = 96;
 
 /** The strips along the four borders of a canvas of the size last asked for, in device pixels. */
@@ -36,7 +36,7 @@ function stripsOf(width: number, height: number, depth: number): { picture: HTML
  * on the graphics card, and a canvas with a few of those in every frame is moved to the processor, where all is slow.
  */
 export function fadeEdges(context: CanvasRenderingContext2D, dpr: number, distance = EDGE): void {
-  const { width, height } = context.canvas, depth = Math.round(Math.min(distance * dpr, width / 3, height / 3));
+  const { width, height } = context.canvas, depth = Math.round(Math.min(distance * dpr, width / 8, height / 8));
   if (depth < 8 * dpr) return;
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);

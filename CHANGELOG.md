@@ -6,6 +6,12 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. One tool, **Fold**, does
+  all seven axioms: drag a point or a line to where it is to land, tap what the crease goes through, and the paper is folded under the hand. The
+  app names the axiom and finds every fold there is, up to three; each can be tried before it is taken. So paper can cut an angle in three and
+  double a cube, which ruler and compass cannot. The sheet is a square, A4, golden, a strip, any rectangle, a triangle, a pentagon, a hexagon, an octagon, a
+  circle or one of your own, with a colour on each side. Creases are dashed, in 2D, in 3D and in exports; the sheet tilts from the flat
+  view into space and is folded there too. **Where it lands** gives the image of a point. See `docs/ORIGAMI.md`.
 - **Inner angles.** The Angle tool gives the angle between two rays, from 0° to 180°, whichever ray is clicked first; Properties
   turns it into the angle that opens anticlockwise, up to 360°, as all were before. The arc, the number beside it and `{α}` in a text
   say the same in every geometry and on the sphere in 3D. Angles of older drawings and of `.ggb` files stay as they are, and an

@@ -461,15 +461,27 @@ type Stroke = (usize, Vec<Vec2>);
 
 /// The faces laid out in space: where the origin of the net would be if all of it moved with the face, and its axes.
 #[derive(Debug, Clone, Copy)]
-struct Frame {
-    origin: Vec3,
-    x: Vec3,
-    y: Vec3,
+pub(crate) struct Frame {
+    pub origin: Vec3,
+    pub x: Vec3,
+    pub y: Vec3,
 }
 
 impl Frame {
-    fn lay(&self, p: Vec2) -> Vec3 {
+    pub fn lay(&self, p: Vec2) -> Vec3 {
         self.origin.add(self.x.scale(p.x)).add(self.y.scale(p.y))
+    }
+
+    /// Where a ray meets the plane of the face, and how far along it.
+    pub fn met(&self, origin: Vec3, direction: Vec3) -> Option<(f64, Vec2)> {
+        let normal = self.x.cross(self.y);
+        let speed = normal.dot(direction);
+        if speed.abs() <= RELATIVE_TOLERANCE * direction.length() {
+            return None;
+        }
+        let t = normal.dot(self.origin.sub(origin)) / speed;
+        let hit = origin.add(direction.scale(t)).sub(self.origin);
+        (t > 0.0).then(|| (t, Vec2::new(hit.dot(self.x), hit.dot(self.y))))
     }
 }
 
@@ -1294,15 +1306,10 @@ impl Solid {
     fn under(&self, origin: Vec3, direction: Vec3, fold: f64) -> Option<Vec2> {
         let mut best: Option<(f64, Vec2)> = None;
         for (face, frame) in self.faces.iter().zip(self.frames(fold)) {
-            let normal = frame.x.cross(frame.y);
-            let speed = normal.dot(direction);
-            if speed.abs() <= RELATIVE_TOLERANCE * direction.length() {
+            let Some((t, at)) = frame.met(origin, direction) else {
                 continue;
-            }
-            let t = normal.dot(frame.origin.sub(origin)) / speed;
-            let hit = origin.add(direction.scale(t)).sub(frame.origin);
-            let at = Vec2::new(hit.dot(frame.x), hit.dot(frame.y));
-            if t > 0.0 && best.is_none_or(|(near, _)| t < near) && face.holds(at) {
+            };
+            if best.is_none_or(|(near, _)| t < near) && face.holds(at) {
                 best = Some((t, at));
             }
         }

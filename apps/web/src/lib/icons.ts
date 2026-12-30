@@ -45,6 +45,8 @@ export const ICONS: Record<string, string> = {
   angle_bisector: `<path d="M4 19h16M4 19L19 6"/><path d="M4 19L21 12" stroke-dasharray="2.5 2.5"/>${dot(4, 19, 1.7)}`,
   quadrangle: `<path d="M5 18L19 6M5 6l14 12M5 18V6M19 18V6M5 6h14M5 18h14" opacity=".55" stroke-width="1.3"/>${dot(5, 6, 1.7)}${dot(19, 6, 1.7)}${dot(5, 18, 1.7)}${dot(19, 18, 1.7)}`,
   polygon: `<path d="M5 17l3-11 10 3 2 8z"/>${dot(5, 17, 1.5)}${dot(8, 6, 1.5)}${dot(18, 9, 1.5)}${dot(20, 17, 1.5)}`,
+  fold: `<path d="M4 4h16v9l-7 7H4z" /><path d="M20 13h-7v7" /><path d="M4 11 11 4" stroke-dasharray="2 2.2" />`,
+  lands: `<path d="M5 19 19 5" stroke-dasharray="2.500 2.500" /><circle cx="7" cy="8" r="1.700" /><circle cx="16" cy="17" r="1.700" fill="currentColor" /><path d="M9.500 8.500c4 .5 6 2.500 6.500 6" />`,
   reflect: `<path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M4 8l5 4-5 4zM20 8l-5 4 5 4z"/>`,
   reflect_point: `${dot(12, 12, 2.2)}<path d="M5 8l4 2.5-4 2.5zM19 16l-4-2.5 4-2.5z"/>`,
   regular_polygon_center: `<path d="M12 3.5l8.1 5.9-3.1 9.5H7L3.9 9.4z" stroke-linejoin="round" opacity=".6"/>${dot(12, 12, 2.2)}<path d="M12 12l8.1-2.6" stroke-dasharray="2 2"/>`,

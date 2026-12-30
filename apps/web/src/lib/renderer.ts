@@ -1,3 +1,4 @@
+import type { FoldedSheet } from './paper';
 import { BESIDE_SANS, laidText, paint, type Laid } from './formula';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CREST, CREST_END, CurveLayer, FRONT_PX, type CurveStroke, type Dot, type PathSink } from './glLayer';
@@ -97,6 +98,17 @@ export function hitTestCut(x: number, y: number, width: number, height: number, 
   });
   return best;
 }
+/** A sheet of paper: its parts, the last on top, its front and back as `r,g,b`, and, while it is folded, where what is on it has come to and how far it is
+ * folded. */
+export interface PaperNow { faces: FoldedSheet['faces']; ink: [string, string]; folded: FoldedSheet | null; share: number }
+let paper: PaperNow | null = null;
+export function setPaper(next: PaperNow | null): void { paper = next; }
+/** How much is left of each point that paper lies over, and whether that is still changing. */
+const covers = new Map<number, number>();
+let coversAt = 0, covering = false;
+export const paperMoving = (): boolean => covering;
+/** Angles, measurements and the names of lines belong to the sheet as it is opened out: they are gone soon after it begins to fold. */
+const calm = (): number => (paper ? Math.max(0, 1 - 5 * paper.share) : 1);
 /** Every place a point is drawn in: also the opposite one on the rim of the projective disk, and the other copy of a cut edge. */
 function spotsOf(id: number, position: Vec2): Vec2[] {
   const twin = rimTwin(position);
@@ -944,7 +956,7 @@ export function drawConstruction(
   /** What the curves lie over is drawn on the canvas behind their layer. */
   const below = (): CanvasRenderingContext2D => (layer ? stack.back() : front);
   // The grid and the axes are on the layer too, unless the strong fills of the Manim theme hide them.
-  const ruled = (isManim() && construction.objects.some((o) => o.style?.arrow || ['polygon', 'sector', 'graph_area'].includes(o.kind.type) || isInequality(o))) ? null : layer;
+  const ruled = (isManim() && construction.objects.some((o) => o.style?.arrow || ['polygon', 'sector', 'graph_area'].includes(o.kind.type) || isInequality(o))) || paper ? null : layer;
 
   if (tint && tint.strength > .002) drawTint(below(), tint, width, height, cx, cy, scale);
   const gridP = display.showGrid ? display.gridProgress ?? 1 : 0;
@@ -1194,6 +1206,8 @@ export function drawConstruction(
   // Curves first so points always sit on top of them.
   const margin = 40;
   const lit = (id: number) => selectedId === id || highlightIds.has(id) || extras.hoverId === id;
+  covering = false;
+  if (paper) drawPaper(below(), paper, construction, extras, lit, width, height, view); else covers.clear();
   const maps: SceneMaps = { positions: pointPositions, straights, circles: circleShapes };
   // Ordinary curves share one path and three strokes per colour, however many there are; only highlighted,
   // styled, fading or still-animating curves are drawn one by one. That keeps thousands of objects cheap.
@@ -1213,7 +1227,7 @@ export function drawConstruction(
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   if (!hyperbolicShapes) drawRegions(below, construction, extras, width, height, view);
-  for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  if (!paper?.folded) for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   drawAreas(below, construction, extras, width, height, view, lit);
   if (neck > 0) drawNeck(below(), cx, cy, neck * scale);
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) {
@@ -1257,7 +1271,7 @@ export function drawConstruction(
   const light = glow();
   for (const object of construction.objects) {
     if (!isPointObject(object) || !pointPositions.has(object.id)) continue; // a derived point with no current solution is not drawn
-    const alpha = visibility(object, extras, lit(object.id));
+    const alpha = visibility(object, extras, lit(object.id)) * (covers.get(object.id) ?? 1);
     if (alpha <= .003) continue;
     // A new point grows out of its centre in the Manim theme (its Create); Space marks it with rings instead.
     const grow = isManim() ? revealProgress(extras, object.id) : 1;
@@ -1269,14 +1283,16 @@ export function drawConstruction(
   layer?.finish();
   drawChosen(context);
   if (lineMarks.size) for (const object of construction.objects) {
-    if (lineMarks.has(object.id)) drawLineMarks(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), lit(object.id), width, height, view);
+    if (lineMarks.has(object.id)) drawLineMarks(context, object, calm() * visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), lit(object.id), width, height, view);
   }
   drawNames(context, dots, width, height, dpr, !!layer);
   if (curveNames.size) for (const object of construction.objects) {
-    if (curveNames.has(object.id)) drawCurveName(context, object, visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), width, height, view);
+    if (curveNames.has(object.id)) drawCurveName(context, object, calm() * visibility(object, extras, lit(object.id)) * revealProgress(extras, object.id), width, height, view);
   }
-  drawAngles(context, construction, width, height, view, lit);
-  drawMeasures(context, construction, width, height, view, lit);
+  if (calm() > .003) {
+    drawAngles(context, construction, width, height, view, lit);
+    drawMeasures(context, construction, width, height, view, lit);
+  }
   for (const object of construction.objects) {
     const world = object.kind.type === 'text' ? textPositions.get(object.id) : undefined;
     // A new text fades in as the other objects draw themselves in.
@@ -1518,6 +1534,67 @@ function drawNet(context: CanvasRenderingContext2D, { faces, folds, cuts }: Poly
     context.stroke();
   });
   context.restore();
+}
+
+/** The sheet of paper, over the grid, with the part that is folded over throwing a shadow on the other; then what is painted on it, and faintly what lies
+ * under the part on top. */
+function drawPaper(context: CanvasRenderingContext2D, { faces, ink, folded }: PaperNow, construction: Construction, extras: Extras, lit: (id: number) => boolean, width: number, height: number, view: CanvasView): void {
+  const trace = (run: ArrayLike<number>, dx = 0, dy = 0) => {
+    context.beginPath();
+    let down = false;
+    for (let i = 0; i + 1 < run.length; i += 2) {
+      if (!Number.isFinite(run[i])) { down = false; continue; }
+      const { x, y } = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
+      if (down) context.lineTo(x + dx, y + dy); else context.moveTo(x + dx, y + dy);
+      down = true;
+    }
+  };
+  const fill = (rgb: string, alpha: number) => { context.closePath(); context.fillStyle = `rgba(${rgb},${alpha})`; context.fill(); };
+  context.save();
+  context.lineCap = context.lineJoin = 'round';
+  faces.forEach(({ ring, back }, i) => {
+    if (ring.length < 6) return;
+    if (i) {
+      context.save();
+      trace(faces[0].ring);
+      context.clip();
+      trace(ring, 2, 5);
+      fill('0,0,0', isManim() ? .18 : .3);
+      context.restore();
+    }
+    trace(ring);
+    fill(ink[back ? 1 : 0], .92);
+    if (i) { context.lineWidth = 1; context.strokeStyle = `rgba(${inkRgb()},.4)`; context.stroke(); }
+  });
+  if (folded) {
+    const objects = new Map(construction.objects.map((object) => [object.id, object]));
+    for (const { id, under, ring } of folded.fills) {
+      const object = objects.get(id), alpha = object ? visibility(object, extras, lit(id)) : 0;
+      if (alpha <= .003) continue;
+      context.globalAlpha = Math.min(1, alpha) * (under ? .25 : 1);
+      trace(ring);
+      fill(inkOf(toned(object!, lit(id)), lit(id)), fillAlpha(lit(id)));
+    }
+    for (const [id, run] of folded.under) {
+      const object = objects.get(id), alpha = object ? visibility(object, extras, lit(id)) : 0;
+      if (alpha <= .003) continue;
+      const { rgb, core, dash } = strokeOf(false, toned(object!));
+      context.globalAlpha = Math.min(1, alpha) * .22;
+      context.setLineDash([...(dash ?? [])]);
+      trace(run);
+      context.lineWidth = Math.min(core, 1.7);
+      context.strokeStyle = `rgb(${rgb})`;
+      context.stroke();
+    }
+  }
+  context.restore();
+  const now = performance.now(), blend = 1 - Math.exp(-Math.min(64, now - coversAt) / 80);
+  coversAt = now;
+  for (const id of new Set([...covers.keys(), ...(folded?.covered ?? [])])) {
+    const from = covers.get(id) ?? 1, to = folded?.covered.has(id) ? .2 : 1, next = Math.abs(to - from) < .01 ? to : from + (to - from) * blend;
+    if (next === 1) covers.delete(id); else covers.set(id, next);
+    if (next !== to) covering = true;
+  }
 }
 
 /** Traces thin lines given as `[count, strength, x, y, ...]`. */
@@ -2050,16 +2127,17 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     const others = (lineWidth: number) => {
       context.lineWidth = lineWidth;
       for (let k = 1; k < arcs && square < 1; k++) {
-        context.globalAlpha = Math.min(1, arcs - k) * (1 - square);
+        context.globalAlpha = Math.min(1, arcs - k) * (1 - square) * calm();
         context.beginPath();
         trace(k);
         context.stroke();
       }
-      context.globalAlpha = 1;
+      context.globalAlpha = calm();
     };
     // The Manim stage marks an angle as a filled jade wedge with a thin edge of the stage's colour, its name inside.
     const radius = manim ? 36 : 26;
     context.save();
+    context.globalAlpha = calm();
     if (manim) {
       context.beginPath();
       context.moveTo(v.x, v.y);
@@ -2073,7 +2151,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
       context.stroke();
       context.strokeStyle = `rgb(${lit(object.id) ? accent() : own})`;
       others(2.2);
-      context.globalAlpha = written;
+      context.globalAlpha = written * calm();
       if (object.kind.type !== 'measure' && written) {
         const mid = first + sweep / 2;
         const text = object.label ?? `${(size * 180 / Math.PI).toFixed(0)}°`;
@@ -2098,7 +2176,7 @@ function drawAngles(context: CanvasRenderingContext2D, construction: Constructio
     const mid = first + sweep / 2, out = radius * (1 + ARC_GAP * (arcs - 1) * (1 - square)) + 18;
     // The angle of parallelism is a measurement and writes its own number.
     if (object.kind.type === 'measure' || !written) { context.restore(); continue; }
-    context.globalAlpha = written;
+    context.globalAlpha = written * calm();
     context.fillStyle = `rgba(${inkRgb()},.75)`;
     context.font = uiFont(11);
     context.textAlign = 'center';
@@ -2367,6 +2445,7 @@ export function hitTestMeasure(construction: Construction, x: number, y: number,
 function drawMeasures(context: CanvasRenderingContext2D, construction: Construction, width: number, height: number, view: CanvasView, lit: (id: number) => boolean): void {
   if (!measureValues.size) return;
   context.save();
+  context.globalAlpha = calm();
   context.font = uiFont(12);
   context.textAlign = 'center';
   context.textBaseline = 'middle';
@@ -2887,6 +2966,16 @@ function traceCurve(
     const t0 = Math.max(straight.min, span[0]);
     const t1 = Math.min(straight.max, span[1]);
     if (t0 > t1) return;
+    if (object.kind.type === 'fold') {
+      // A crease goes out from its middle, and so do its dashes: those of two creases in one place lie on each other.
+      const mid = (straight.min + straight.max) / 2, half = (straight.max - straight.min) / 2 * progress;
+      for (const t of [mid - half, mid + half]) {
+        context.moveTo(ax + dx * mid, ay + dy * mid);
+        context.lineTo(ax + dx * t, ay + dy * t);
+        if (animating && tips) tips.push(ax + dx * t, ay + dy * t);
+      }
+      return;
+    }
     // Segments and rays grow from the first point toward the second; a line grows out of
     // the span between its two points toward both ends.
     const bothWays = !Number.isFinite(straight.min) && !Number.isFinite(straight.max);

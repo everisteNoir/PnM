@@ -758,7 +758,7 @@ export class CurveLayer implements PathSink {
 
   /** Dissolves what reaches the borders, once everything is drawn, over `distance` CSS pixels. */
   fadeEdges(distance: number): void {
-    const { gl, canvas: { width: w, height: h } } = this, d = Math.min(distance * this.dpr, w / 3, h / 3), band = Math.ceil(d);
+    const { gl, canvas: { width: w, height: h } } = this, d = Math.min(distance * this.dpr, w / 8, h / 8), band = Math.ceil(d);
     if (d < 8 * this.dpr) return;
     this.finish();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

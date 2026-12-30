@@ -67,6 +67,11 @@ export function objectTitle(object: GeometryObject): string {
     case 'rotate': return `Rotated point P${object.id}`;
     case 'boost': return `Boosted point P${object.id}`;
     case 'null_line': return `Light line ${object.id}`;
+    case 'paper_edge': return `Side ${object.kind.data.index + 1} of the paper`;
+    case 'paper_corner': return `Corner ${object.kind.data.index + 1} of the paper`;
+    case 'paper_middle': return 'Middle of the paper';
+    case 'paper_rim': return 'Rim of the paper';
+    case 'fold': return `Fold ${object.id}`;
     case 'hole': return `${strings ? 'Cosmic string' : 'Black hole'} ${object.id}`;
     case 'beam': return `Light fan ${object.id}`;
     case 'infinity': return 'The point at infinity';
@@ -104,7 +109,10 @@ export function objectSymbol(object: GeometryObject): string {
     case 'offset': return '◦';
     case 'intersection': return '×';
     case 'line': return '／';
-    case 'segment': return '⎯';
+    case 'segment': case 'paper_edge': return '⎯';
+    case 'paper_corner': return '⌞';
+    case 'paper_middle': return '◦';
+    case 'fold': return '┄';
     case 'ray': return '↗';
     case 'perpendicular': return '⊥';
     case 'parallel': return '∥';
@@ -185,6 +193,8 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'reflect': return `P${object.kind.data.point} mirrored in #${object.kind.data.mirror}`;
     case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
     case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
+    case 'paper_corner': case 'paper_edge': case 'paper_middle': case 'paper_rim': return 'Part of the sheet';
+    case 'fold': return object.kind.data.conditions.map((c) => (c.type === 'through' ? `through #${c.point}` : c.type === 'onto' ? `#${c.point} onto #${c.target}` : c.type === 'align' ? `#${c.line} onto #${c.target}` : `#${c.line} onto itself`)).join(' · ');
     case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
     case 'hole': return `At P${object.kind.data.center} · ${strings ? `${degreesOf(object.kind.data.mass)} missing` : `mass ${+object.kind.data.mass.toFixed(3)}`}`;
     case 'beam': return `Light from P${object.kind.data.source} towards P${object.kind.data.toward}`;

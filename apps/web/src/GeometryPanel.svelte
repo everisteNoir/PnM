@@ -2,7 +2,7 @@
   import type { PlaneId, SurfaceKind } from './lib/geometries';
 
   /** What stopped a change of the plane short, and what was asked for: a curvature, or another flat plane. */
-  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: PlaceKind | null; /** The solid asked for. */ solid?: PolyhedronKind; /** The end of the Time slider could not be passed on the way to this Time. */ time?: number; /** The globe was asked for. */ globe?: boolean; names: string; ids: number[] }
+  export interface Blocked { k: number; elliptic: boolean; plane: PlaneId | null; /** The curved surface asked for, or `null` for the black holes. */ surface?: PlaceKind | null; /** The solid asked for. */ solid?: PolyhedronKind; /** The sheet of paper asked for. */ paper?: { kind: PaperKind; ratio?: number }; /** The end of the Time slider could not be passed on the way to this Time. */ time?: number; /** The globe was asked for. */ globe?: boolean; names: string; ids: number[] }
 </script>
 
 <script lang="ts">
@@ -15,7 +15,8 @@
   import { scrolls } from './lib/scroll';
   import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, movesPoints, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
-  import type { Construction, DomainKind, FlowKind, PnmEngine, PolyhedronKind } from './lib/types';
+  import type { Construction, DomainKind, FlowKind, PaperConfig, PaperKind, PnmEngine, PolyhedronKind } from './lib/types';
+  import { COLOURS, PAPERS, paperEntry, paperInk, RATIOS, SIZES, sizeOf } from './lib/paper';
 
   const WORLD_SCALE = 52;
 
@@ -58,6 +59,9 @@
   export let showSphere: (next: SphereId, remove?: boolean) => void;
   export let setBox: (size: [number, number, number]) => void;
   export let enterSolid: (kind: PolyhedronKind, remove?: boolean) => void;
+  export let enterPaper: (kind: PaperKind, ratio?: number, remove?: boolean) => void;
+  /** Gives the sheet of paper another size, proportion or colour. */
+  export let setPaper: (paper: PaperConfig) => void;
   export let documentK: number;
   export let documentT: number;
   export let bendShown: boolean;
@@ -93,7 +97,7 @@
   export let bend: (k: number, asElliptic?: boolean, remove?: boolean) => void;
   export let steer: (k1: number, k2: number) => void;
   export let crossTime: (goal?: number, remove?: boolean) => boolean;
-  export let switchPlane: (target: Exclude<PlaneId, 'polyhedral'>, remove?: boolean) => void;
+  export let switchPlane: (target: Exclude<PlaneId, 'polyhedral' | 'origami'>, remove?: boolean) => void;
   export let chooseGeometry: (next: GeometryId) => void;
   export let planeName: (of: string, k: number, t: number) => string;
   export let stopBend: () => void;
@@ -377,11 +381,12 @@
     planeOpen = null;
     if (next === entry) return;
     if (next === 'hilbert' || next === 'projective') { chooseGeometry(next); return; }
-    const home = next === 'inversive' || next === 'finite' ? next : 'riemannian', among = !!space;
+    const home = next === 'inversive' || next === 'finite' || next === 'origami' ? next : 'riemannian', among = !!space;
     if (!bendable) { chooseGeometry(home); if (family !== home) return; }
     else if (!(await flatten())) return;
     if (next === 'inversive') enterInversive();
     else if (next === 'finite') switchPlane('finite');
+    else if (next === 'origami') enterPaper('square');
     else if (next === 'holes' && !among) enterRiemann();
     else chooseSpace(next);
   }
@@ -449,6 +454,36 @@
   $: ringed = snapshot.objects.find((o) => o.id === selectedId && (o.kind.type === 'steiner_chain' || o.kind.type === 'gasket'));
   $: chain = ringed?.kind.type === 'steiner_chain' ? ringed.kind.data : null;
   $: gasket = ringed?.kind.type === 'gasket' ? ringed.kind.data : null;
+
+  // --- The sheet of paper ---
+  $: paper = snapshot.geometry?.paper ?? null;
+  $: sheet = paper ? paperEntry(paper) : undefined;
+  /** What the sliders of the sheet are being asked for, while it is on its way there. */
+  let paperGoal: { size: number; ratio: number } | null = null;
+  let paperFrame = 0;
+  function beginPaper(): void {
+    cancelAnimationFrame(paperFrame);
+    paperGoal = null;
+    engine?.begin_action();
+  }
+  /** The sheet grows smoothly to what the sliders ask for. */
+  function paperTo(goal: { size?: number; ratio?: number }): void {
+    if (!paper) return;
+    const running = paperGoal !== null, now = { size: paper.size, ratio: paper.ratio ?? 1 };
+    paperGoal = { ...(paperGoal ?? now), ...goal };
+    if (running) return;
+    let last = performance.now();
+    const step = (time: number): void => {
+      if (!paperGoal || !paper) { paperGoal = null; return; }
+      const part = 1 - Math.exp(-Math.max(0, Math.min(48, time - last)) / 70), near = (from: number, to: number) => (Math.abs(to - from) < .004 ? to : from + (to - from) * part);
+      last = time;
+      const size = near(paper.size, paperGoal.size), ratio = near(paper.ratio ?? 1, paperGoal.ratio);
+      setPaper({ ...paper, size, ...(paper.kind === 'rectangle' ? { ratio } : {}) });
+      if (size === paperGoal.size && ratio === paperGoal.ratio) { paperGoal = null; return; }
+      paperFrame = requestAnimationFrame(step);
+    };
+    paperFrame = requestAnimationFrame(step);
+  }
 
   // --- The finite plane ---
   /** What it counts by; 0 in every other plane. */
@@ -761,8 +796,9 @@
     }
     if (plane) {
       if (solid) enterSolid(solid, true);
+      else if (blocked.paper) enterPaper(blocked.paper.kind, blocked.paper.ratio, true);
       else if (plane === 'riemannian' && surface !== undefined) enterSurface(surface, true);
-      else if (plane === 'riemannian') enterRiemann(true); else if (plane === 'inversive') enterInversive(true); else if (plane !== 'polyhedral') switchPlane(plane, true);
+      else if (plane === 'riemannian') enterRiemann(true); else if (plane === 'inversive') enterInversive(true); else if (plane !== 'polyhedral' && plane !== 'origami') switchPlane(plane, true);
       // The table asked for a cell beyond this plane: on the way there again.
       const cell = pendingCell;
       pendingCell = null;
@@ -778,7 +814,7 @@
 <svelte:window onpointerdowncapture={settleShape} onkeydowncapture={settleShape} />
 
 {#if bendShown}
-  <div id="bend-panel" use:scrolls bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space || proj || !!prime} class:nine={ofNine(family)} class:alone={!!symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
+  <div id="bend-panel" use:scrolls bind:offsetHeight={bendHeight} class="glass bend-panel" class:roomy={bends(family) || !!space || proj || !!prime || !!paper} class:nine={ofNine(family)} class:alone={!!symmetry} class:moving={bendGoal !== null || timeGoal !== null} role="group" aria-label="Curvature of the plane" in:grow={{ duration: 260 }} out:grow={{ duration: 170 }}>
     {#if blocked}
       <div class="bend-blocked" role="alert" transition:slide={{ duration: 260 }}>
         <p>No meaning there: {blocked.names}</p>
@@ -789,7 +825,7 @@
       </div>
     {/if}
     <div class="bend-head">
-      {#if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid}<strong>{SOLIDS.find((entry) => entry.kind === solid.kind)?.name}</strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if paper}<strong>Origami · {sheet?.name ?? 'Rectangle'}</strong>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid}<strong>{SOLIDS.find((entry) => entry.kind === solid.kind)?.name}</strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if symmetry}
         <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
         <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
@@ -866,6 +902,26 @@
         <button class="bend-switch" role="switch" aria-checked={!!snapshot.geometry?.domain?.funk} aria-label="Funk distance" data-tip="Funk's distance is not symmetric: Hilbert's is the mean of the two ways" onclick={() => setDomain(snapshot.geometry?.domain?.kind ?? 'triangle', !snapshot.geometry?.domain?.funk)}><span class:on={!snapshot.geometry?.domain?.funk}>Hilbert</span><i class:on={!!snapshot.geometry?.domain?.funk}></i><span class:on={!!snapshot.geometry?.domain?.funk}>Funk</span></button>
       </div>
       <p class="bend-note">Drag a corner to shape the domain, or pull out a side.</p>
+    {:else if paper}
+      <div class="domain-row papers" role="radiogroup" aria-label="Paper">
+        {#each PAPERS as entry (entry.id)}
+          <button role="radio" aria-checked={sheet === entry} class:current={sheet === entry} data-tip={entry.says.replaceAll('$', '').replaceAll('\\sqrt2', '√2')} onclick={() => enterPaper(entry.kind, entry.ratio)}>{entry.name}</button>
+        {/each}
+      </div>
+      <div class="order-row paper-sizes">
+        {#if paper.kind !== 'drawn'}
+          <label transition:slide={{ duration: 260 }}><span>{sizeOf(paper.kind)} <b>{(paperGoal?.size ?? paper.size).toFixed(1)}</b></span><Slider min={SIZES[0]} max={SIZES[1]} step={0.1} value={paperGoal?.size ?? paper.size} label="{sizeOf(paper.kind)} of the paper" begin={beginPaper} put={(size) => paperTo({ size })} /></label>
+        {/if}
+        {#if paper.kind === 'rectangle'}
+          <label transition:slide={{ duration: 260 }}><span>Width : height <b>{(paperGoal?.ratio ?? paper.ratio ?? 1).toFixed(2)}</b></span><Slider min={RATIOS[0]} max={RATIOS[1]} step={0.01} value={paperGoal?.ratio ?? paper.ratio ?? 1} label="Width of the paper by its height" begin={beginPaper} put={(ratio) => paperTo({ ratio })} /></label>
+        {/if}
+        <div class="paper-colours" role="radiogroup" aria-label="Colour of the paper">
+          {#each COLOURS as colours (colours)}
+            {@const [front, back] = paperInk(colours)}
+            <button role="radio" aria-checked={paper.colours === colours} class:current={paper.colours === colours} aria-label={colours[0].toUpperCase() + colours.slice(1)} style:background="linear-gradient(135deg, rgb({front}) 50%, rgb({back}) 50%)" onclick={() => { beginPaper(); setPaper({ ...paper!, colours }); }}></button>
+          {/each}
+        </div>
+      </div>
     {:else if prime}
       <Slider min={0} max={PRIMES.length - 1} value={PRIMES.indexOf(prime)} label="p: the prime that the plane counts by" said={String(prime)} begin={() => engine?.begin_action()} put={(to) => setPrime(PRIMES[to])} marks={PRIMES.map((p, at) => ({ at, text: String(p), pick: () => { engine?.begin_action(); setPrime(p); } }))} />
       <p class="bend-note"><MathText text={finiteSays(prime)} /></p>

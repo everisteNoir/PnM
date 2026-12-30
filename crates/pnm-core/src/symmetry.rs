@@ -857,7 +857,7 @@ impl Construction {
 
     /// The curves of a document of the Euclidean plane as they are repeated: what goes on without end is cut off far
     /// from the figure.
-    fn flat_outlines(&self) -> Vec<(ObjectId, Vec<f64>)> {
+    pub(crate) fn flat_outlines(&self) -> Vec<(ObjectId, Vec<f64>)> {
         let positions = self.positions();
         let (straights, circles, arcs, conics) = (
             self.straight_geometries(),

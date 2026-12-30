@@ -34,6 +34,10 @@ export type SpaceItem = {
   detail?: number;
   /** How large its strokes and points are beside the usual ones: a small copy in a kaleidoscope has fine ones. */
   size?: number;
+  /** A crease of a sheet of paper. */
+  dashed?: boolean;
+  /** A part of a sheet of paper: its front and its back, as `r,g,b`. */
+  paper?: [string, string];
   kind:
     | { type: 'point'; data: { position: Vec3 } }
     | { type: 'label'; data: { position: Vec3 } }
@@ -68,14 +72,20 @@ function facesOf(item: SpaceItem): SpaceItem[] {
 interface Mesh { at: ArrayLike<number>; sizes: number[]; tones?: number[] }
 export interface SpaceData { items: SpaceItem[]; /** What a kaleidoscope makes of them. */ copies?: SpaceCopies; }
 
+/** How the plane is seen in its own view: where its origin is on the screen, and how large its unit. */
+export interface TableView { x: number; y: number; unit: number }
+/** How long the view takes to rise from the plane. */
+const TILT_MS = 900;
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 /** As in the engine: numbers from here on are of what only comes along with an object, and cannot be picked on a globe. */
 export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; }
 
+/** How much of a stroke is seen through a sheet of paper. */
+const PAPER_SHOWS = .16;
 /** How solid the ball of hyperbolic space is on the Space stage. */
 const BALL_GLASS = 0.21;
 /** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
@@ -232,7 +242,7 @@ class SkinLayer {
     const gl = this.gl, corners: number[] = [];
     // Along each border, two bands between places as far from it as `from` and `to`, where `was` and `is` is left of what is there.
     for (const across of [true, false]) for (const side of [1, -1]) for (const [from, to, was, is] of [[0, .35, 0, .4], [.35, 1, .4, 1]]) {
-      const d = Math.min(DISSOLVE, width / 3, height / 3) * 2 / (across ? width : height);
+      const d = Math.min(DISSOLVE, width / 8, height / 8) * 2 / (across ? width : height);
       for (const [far, along] of [[from, -1], [to, -1], [from, 1], [from, 1], [to, -1], [to, 1]]) {
         const at = side * (far * d - 1);
         corners.push(across ? at : along, across ? along : at, 0, 0, 0, 0, far === from ? was : is);
@@ -307,7 +317,9 @@ const bornMs = () => (isManim() ? 1000 : BORN_MS);
 
 export class Viewer3D {
   private ctx: CanvasRenderingContext2D;
-  private camera: Camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: true };
+  /** Where the eye is at first. */
+  private home = { yaw: 0.9, pitch: 0.45 };
+  private camera: Camera = { ...this.home, zoom: 1, perspective: true };
   private data: SpaceData = { items: [] };
   private extent = 5;
   /** That size as it is shown, on its way there. */
@@ -1019,7 +1031,13 @@ export class Viewer3D {
   setGuide(guide: { kind: 'plane' | 'axis'; at: Vec3 } | null): void { this.guide = guide; this.kick(); }
   setSpin(on: boolean): void { this.spin = on; this.kick(); }
   togglePerspective(): boolean { this.camera.perspective = !this.camera.perspective; this.kick(); return this.camera.perspective; }
-  reset(): void { this.camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.onview(1); this.kick(); }
+  /** Where the eye is at first for what is shown now; it goes there when that is another place than before. */
+  rest(yaw: number, pitch: number): void {
+    if (this.home.yaw === yaw && this.home.pitch === pitch) return;
+    this.home = { yaw, pitch };
+    this.setOrbit(yaw, pitch, this.camera.zoom);
+  }
+  reset(): void { this.camera = { ...this.home, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.onview(1); this.kick(); }
 
   /** World units per screen pixel on the ground plane near the origin (for drag speeds). */
   get unitsPerPixel(): number {
@@ -1300,15 +1318,32 @@ export class Viewer3D {
     return { width: this.canvas.clientWidth || 800, height: this.canvas.clientHeight || 600 };
   }
 
+  /** How far the eye is from the middle, for a run on the screen. */
+  private get away(): number { return this.pc.perspective ? this.pc.distance : Infinity; }
+  /** The picture of the plane in its own view, how much of it there is in this one, and where to that is on its way. */
+  private table: { at: TableView; share: number; /** `share` before it is made to start and stop gently. */ time: number; to: 0 | 1; then?: () => void } = { at: { x: 0, y: 0, unit: 1 }, share: 0, time: 0, to: 0 };
+  /** The view rises out of the picture of the plane. */
+  liftFrom(at: TableView): void {
+    this.last = 0;
+    this.born.clear(); // what is on the plane has been drawn there already
+    this.table = { at, share: 1, time: 1, to: 0 };
+    this.kick();
+  }
+  /** The view goes back into the picture of the plane; `then` is called when it is there. */
+  lieDown(at: TableView, then: () => void): void { this.table = { ...this.table, at, to: 1, then }; this.kick(); }
+
   /** Camera constants for one frame, so projecting thousands of points does no trig or layout reads. */
   private pc = { width: 800, height: 600, centre: 400, middle: 300, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
 
   private prepare(): void {
     const { width, height } = this.size();
     const { yaw, pitch, zoom, perspective } = this.camera, free = height - this.taken, across = width - this.moved;
+    // On the way from the plane or back to it the eye is partly above it, where the plane looks as it does in its own view.
+    const { at, share } = this.table, whole = 2 * Math.PI, mix = (from: number, to: number) => from + (to - from) * share;
+    const turn = mix(yaw + this.swing, whole * Math.round(yaw / whole)), tilt = mix(pitch, Math.PI / 2);
     this.pc = {
-      width, height, centre: across / 2, middle: (free + this.above) / 2, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
-      unit: (Math.min(across, free) * 0.42 / this.room) * zoom, distance: this.room * 3.2, perspective,
+      width, height, centre: mix(across / 2, at.x), middle: mix((free + this.above) / 2, at.y), sy: Math.sin(turn), cy: Math.cos(turn), sp: Math.sin(tilt), cp: Math.cos(tilt),
+      unit: (Math.min(across, free) * 0.42 / this.room * zoom) ** (1 - share) * at.unit ** share, distance: this.room * 3.2, perspective,
     };
   }
 
@@ -1689,6 +1724,8 @@ export class Viewer3D {
     const keptSkin = firstSkin && this.ballSkin?.first === firstSkin && this.ballSkin.of === skinOf ? this.ballSkin.list : null;
     const meshT = this.meshStep(performance.now());
     const meshShown = this.mesh || meshT < 1;
+    /** How deep the last part of a sheet of paper was. */
+    let sheet: number | null = null;
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       if (item.label === 'skin' && (!manim || keptSkin)) continue;
@@ -1775,15 +1812,15 @@ export class Viewer3D {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: lineColor, opacity: lineOpacity, thin });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t, this.away) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: lineColor, opacity: lineOpacity, thin, dashed: item.dashed });
             continue;
           }
           const pts = run.map(place);
           if (pts.some((p) => !p)) continue;
           let ok = pts as Screen[];
-          if (t < 1 && !sw) ok = truncate(ok, t);
+          if (t < 1 && !sw) ok = truncate(ok, t, this.away);
           if (ok.length < 2) continue;
-          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size });
+          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size, dashed: item.dashed });
         }
       } else {
         const sw = swell(item.id, t, fade);
@@ -1793,6 +1830,15 @@ export class Viewer3D {
         if (!ok || dim <= 0) continue;
         // Whatever faces away on a solid is behind it: small pieces sorted by their depth would show through at its edges.
         if ((item.body === 'hull' || item.body === 'turned') && manim && this.facing(newell(k.data.ring)) < 0) continue;
+        if (item.paper) {
+          // Lit by how it is turned to the light above, so that a part on its way over is told from the one that lies.
+          const n = newell(k.data.ring), tilt = Math.abs(n.z) / (Math.hypot(n.x, n.y, n.z) || 1), side = item.paper[this.facing(n) < 0 ? 1 : 0];
+          const color = `#${side.split(',').map((v) => Math.round(Number(v) * (.72 + .28 * tilt)).toString(16).padStart(2, '0')).join('')}`;
+          // A part that is folded up stands over the one that lies: the eye sees it in front from above, and behind it from below.
+          sheet = sheet === null ? ok.reduce((a, p) => a + p.depth, 0) / ok.length : sheet - Math.sign(this.pc.sp) * 1e-6 * this.room;
+          list.push({ kind: 'polygon', dim, pts: ok, depth: sheet, fade, color, opacity: 1, bare: true, paper: true });
+          continue;
+        }
         const skin = item.label === 'skin';
         const grey = manim && (skin || item.label === 'face' || solid(item.id)), clear = item.body === 'cone';
         // Manim: a solid's faces are near opaque, so what is behind them is hidden (and dashed, see `hiddenDashed`).
@@ -1907,7 +1953,7 @@ export class Viewer3D {
     const add = (d: Drawable, pts: Screen[]): void => {
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
       // The fan below is only right for a convex outline.
-      if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || pts.length < 3 || pts.length > 8 || !convex(pts)) return;
+      if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || pts.length < 3 || (pts.length > 8 && !d.paper) || !convex(pts)) return;
       const tris: number[][] = [];
       const first = pts[0];
       for (let i = 1; i + 1 < pts.length; i++) {
@@ -1927,7 +1973,7 @@ export class Viewer3D {
       // by up to about half the face's own depth, and is not hidden by it.
       // A see-through skin (the hyperboloid, the ball's sphere) hides only its own grid behind it, so it reads as one
       // sheet of glass; the figure shows through it.
-      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin || this.bent ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
+      faces.push({ minX, maxX, minY, maxY, tris, keep: d.paper ? PAPER_SHOWS : 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin || this.bent ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
     };
     for (const d of list) {
       if (d.kind !== 'polygon') items += d.pts.length;
@@ -2111,6 +2157,12 @@ export class Viewer3D {
       const p = Math.min(1, (now - this.swingT0) / 1100);
       this.swing = -0.7 * (1 - smooth(p));
       if (p >= 1) this.swingT0 = 0;
+    }
+    const { table } = this;
+    if (table.share !== table.to) {
+      table.time = Math.max(0, Math.min(1, table.time + (table.to ? 1 : -1) * Math.min(48, this.last ? now - this.last : 16) / TILT_MS));
+      table.share = smooth(table.time);
+      if (table.time === table.to) { table.then?.(); table.then = undefined; }
     }
     if (this.turn) {
       const { yaw, pitch, byYaw, byPitch, t0 } = this.turn, p = smooth(Math.min(1, (now - t0) / 600));
@@ -2344,7 +2396,7 @@ export class Viewer3D {
         return;
       }
       if (glass) {
-        glaze(d.mesh ?? pane(d.pts), manim && d.bare && !lit ? BODY : rgb, shown * (manim ? d.opacity : Math.min(.28, d.opacity * .5) * (lit ? 1.6 : 1)));
+        glaze(d.mesh ?? pane(d.pts), manim && d.bare && !lit ? BODY : rgb, shown * (manim || d.paper ? d.opacity : Math.min(.28, d.opacity * .5) * (lit ? 1.6 : 1)));
         if (d.mesh || d.bare || d.opacity < .3) return;
         moreLines();
         layer!.beginPath();
@@ -2473,7 +2525,7 @@ export class Viewer3D {
     if (under) layer!.fadeEdges(DISSOLVE);
     skin?.fadeEdges(width, height);
     stack.end([...(skin ? [skin.canvas] : []), ...(under ? [layer!.canvas] : [])]);
-    if (naming || ringing || laid || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1 || (this.net.length && this.netP < 1)) this.kick();
+    if (naming || ringing || laid || this.turn || this.spin || this.born.size || this.dying.size || moving || table.share !== table.to || this.swingT0 || glowMoving() || this.meshStep(now) < 1 || (this.net.length && this.netP < 1)) this.kick();
   }
 
   private lastP = 0;
@@ -2692,7 +2744,8 @@ function segDistance(px: number, py: number, a: Screen, b: Screen): number {
 }
 
 /** The first `fraction` of a polyline by length. */
-function truncate(pts: Screen[], fraction: number): Screen[] {
+/** The first part of a run on the screen; `away` is how far the eye is from the middle, so that the end is as deep as the line is there. */
+function truncate(pts: Screen[], fraction: number, away: number): Screen[] {
   if (fraction >= 1) return pts;
   let total = 0;
   for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
@@ -2701,8 +2754,8 @@ function truncate(pts: Screen[], fraction: number): Screen[] {
   for (let i = 1; i < pts.length && left > 0; i++) {
     const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     if (seg <= left) { out.push(pts[i]); left -= seg; continue; }
-    const t = left / seg;
-    out.push({ x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t, depth: pts[i].depth });
+    const t = left / seg, [a, b] = [pts[i - 1].depth, pts[i].depth], near = (1 - t) / (away + a) + t / (away + b);
+    out.push({ x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t, depth: away === Infinity ? a + (b - a) * t : 1 / near - away });
     break;
   }
   return out;

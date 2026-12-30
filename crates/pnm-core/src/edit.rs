@@ -25,7 +25,19 @@ impl ObjectKind {
             | Self::Infinity
             | Self::Parametric { .. }
             | Self::Function { .. }
-            | Self::ConicMatrix { .. } => {}
+            | Self::ConicMatrix { .. }
+            | Self::PaperCorner { .. }
+            | Self::PaperEdge { .. }
+            | Self::PaperMiddle
+            | Self::PaperRim => {}
+            Self::Fold { conditions, .. } => {
+                for condition in conditions {
+                    condition
+                        .objects_mut()
+                        .into_iter()
+                        .for_each(|id| *id = new(*id));
+                }
+            }
             Self::Implicit { refs, .. } => {
                 for (_, id) in refs {
                     *id = new(*id);
@@ -319,7 +331,7 @@ impl Construction {
         let originals: Vec<GeometryObject> = self
             .objects
             .iter()
-            .filter(|o| wanted.contains(&o.id))
+            .filter(|o| wanted.contains(&o.id) && !o.kind.is_paper())
             .cloned()
             .collect();
         let holes = |objects: &[GeometryObject]| {
@@ -353,12 +365,18 @@ impl Construction {
             offset
         };
         let offset = self.usable_offset(&originals, offset);
-        let mut renamed: HashMap<ObjectId, ObjectId> = HashMap::new();
+        // There is one sheet of paper: a copy is folded from the same corners and sides.
+        let mut renamed: HashMap<ObjectId, ObjectId> = self
+            .objects
+            .iter()
+            .filter(|o| o.kind.is_paper())
+            .map(|o| (o.id, o.id))
+            .collect();
         let mut objects = Vec::with_capacity(originals.len());
         for original in originals {
             let mut copy = original.clone();
             copy.id = self.allocate_id()?;
-            copy.label = None;
+            copy.label = (copy.kind.is_point().then(|| self.next_letter())).flatten();
             copy.style = copy.style.map(|style| crate::Style {
                 name_shown: false,
                 ..style
@@ -392,7 +410,7 @@ impl Construction {
         let mut seen = BTreeSet::new();
         let copies = ids
             .iter()
-            .filter(|id| seen.insert(**id))
+            .filter(|id| seen.insert(**id) && renamed[id] != **id)
             .map(|id| renamed[id])
             .collect();
         Ok(Duplicated { objects, copies })

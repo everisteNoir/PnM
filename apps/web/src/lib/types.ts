@@ -132,6 +132,8 @@ export interface FunctionObject { id: number; label?: string; hidden?: boolean; 
 export type SumRule = 'left' | 'right' | 'middle' | 'lower' | 'upper' | 'trapezoid' | 'point';
 /** The region between a graph and the axis Ox, or the graph of `other`, with its integral, its area or a sum. */
 export interface GraphAreaObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'graph_area'; data: { function: number; other?: number; from: string; to: string; area?: boolean; sum?: { rule: SumRule; parts: string; at?: string }; refs?: [string, number][] } }; }
+/** What only a sheet of paper has: its corners, sides, middle and rim, and the creases it is folded along. */
+export interface PaperObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'paper_corner' | 'paper_edge'; data: { index: number } } | { type: 'paper_middle' | 'paper_rim'; data?: undefined } | { type: 'fold'; data: { conditions: FoldCondition[]; index: number } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 export type GeometryObject = { layer?: number } & (
@@ -145,7 +147,7 @@ export type GeometryObject = { layer?: number } & (
   | InversionObject
   | TriangleCentreObject
   | ReflectObject
-  | RotateObject | BoostObject | NullLineObject | HoleObject | BeamObject | InversiveObject
+  | RotateObject | BoostObject | NullLineObject | HoleObject | BeamObject | InversiveObject | PaperObject
   | TranslateObject
   | DilateObject
   | PointObject
@@ -171,7 +173,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'infinity', 'mobius_image']);
+const POINT_KINDS = new Set(['point', 'paper_corner', 'paper_middle', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'infinity', 'mobius_image']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -185,7 +187,7 @@ const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'tex
 /** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
 export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
 
-const STRAIGHT_KINDS = new Set(['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'null_line']);
+const STRAIGHT_KINDS = new Set(['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'null_line', 'paper_edge', 'fold']);
 /** A line, a segment or a ray, on whose middle marks can stand (`is_straight` in the engine), and an angle, which has marks of its own. */
 export const isStraight = (object: GeometryObject): boolean => STRAIGHT_KINDS.has(object.kind.type);
 export const isAngle = (object: GeometryObject): boolean => object.kind.type === 'angle' || object.kind.type === 'line_angle';
@@ -209,6 +211,20 @@ export type DomainKind = 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon';
 
 export type PolyhedronKind = 'box' | 'tetrahedron' | 'octahedron';
 
+export type PaperKind = 'square' | 'rectangle' | 'triangle' | 'right_triangle' | 'pentagon' | 'hexagon' | 'octagon' | 'circle' | 'drawn';
+export type PaperColours = 'blue' | 'red' | 'green' | 'gold' | 'violet' | 'white';
+/** A sheet of paper: `size` is a side, the width of a rectangle (`ratio` is that by its height), or the radius of a round one. */
+export interface PaperConfig { kind: PaperKind; size: number; ratio?: number; corners?: Vec2[]; colours: PaperColours }
+/** What a fold has to do: go through a point, bring a point onto a point, line or circle, a line onto a line, or a line onto itself. */
+export type FoldCondition =
+  | { type: 'through'; point: number }
+  | { type: 'onto'; point: number; target: number }
+  | { type: 'align'; line: number; target: number }
+  | { type: 'itself'; line: number };
+/** The line `nx x + ny y = d`, the normal of length 1. */
+export type Crease = [nx: number, ny: number, d: number];
+export interface FoldChoice { index: number; crease: Crease; /** Whether it goes across the paper. */ cuts: boolean; /** Whether what is brought somewhere lands on the paper. */ lands: boolean; /** Where the crease leaves the paper: `[x0, y0, x1, y1]`. */ ends: number[] | null; /** Where the points that are brought somewhere land. */ images: number[] }
+
 /** The net of a solid. Each cut is an edge of the solid that is twice in the net: `first[0]` is glued to `second[0]`, and `first[1]` to `second[1]`. */
 export interface PolyhedronNet {
   kind: PolyhedronKind;
@@ -230,7 +246,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite'; model: string; /** The prime a finite plane counts by, from 3 to 23. */ finite?: { p: number }; /** The solid whose surface the plane is, and the length, width and height of a box. */ polyhedron?: { kind: PolyhedronKind; size?: [number, number, number] }; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** Whether cosmic strings stand in a Riemannian plane, and not black holes. */ strings?: boolean; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring' | 'wheel'; size: number; /** The outline of a potter's wheel. */ outline?: Vec2[] }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean }; /** Whether a spherical document is shown in 3D as space, the 3-sphere, rather than as the globe. */ space?: boolean };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami'; model: string; /** The sheet of an origami document. */ paper?: PaperConfig; /** The prime a finite plane counts by, from 3 to 23. */ finite?: { p: number }; /** The solid whose surface the plane is, and the length, width and height of a box. */ polyhedron?: { kind: PolyhedronKind; size?: [number, number, number] }; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** Whether cosmic strings stand in a Riemannian plane, and not black holes. */ strings?: boolean; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring' | 'wheel'; size: number; /** The outline of a potter's wheel. */ outline?: Vec2[] }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean }; /** Whether a spherical document is shown in 3D as space, the 3-sphere, rather than as the globe. */ space?: boolean };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -248,7 +264,7 @@ export type Tool =
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
-  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam'
+  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'lands'
   | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
@@ -509,7 +525,7 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami'): void;
   /** Gives a normed plane another norm; returns how many lengths could not be kept. */
   /** `share` below 1 is that part of the way from the norm it had. */
   set_gauge(kind: 'lp' | 'hexagon', q: number, share: number): number;
@@ -570,6 +586,25 @@ export interface PnmEngine {
   polyhedron_place(x: number, y: number): Float64Array;
   /** Where else in the net the points are that lie on an edge it is cut along: `id, x, y` of each such place. */
   polyhedron_twins(): Float64Array;
+  /** Puts a sheet of paper under the figure, or another one. */
+  enter_paper(kind: PaperKind, ratio: number | undefined, remove: boolean): BendReport;
+  /** Gives the sheet another size, proportion, colours or corners; one drag is one undo step. */
+  set_paper(paper: PaperConfig): void;
+  /** The outline of the sheet, `[x0, y0, ...]`; empty in another geometry. */
+  paper_outline(): Float64Array;
+  /** The place of the sheet nearest `(x, y)`; empty in another geometry. */
+  paper_place(x: number, y: number): Float64Array;
+  /** The JSON of `{ axiom, folds }`: every fold that does what the conditions say, and the axiom that they are, if one. */
+  fold_choices(conditions: FoldCondition[]): string;
+  /** The crease that takes the place `(px, py)` as near to `(x, y)` as the condition given before allows; empty when there is none. */
+  fold_toward(before: FoldCondition | null, px: number, py: number, x: number, y: number): Float64Array;
+  /** The crease `[nx, ny, d]` of a fold in the document; empty while there is none. */
+  crease(id: number): Float64Array;
+  add_fold(conditions: FoldCondition[], index: number): number;
+  /** Shows the sheet folded, `share` of the way, with the side of the place `toward` turning (empty for the smaller one); an empty crease opens it. */
+  set_folding(crease: ArrayLike<number>, toward: ArrayLike<number>, share: number): boolean;
+  /** The sheet as it is folded now, seen from above (see `readFolded`). */
+  folded_view(): Float64Array;
   /** Lets a finite plane count by another prime from 3 to 23; one drag of the slider is one undo step. */
   set_modulus(p: number): void;
   /** `[id, count of numbers, x0, y0, x1, y1, ...]` of every line, circle and conic of a finite plane: its points. The strokes of the lines are in `hyperbolic_curves`. */

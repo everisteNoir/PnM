@@ -1166,6 +1166,64 @@ impl History {
         Ok(())
     }
 
+    /// Puts a sheet of paper under the figure, or another one, as one step. What has no meaning there, or was built on a
+    /// corner or side the other sheet does not have, is reported as by [`Self::switch_plane`].
+    pub fn enter_paper(
+        &mut self,
+        construction: &mut Construction,
+        paper: crate::geometry::PaperConfig,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.on_paper(paper, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: 0.0,
+            blockers,
+            loosened: 0,
+        })
+    }
+
+    /// Gives the sheet another size, proportion or colour, or moves its corners; one drag (see `begin_action`) is one undo
+    /// step. Every step of it is worked out from the sheet as it was when it began.
+    pub fn set_paper(
+        &mut self,
+        construction: &mut Construction,
+        paper: crate::geometry::PaperConfig,
+    ) -> Result<(), GeometryError> {
+        match self.undo.last_mut() {
+            Some(Operation::Bend { before, after })
+                if self.gesture_open && before.is_origami() && after.is_origami() =>
+            {
+                **after = before.with_paper(paper)?;
+                *construction = (**after).clone();
+                self.redo.clear();
+            }
+            _ => {
+                let after = construction.with_paper(paper)?;
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    self.gesture_open = true;
+                    *construction = after;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Lets a finite plane count by another prime; one drag of the slider (see `begin_action`) is one undo step. Every step
     /// of it is worked out from the points as they were when it began, so that those a small square moves come back.
     pub fn set_modulus(

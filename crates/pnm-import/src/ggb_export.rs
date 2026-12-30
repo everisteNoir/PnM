@@ -448,6 +448,11 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
+            | ObjectKind::PaperCorner { .. }
+            | ObjectKind::PaperEdge { .. }
+            | ObjectKind::PaperMiddle
+            | ObjectKind::PaperRim
+            | ObjectKind::Fold { .. }
             | ObjectKind::GraphArea(_)
             | ObjectKind::ConicMatrix { .. } => {
                 skipped.push(format!(

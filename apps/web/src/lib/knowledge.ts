@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -267,5 +267,21 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No order, so no segments, rays, polygons, angles, lengths, areas or arcs. No transformations, constraints or functions, and a point goes from place to place in whole steps. GeoGebra export is not offered.',
     code: 'crates/pnm-core: finite.rs. Every number in it is a whole one, so nothing is rounded.',
+  },
+  {
+    id: 'origami',
+    name: 'Origami',
+    model: 'A flat sheet of paper · lines are made by folding it',
+    tools: 'The tools of the Euclidean plane, less those a single fold replaces: lines, rays, perpendiculars, parallels, bisectors; and less constraints and functions. More the tool Fold, and Where it lands for the mirror image across a crease. Segments, circles, polygons and measurements are the pencil.',
+    summary: 'The paper is an ordinary piece of the Euclidean plane, but lines are not drawn with a ruler: each one is the crease that is left when something is brought onto something else. Say what has to meet, and every fold that does it is found. One fold can bring two points onto two lines at once, and that solves equations of the third degree, which ruler and compass cannot.',
+    ideas: [
+      { title: 'A fold is a reflection', body: 'Folding along a crease takes every point $P$ to its mirror image $P\'$. So the crease that brings $P$ onto $Q$ is the perpendicular bisector of $PQ$, and the one that brings a line onto another is a bisector of their angle.' },
+      { title: 'Seven axioms, one tool', body: 'O1: through two points. O2: a point onto a point. O3: a line onto a line. O4: through a point, a line onto itself. O5: through a point, a point onto a line. O6: two points onto two lines. O7: a point onto a line, another line onto itself. There are no others for one fold. Tap and drag what has to meet, and the tool says which of them it is and how many creases there are.' },
+      { title: 'A point onto a line', body: 'The creases that bring $P$ onto the line $d$ are the tangents of the parabola with focus $P$ and directrix $d$. So O5 asks for the tangents of a parabola through a point: two, one or none.' },
+      { title: 'Why the third degree', body: 'O6 asks for a common tangent of two parabolas, and there can be three of them. With $P_1 = (0, 1)$ onto $y = -1$ and $P_2 = (c - a, b)$ onto $x = -a - c$ their slopes are the roots of $t^3 + at^2 + bt + c = 0$ (Beloch, 1936). So an angle can be cut in three and a cube doubled.' },
+      { title: 'Paper has an edge', body: 'A crease is only as long as the paper, and a fold that misses the sheet is not offered. The corners and sides are there to fold from and onto, but they belong to the sheet: another sheet has others.' },
+    ],
+    missing: 'One crease at a time: folds that need two creases at once (the eleven-sided polygon) and curved creases are not there. No solids, constraints or functions.',
+    code: 'crates/pnm-core: origami.rs (the sheet and the folds) and fold.rs (the paper on its way over).',
   },
 ];

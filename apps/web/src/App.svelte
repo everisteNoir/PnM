@@ -13,6 +13,8 @@
   import { graphFormula, isTransform, layerBit, objectTitle, setStrings } from './lib/objects';
   import { onMount, tick } from 'svelte';
   import Space3D from './Space3D.svelte';
+  import FoldTool from './FoldTool.svelte';
+  import { PAPERS, paperInk, readFolded } from './lib/paper';
   import GeometryPanel, { type Blocked } from './GeometryPanel.svelte';
   import Inspector from './Inspector.svelte';
   import KnowledgeGuide from './KnowledgeGuide.svelte';
@@ -25,10 +27,10 @@
   import type { SpaceData, SpaceItem } from './lib/viewer3d';
   import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
-  import type { BendReport, PolyhedronKind, PolyhedronNet } from './lib/types';
+  import type { BendReport, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -105,6 +107,8 @@
     { id: 'angle_bisector', label: 'Angle bisector', shortcut: 'W' },
     { id: 'polygon', label: 'Polygon', shortcut: 'Y' },
     { id: 'reflect', label: 'Reflect in line', shortcut: 'E' },
+    { id: 'fold', label: 'Fold', shortcut: 'F' },
+    { id: 'lands', label: 'Where it lands', shortcut: 'E' },
     { id: 'rotate', label: 'Rotate about point', shortcut: 'T' },
     { id: 'translate', label: 'Translate by vector', shortcut: 'U' },
     { id: 'dilate', label: 'Dilate from point', shortcut: 'D' },
@@ -206,6 +210,7 @@
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'intersection', 'conic_pole', 'centroid', 'circumcentre', 'incentre', 'orthocentre', 'antipode', 'pole', 'infinity_point', 'infinity', 'harmonic'] },
+    { id: 'fold', label: 'Fold', tools: ['fold', 'lands'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'light_cone'] },
     { id: 'vectors', label: 'Vectors', tools: ['vector', 'vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'limiting_parallel', 'common_perpendicular', 'polar'] },
@@ -237,7 +242,7 @@
   const SPACE_ONLY = [...IN_3D].filter((id) => !TOOL_GROUPS.some((group) => group.tools.includes(id)));
   /** The solids are offered on the surfaces of the hyperbolic plane too: they lead into the space. */
   const TO_SPACE: typeof TOOL_GROUPS = [{ id: 'space', label: 'Solids', tools: ['cube', 'pyramid'] }];
-  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', planes: 'plane', space: 'cube', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
+  let groupTool: Record<string, DockItem> = { move: 'select', points: 'point', fold: 'fold', lines: 'line', vectors: 'vector', light: 'hole', relations: 'perpendicular', circles: 'circle', polygons: 'polygon', functions: 'function', conics: 'ellipse', planes: 'plane', space: 'cube', transforms: 'reflect', constraints: 'constrain_horizontal', measure: 'measure_distance' };
   let openGroup: string | null = null;
   let menuOpen = false;
   /** Folded again each time the menu opens. */
@@ -283,7 +288,7 @@
   /** Whether this view has a grid or axes to turn on, and squares to snap to. What it has not is not offered anywhere: not as a
    * button, in a menu, in the palette or by its key. */
   $: canGrid = !(closed && mode === '3d') && (modelGrid || !noGrid || (onGlobe && !hyper));
-  $: canAxes = !(closed && mode === '3d') && (!gridless || (onGlobe && !hyper && !traits.sheet));
+  $: canAxes = !((closed || traits.paper) && mode === '3d') && (!gridless || (onGlobe && !hyper && !traits.sheet));
   $: canSnapGrid = mode === '2d' && traits.grid === 'square';
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
   $: round = (traits.globe && !(closed && mode === '3d')) || (mode === '3d' && (!!traits.sheet || (hyper && onSurface)));
@@ -304,7 +309,7 @@
 
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
-  $: bendHere = mode === '2d' || closed || !!surfaceKind || !!traits.glued || !!traits.net || !!traits.finite || inversive || proj;
+  $: bendHere = mode === '2d' || closed || !!surfaceKind || !!traits.glued || !!traits.net || !!traits.finite || !!traits.paper || inversive || proj;
   $: bendShown = (bendable || proj || hilbert) && !landing && !embedded && bendHere && bendOpen && !bendAside;
   /** On a phone, upright or on its side, the panel makes way for the other sheets that stand at the bottom. */
   $: bendAside = phone && (showInspector || presenting || tool === 'function');
@@ -529,6 +534,7 @@
       if (key === 'escape') {
         openGroup = null; menuOpen = false; keysOpen = false;
         if (anchorId !== null || picked.length) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
+        else if (tool === 'fold' && foldTool?.pending()) { foldTool.clear(); status = FOLD_HINT; }
         else if (tool !== 'select') setTool('select');
         else { selectedId = null; marqueeIds = []; redraw(); }
       } else if (event.shiftKey && key === 'g') toggleGrid();
@@ -547,7 +553,7 @@
       else if (key === 'enter' && tool === 'polygon' && picked.length >= 3) finishMulti();
       else if (key === '?') keysOpen = !keysOpen;
       // The space tools' keys belong to the 3D view; here "=" zooms in.
-      else if (!event.shiftKey && TOOL_META.some((item) => item.shortcut.toLowerCase() === key && !SPACE_ONLY.includes(item.id))) activate(TOOL_META.find((item) => item.shortcut.toLowerCase() === key)!.id);
+      else if (!event.shiftKey && keyed(key)) activate(keyed(key)!.id);
       else if (key === 'g') toggleGridSnap();
       else if (key === 'o') toggleObjectSnap();
       else if (key === '0' || key === 'f') fitView();
@@ -901,6 +907,7 @@
     circle_three: { picks: ['point', 'point', 'point'], prompts: ['Choose three points on the circle', 'choose the second point', 'choose the third point'], noun: 'circle', build: (e, i) => e.add_circle_three(i[0], i[1], i[2]) },
     polygon: { picks: [], prompts: ['Choose the first vertex', 'choose the next vertex', 'choose the next vertex, or click the first vertex / press Enter to close'], noun: 'polygon', build: (e, i) => e.add_polygon(i) },
     reflect: { picks: ['any', 'curve'], prompts: ['Choose the point or figure to reflect', 'choose the mirror line, segment or ray'], noun: 'reflection', build: (e, i) => carryOver(e, i[0], (p) => e.add_reflection(p, i[1])) },
+    lands: { picks: ['any', 'curve'], prompts: ['Choose the point, side or segment to carry over', 'choose the crease it is folded along'], noun: 'image', build: (e, i) => carryOver(e, i[0], (p) => e.add_reflection(p, i[1])) },
     reflect_point: { picks: ['any', 'point'], prompts: ['Choose the point or figure to reflect', 'choose the centre of the half-turn'], noun: 'reflection', build: (e, i) => carryOver(e, i[0], (p) => (family === 'minkowski' || normed ? e.add_dilation(p, i[1], -1) : e.add_rotation(p, i[1], 180))) },
     boost: { picks: ['any', 'point'], prompts: ['Choose the point or figure to boost', 'choose the centre of the boost'], noun: 'boost', param: 'rapidity', build: (e, i, p) => carryOver(e, i[0], (q) => e.add_boost(q, i[1], p)) },
     light_cone: { picks: ['point'], prompts: ['Choose an event to draw its light cone'], noun: 'light cone', build: (e, i) => { createdByTool.push(e.add_null_line(i[0], 0)); return e.add_null_line(i[0], 1); } },
@@ -1081,7 +1088,7 @@
   }
 
   /** A point the pointer can take hold of: a free one, one on a curve, which slides along it, or one at a given distance, which turns about its start. */
-  const draggable = (object: { kind: { type: string } }): boolean => ['point', 'point_on', 'offset'].includes(object.kind.type);
+  const draggable = (object: { kind: { type: string } }): boolean => ['point', 'point_on', 'offset'].includes(object.kind.type) || (object.kind.type === 'paper_corner' && snapshot.geometry?.paper?.kind === 'drawn');
 
   function movePlanePoint(id: number, x: number, y: number, first: boolean): void {
     if (!engine) return;
@@ -1135,13 +1142,15 @@
 
   /** A free point of the projective disk must stay a little inside its rim, the line at infinity, where a point has no place in the chart. */
   const PROJECTIVE_EDGE = 0.999;
-  $: DISK_HINT = traits.finite ? 'Click inside the square: it is the whole plane' : traits.glued ? 'Click inside the rectangle: it is the whole surface' : traits.net ? 'Click inside the net: it is the whole surface' : traits.edge(model) === 'horizon' ? 'Click inside the disk: its edge is the line at infinity, and a point there comes from a construction' : traits.edge(model) === 'rim' ? 'Click inside the disk: opposite points of its rim are one' : model === 'upper_half_plane' ? 'Click above the line, or on it for a point at infinity' : 'Click inside the disk, or on its edge for a point at infinity';
+  $: DISK_HINT = traits.paper ? 'Click on the paper' : traits.finite ? 'Click inside the square: it is the whole plane' : traits.glued ? 'Click inside the rectangle: it is the whole surface' : traits.net ? 'Click inside the net: it is the whole surface' : traits.edge(model) === 'horizon' ? 'Click inside the disk: its edge is the line at infinity, and a point there comes from a construction' : traits.edge(model) === 'rim' ? 'Click inside the disk: opposite points of its rim are one' : model === 'upper_half_plane' ? 'Click above the line, or on it for a point at infinity' : 'Click inside the disk, or on its edge for a point at infinity';
   /** The model whose rules a placed point follows, and the scale its snapping is judged at: in 3D positions are the disk's. */
   const placing = () => (mode === '3d' ? 'poincare_disk' : model);
   const placingScale = () => (mode === '3d' ? 300 : WORLD_SCALE * view.zoom);
   /** The radius on screen of what the disk rules below call the unit circle: a bent plane is drawn as large as
    * its curvature makes it. */
   const rimRadius = () => (mode === '2d' ? engine?.curvature_rim() ?? 1 : 1);
+  /** How far a place is from the sheet of paper. */
+  const offPaper = (world: Vec2): number => { const [x, y] = engine!.paper_place(world.x, world.y); return Math.hypot(x - world.x, y - world.y); };
   const outsideDisk = (world: Vec2) => {
     if (traits.glued) {
       // Only the rectangle is shown: a click beyond it is on nothing, though a point may be dragged over its sides.
@@ -1150,6 +1159,7 @@
       return Math.abs(world.x) > wide / 2 + slack || Math.abs(world.y) > high / 2 + slack;
     }
     if (traits.net) return (engine?.polyhedron_place(world.x, world.y)[2] ?? 0) > OUTSIDE_DISK_PX / 2 / placingScale();
+    if (traits.paper) return offPaper(world) > OUTSIDE_DISK_PX / 2 / placingScale();
     if (traits.finite) return Math.max(Math.abs(world.x), Math.abs(world.y)) > prime / 2 + OUTSIDE_DISK_PX / 2 / placingScale();
     const edge = traits.edge(placing()), rim = rimRadius();
     if (edge === 'ideal') return placeInPlane(placing(), world.x / rim, world.y / rim, placingScale() * rim) === null;
@@ -1322,7 +1332,7 @@
   }
 
   /** Names what stands in the way, lights it up and offers to delete it; false when nothing does. */
-  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: PlaceKind | null; solid?: PolyhedronKind; time?: number; globe?: boolean }): boolean {
+  function reportBlockers(blockers: BendReport['blockers'], asked: { k: number; elliptic: boolean; plane: PlaneId | null; surface?: PlaceKind | null; solid?: PolyhedronKind; paper?: { kind: PaperKind; ratio?: number }; time?: number; globe?: boolean }): boolean {
     const names = [
       ...snapshot.objects.filter((object) => blockers.objects.includes(object.id)).map(objectTitle),
       ...(blockers.constraints.length ? [`${blockers.constraints.length} constraint${blockers.constraints.length === 1 ? '' : 's'}`] : []),
@@ -1338,7 +1348,7 @@
   }
 
   /** Takes the flat plane to another metric or other sides, deleting what stands in the way when `remove`. */
-  function switchPlane(target: Exclude<PlaneId, 'polyhedral'>, remove = false): void {
+  function switchPlane(target: Exclude<PlaneId, 'polyhedral' | 'origami'>, remove = false): void {
     if (!engine || !bendable) return;
     settleBend();
     settleModel();
@@ -1555,6 +1565,71 @@
       status = error instanceof Error ? error.message : String(error);
     }
   }
+
+  /** Puts a sheet of paper under the figure, or another one. */
+  function enterPaper(kind: PaperKind, ratio?: number, remove = false): void {
+    if (!engine || !bendable) return;
+    settleBend();
+    settleModel();
+    settleGrowing();
+    const objects = snapshot.objects, shown = positions, there = !!traits.paper;
+    draggingId = null;
+    resetPicks();
+    foldTool?.reset();
+    crossfade();
+    try {
+      const { blockers } = engine.enter_paper(kind, ratio, remove);
+      refresh();
+      leaveSpaceless();
+      clearBlocked();
+      animatePresence(objects, shown);
+      if (reportBlockers(blockers, { k: 0, elliptic, plane: 'origami', paper: { kind, ratio } })) return;
+      if (!there) setTool('fold');
+      if (mode === '3d') space3d?.fit(); else glideToFrame();
+      status = there ? PAPERS.find((p) => p.kind === kind && (!p.ratio || p.ratio === ratio))?.says.replaceAll('$', '').replaceAll('\\sqrt2', '√2') ?? '' : mode === '3d' ? traits.inSpace : traits.welcome;
+      redraw();
+    } catch (error) {
+      status = error instanceof Error ? error.message : String(error);
+    }
+  }
+  function setPaperTo(paper: PaperConfig): void {
+    foldTool?.reset();
+    engine!.set_paper(paper);
+    refresh(true);
+  }
+
+  // --- Folding ---
+  let foldTool: FoldTool | undefined;
+  /** The folds to choose from, in the 3D view. */
+  let foldLines: SpaceItem[] = [];
+  /** What of the figure lies at a place of the paper as it is opened out, whichever view shows it. */
+  function probePaper(at: Vec2, finger: boolean): { point: number | null; curve: number | null } {
+    const flat = mode === '2d', [wide, high] = flat ? [canvas.clientWidth, canvas.clientHeight] : [2000, 2000], seen = flat ? view : { x: 0, y: 0, zoom: 1 };
+    const scale = WORLD_SCALE * seen.zoom, x = wide / 2 + seen.x + at.x * scale, y = high / 2 + seen.y - at.y * scale;
+    const point = hitTestPoint(snapshot, positions, x, y, wide, high, finger ? 22 : 12, seen);
+    return { point, curve: point === null ? hitTestCurve(snapshot, positions, straights, x, y, wide, high, finger ? 16 : 9, seen) : null };
+  }
+  function putPoint(at: Vec2): number {
+    const [x, y] = snapWorld(at.x, at.y, null), id = engine!.add_point(x, y);
+    refresh();
+    pulseAt({ x, y });
+    return id;
+  }
+  function foldsMade(ids: number[]): void {
+    refresh();
+    ids.forEach(startReveal);
+    selectedId = null;
+    if (mode === '3d') space3d?.sync();
+  }
+  /** The pointer on the sheet in space. */
+  function foldInSpace(phase: 'down' | 'move' | 'hover' | 'up' | 'click', at: Vec2 | null): boolean {
+    if (phase === 'down') return !!at && foldTool!.down(at, coarse);
+    if (phase === 'up') foldTool!.up();
+    else if (phase === 'move' && at) foldTool!.move(at, coarse);
+    else if (phase === 'hover') foldTool!.hover(at);
+    return true;
+  }
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
 
   /** How far the solid of the 3D view is folded: 0 its net, 1 closed. */
   let fold = 1;
@@ -1983,16 +2058,16 @@
   function frameOf(name: string): CanvasView {
     const rect = canvas.getBoundingClientRect();
     const frame = modelFrame(name);
-    if (traits.glued || traits.net || traits.finite || family === 'hilbert') {
+    if (traits.glued || traits.net || traits.finite || traits.paper || family === 'hilbert') {
       // The domains to choose from lie in the unit circle; one shaped by hand may go beyond it.
-      const edge = traits.glued ? [] : traits.finite ? [-prime / 2, -prime / 2, prime / 2, prime / 2] : traits.net ? engine!.polyhedron_net()!.faces.flat().flatMap((p) => [p.x, p.y]) : engine!.metric_boundary(), along = (k: number, end: (...of: number[]) => number) => end(end(-1, 1), ...edge.filter((_, i) => i % 2 === k));
+      const edge = traits.glued ? [] : traits.paper ? [...engine!.paper_outline()] : traits.finite ? [-prime / 2, -prime / 2, prime / 2, prime / 2] : traits.net ? engine!.polyhedron_net()!.faces.flat().flatMap((p) => [p.x, p.y]) : engine!.metric_boundary(), along = (k: number, end: (...of: number[]) => number) => end(end(-1, 1), ...edge.filter((_, i) => i % 2 === k));
       const [left, right, foot, head] = [along(0, Math.min), along(0, Math.max), along(1, Math.min), along(1, Math.max)];
       const [wide, high] = traits.glued ? engine!.glued_domain() : [right - left, head - foot];
       // It stands between the tools and the panel, with room for a line of words above and under it.
-      const free = clearing(), ring = surfaceKind === 'ring', top = embedded ? 24 : free.top + 34, bottom = embedded ? rect.height - takenBelow() - 24 : free.bottom - 34;
+      const free = clearing(), ring = surfaceKind === 'ring', top = embedded ? 24 : free.top + (traits.paper ? 50 : 34), bottom = embedded ? rect.height - takenBelow() - 24 : free.bottom - (traits.paper && !low ? 66 : 34);
       const scale = Math.min(ring ? .88 * free.right / wide : traits.glued ? frame.share * Math.min(free.right, rect.height) : 2 * frame.share * Math.min(free.right / wide, rect.height / high), Math.max(80, bottom - top) / high);
       const [x, y] = traits.glued ? [0, 0] : [(left + right) / 2 * scale, (foot + head) / 2 * scale];
-      return { x: (free.right - rect.width) / 2 - x, y: y + (ring || low || traits.net || traits.finite ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2)), zoom: scale / WORLD_SCALE };
+      return { x: (free.right - rect.width) / 2 - x, y: y + (ring || low || traits.net || traits.finite || traits.paper ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2)), zoom: scale / WORLD_SCALE };
     }
     // A bent plane is drawn as large as the unit and the curvature make it.
     const larger = engine?.curvature_rim() ?? 1;
@@ -2012,7 +2087,7 @@
     // Another metric is the same plane: the figure stays where it is.
     const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian' || of === 'inversive';
     if (snapshot.objects.length && open(previous) && open(now)) return;
-    if (curved && !open(now)) glideToFrame(); else resetView();
+    if ((curved || traits.paper) && !open(now)) glideToFrame(); else resetView();
   }
 
   /** The frame the camera was last sent to. */
@@ -2023,14 +2098,14 @@
   function followPanel(): void {
     const at = viewTarget ?? view, rest = frameShown ?? { x: 0, y: 0, zoom: 1 };
     if (!engine || !canvas || mode !== '2d' || at.x !== rest.x || at.y !== rest.y || at.zoom !== rest.zoom) return;
-    if (traits.glued || traits.net || traits.finite || hilbert) { if (frameShown) glideToFrame(); return; }
+    if (traits.glued || traits.net || traits.finite || traits.paper || hilbert) { if (frameShown) glideToFrame(); return; }
     if (low || frameShown?.x) { resetView(); return; }
     // On a small screen the panel of the potter's wheel reaches over the origin, which then stands above it for as long.
     const high = canvas.clientHeight, { top, bottom } = clearing(), over = surfaceKind === 'wheel' && bottom < high / 2 + 60;
     if (over || (frameShown?.y && riemann)) glideTo(frameShown = { x: 0, y: over ? (top + bottom - high) / 2 : 0, zoom: 1 });
   }
   $: if (bendHeight || (low && !bendShown)) followPanel();
-  $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron);
+  $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron ?? snapshot.geometry?.paper);
   $: if (extent) followPanel();
   /** How far down the tools at the top reach. */
   const dockFoot = () => { const tools = document.querySelector<HTMLElement>('.dock'); return tools && tools.offsetTop < window.innerHeight / 2 ? tools.offsetTop + tools.offsetHeight : 72; };
@@ -2241,23 +2316,34 @@
     if (mode === '3d' && closed) space3d?.sync(false, moving);
   }
 
-  function setMode(next: '2d' | '3d'): void {
+  /** The sheet has just come back from space: the flat picture takes over in its place. */
+  let laid = false;
+  function setMode(next: '2d' | '3d', lain = false): void {
     if (next === '3d' && traitsOf(family, place).space === false) { status = 'This plane has no 3D view'; return; }
     settleSurface();
     if (next === '3d') {
       mode = '3d';
       useStored(true);
-      setTool('select');
+      // The sheet of paper is folded in space as on the table.
+      if (!traits.paper) setTool('select');
       engine?.fit_surface();
       foldUp();
       refreshSpace();
       status = hyper ? surfaceStatus() : closed ? CLOSED : traits.globe || traits.sheet ? traits.inSpace : spaceItems ? 'Drag to orbit · scroll to zoom · pick a tool on the left to build in 3D' : 'Empty 3D space — pick a tool on the left and click to place points';
       if (closed) space3d?.announce(status);
+    } else if (traits.paper && mode === '3d' && !lain) {
+      // The sheet is laid on the table first.
+      space3d!.lieDown(() => {
+        if (mode !== '3d') return;
+        laid = true;
+        setMode('2d', true);
+        setTimeout(() => (laid = false), 300);
+      });
     } else {
       mode = '2d';
       useStored(false);
       readShadows();
-      setTool('select');
+      if (!traits.paper) setTool('select');
       status = 'Back to the 2D construction';
       kick();
     }
@@ -2448,6 +2534,8 @@
     ['Esc', 'Cancel'], ['Tab', 'Go from point to point on the canvas'], ['← ↑ ↓ →', 'Move the point or the selection by 10 pixels, with ⇧ by 1, or to the next node of the grid'], ['Enter', 'Finish a polygon'], ['⇧ drag', 'Select an area'], ['G', 'Snap to grid'], ['O', 'Snap to objects'],
     ['⇧ G', 'Grid'], ['⇧ A', 'Axes'], ['⇧ K', 'Open or fold the curvature panel'], ['?', 'This list'],
   ];
+  /** The tool of a key: two tools may share one where only one of them is to be had. */
+  const keyed = (key: string) => TOOL_META.find((item) => item.shortcut.toLowerCase() === key && !SPACE_ONLY.includes(item.id) && toolAvailable(family, item.id, place));
   const TOOL_KEYS = TOOL_META.filter((item) => item.shortcut);
 
   // --- Reference of the formula language ---
@@ -2618,6 +2706,10 @@
     const k = object.kind;
     switch (k.type) {
       case 'segment': return e.add_segment(image(k.data.start), image(k.data.end));
+      case 'paper_edge': {
+        const corners = snapshot.objects.flatMap((o) => (o.kind.type === 'paper_corner' ? [{ id: o.id, at: o.kind.data.index }] : [])).sort((a, b) => a.at - b.at);
+        return e.add_segment(image(corners[k.data.index].id), image(corners[(k.data.index + 1) % corners.length].id));
+      }
       case 'line': return e.add_line(image(k.data.start), image(k.data.end));
       case 'ray': return e.add_ray(image(k.data.start), image(k.data.through));
       case 'polygon': return e.add_polygon(k.data.vertices.map(image));
@@ -2905,6 +2997,7 @@
         preview = ring.length === 3 ? { ...preview, ring: { center: { x: ring[0], y: ring[1] }, radius: ring[2] } } : ring.length > 3 ? { ...preview, geodesic: ring } : null;
       }
     }
+    const sheet = traits.paper ? paperNow() : null, folded = sheet?.folded ?? null;
     // A bent plane in its own disk or sphere draws its boundary from its curvature, and so does the Klein disk.
     const plain = mode === '2d' && (isDisk(model) ? !turning || isDisk(turning.from) : !turning && isPlain(family, model));
     setSphericalView(family === 'spherical' && !plain);
@@ -2963,6 +3056,9 @@
       }
       setHyperbolicAngles(readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle' || (o.kind.type === 'measure' && o.kind.data.quantity === 'parallel_angle')) ? engine.hyperbolic_angles() : []));
     }
+    setPaper(sheet);
+    // What is on folded paper is seen where the engine says it has come to.
+    if (folded) { setHyperbolicCurves(folded.strokes); modelBoundary = NOWHERE; }
     if (hcCache) {
       // A Cayley–Klein chart sends its circles of simultaneous events as lines far longer than any screen: they
       // are cut to the view, again whenever the view moves. So are the rays of light among black holes, and the lines of
@@ -3000,22 +3096,30 @@
     followLattice();
     setCurveNames(besideCurves(namesToPlace(snapshot), 'curve_places'), WORLD_SCALE * view.zoom);
     setLineMarks(besideCurves(marksToPlace(snapshot), 'curve_marks'));
-    setCircleGeometries(circles);
-    setArcGeometries(arcs);
-    setConicGeometries(conics);
+    setCircleGeometries(folded ? new Map() : circles);
+    setArcGeometries(folded ? new Map() : arcs);
+    setConicGeometries(folded ? new Map() : conics);
     setFunctionSampler((id, a, b, n) => { try { return engine?.function_samples(id, a, b, n) ?? null; } catch { return null; } });
     setImplicitSampler((id, x0, y0, x1, y1, cols, rows) => engine?.implicit_runs(id, x0, y0, x1, y1, cols, rows) ?? null);
     setAreaSampler((id, x0, y0, x1, y1, cols) => engine?.graph_area(id, x0, y0, x1, y1, cols) ?? null);
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
-    const shown = traits.finite ? lattice.places : morphedPositions(performance.now());
-    drawConstruction(canvas, snapshot, shown, straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
+    const shown = folded ? folded.points : traits.finite ? lattice.places : morphedPositions(performance.now());
+    drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       drawShape(context);
+      foldTool?.draw(context, screenAt, accent());
       if (ring.draw(context, at ? screenAt(at) : null, accent())) kick();
     } });
     // What the drawing itself has set in motion, such as a name going to the other side of its curve.
     if (namesMoving(performance.now()) || gridTurning()) kick();
+  }
+
+  const NOWHERE = new Float64Array();
+  /** The sheet of paper as it lies now, folded or opened out. */
+  function paperNow(): PaperNow {
+    const folded = foldTool?.folding() ? readFolded(engine!.folded_view()) : null;
+    return { faces: folded?.faces ?? [{ ring: engine!.paper_outline(), back: false }], ink: paperInk(snapshot.geometry?.paper?.colours), folded, share: foldTool?.share() ?? 0 };
   }
 
   /** The part of the canvas that the panels leave free: how far it is from each edge, `[left, right, top, bottom]`. */
@@ -3093,7 +3197,12 @@
     ghosts = ghosts.filter((ghost) => now - ghost.t0 < GHOST_MS);
     if (ghosts.length) busy = true;
     if (pins.step(now, dt, hoverId)) busy = true;
-    if (glowMoving() || netMoving()) busy = true;
+    if (glowMoving() || netMoving() || paperMoving()) busy = true;
+    if (foldTool) {
+      const { paper, busy: turning } = foldTool.step(dt);
+      if (paper && mode === '3d') space3d?.sync(false, true, true);
+      if (turning) busy = true;
+    }
     redraw();
     if (busy) kick(); else lastFrame = 0;
   }
@@ -3372,6 +3481,8 @@
 
   function setTool(next: Tool): void {
     if (next === 'infinity') { addInfinity(); return; }
+    // Its key may be pressed where a sheet of paper has no such tool.
+    if (traits.paper && !toolAvailable(family, next, place)) return;
     if (mode === '3d' && round && hyper && SPACE_ONLY.includes(next)) { wanted = next; openGroup = null; switchSurface('ball'); return; }
     if (mode === '3d' && !round) {
       tool = next;
@@ -3394,9 +3505,11 @@
           ? 'Type a formula in x, an equation, inequalities, or k = 2 for a slider, and press Enter'
           : next === 'graph_area' ? AREA_HINT
           : next === 'region_corners' ? 'Click the region that the inequalities have in common'
+          : next === 'fold' ? FOLD_HINT
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
   }
 
+  const FOLD_HINT = 'Drag a point or a side to where it is to land, or tap a point or a line the crease goes through';
   const AREA_HINT = 'Click a graph where the region begins: a number, or a point on it';
   /** The graph a region is being made under, and where it begins. */
   let areaFrom: { graph: number; from: string } | null = null;
@@ -3520,6 +3633,7 @@
         groupPress = null;
         marquee = null;
         panStart = null;
+        foldTool?.release();
         finishPointer();
         const [a, b] = [...touches.values()];
         gesture = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -3537,6 +3651,15 @@
     const finger = event.pointerType === 'touch';
     const copy = copyAt(position, finger);
     if (copy) { heldCopy = copy.deck; position = copy.place; }
+    if (tool === 'fold') {
+      if (!foldTool!.down(position.world, finger)) {
+        viewTarget = null;
+        panStart = { x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y };
+        canvas.classList.add('is-panning');
+      }
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     const pointId = hitTestPoint(snapshot, positions, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 22 : 12, view);
 
     if (tool === 'select') {
@@ -3636,8 +3759,10 @@
   let globePress: { id: number; x: number; y: number; world: Vec2 | null } | null = null;
   /** The Riemann sphere while it is held: the direction that is under the pointer, and what the press was on. */
   let ballGrab: { at: number[]; press: GlobeHit; moved: boolean } | null = null;
-  function globeEvent(phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit): boolean {
+  function globeEvent(phase: 'down' | 'move' | 'hover' | 'up' | 'click', hit: GlobeHit): boolean {
     if (!engine || !ready) return false;
+    if (tool === 'fold') return foldInSpace(phase, hit.world);
+    if (phase === 'hover') return false;
     if (phase === 'down' || phase === 'click') settleSurface();
     if (phase !== 'move') heldCopy = null;
     // A dot of a line or circle of a finite plane belongs to it, and is no point of the figure.
@@ -3687,7 +3812,7 @@
       }
       if (draggingId === null || !hit.world) return true;
       try {
-        const [x, y] = traits.finite ? snapWorld(hit.world.x, hit.world.y, draggingId) : [hit.world.x, hit.world.y];
+        const [x, y] = traits.finite || traits.paper ? snapWorld(hit.world.x, hit.world.y, draggingId) : [hit.world.x, hit.world.y];
         engine.move_point(draggingId, x, y);
         lastDrag = { x, y };
         if (snapshot.constraints?.length) engine.live_solve();
@@ -3963,6 +4088,11 @@
   function handlePointerMove(event: PointerEvent): void {
     if (touches.size >= 2) { moveGesture(event); return; }
     trackCursor(event);
+    if (tool === 'fold' && !panStart) {
+      const position = pointerPosition(event);
+      if (position) foldTool!.move(position.world, event.pointerType === 'touch');
+      return;
+    }
     if (nameGrab || groupPress || shapeGrab) {
       const position = pointerPosition(event);
       if (!position) return;
@@ -4139,6 +4269,7 @@
   }
 
   function finishPointer(): void {
+    foldTool?.up();
     if (nameGrab) dropName();
     if (shapeGrab) { shapeGrab = shapes.held = null; refresh(); }
     if (groupPress || group) dropGroup();
@@ -4225,7 +4356,7 @@
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = canvas.getBoundingClientRect();
     const equator = embedded && family === 'spherical' ? engine!.curvature_rim() : 0;
-    if (curved && !equator && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued)) { glideToFrame(); status = traits.framed(model); return; }
+    if (traits.paper || (curved && !equator && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued))) { glideToFrame(); status = traits.framed(model); return; }
     const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
     if (inversive) {
       // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
@@ -4308,6 +4439,9 @@
     }
     // Beside the net there is nothing: a point dragged out of it stays on its edge.
     if (traits.net) [x, y] = engine.polyhedron_place(x, y);
+    // A corner of a sheet of one's own is pulled out of the paper, which follows it.
+    const corner = traits.paper && excludeId !== null && snapshot.objects.some((o) => o.id === excludeId && o.kind.type === 'paper_corner');
+    if (traits.paper && !corner) [x, y] = engine.paper_place(x, y);
     // On a sphere every position is one, and the engine brings what is past the elliptic rim in from the other side.
     if (traits.globe && (!inversive || snapshot.geometry?.motion?.flow || Math.abs(snapshot.geometry?.motion?.ball?.[0] ?? 1) < 1)) return [x, y];
     if (hyper) {
@@ -4328,6 +4462,8 @@
     }
     if (!gridSnap || !canSnapGrid) return [x, y];
     const [sx, sy] = engine.snap_to_grid(x, y, GRID_STEP);
+    // The nearest node of the grid may lie beside the paper.
+    if (traits.paper && !corner) { const [px, py] = engine.paper_place(sx, sy); return [px, py]; }
     return [sx, sy];
   }
 
@@ -4384,6 +4520,7 @@
     } else {
       const before = snapshot.objects, k = documentK, was = family, drawn = model, wasClosed = closed;
       if (!engine.undo()) { lastDepths[0] += 1; return; }
+      foldTool?.reset();
       order.pop(); redoOrder.push('2d');
       selectedId = null;
       anchorId = null;
@@ -4414,6 +4551,7 @@
     } else {
       const before = snapshot.objects, k = documentK, was = family, drawn = model, wasClosed = closed;
       if (!engine.redo()) { lastDepths[0] -= 1; return; }
+      foldTool?.reset();
       redoOrder.pop(); order.push('2d');
       selectedId = null;
       anchorId = null;
@@ -4465,6 +4603,7 @@
     settleSurface();
     if (presenting) presentation.stopPresenting();
     crossfade();
+    foldTool?.reset();
     engine.reset();
     mode = '2d';
     useStored(false);
@@ -4759,6 +4898,8 @@
     return object.kind.type === 'implicit' ? object.kind.data.expression : '';
   }
   $: pinnedPoints = fixedPoints(snapshot.constraints);
+  /** The creases, which are dashed in space too. */
+  $: creases = new Set(traits.paper ? snapshot.objects.filter((o) => o.style?.dash && o.style.dash !== 'solid').map((o) => o.id) : []);
   $: globeTones = new Map(snapshot.objects.flatMap((o) => { const color = toneOf(o, pinnedPoints); return color ? [[o.id, color] as const] : []; }));
   $: functionObjects = snapshot.objects.filter(isFunctionObject);
   // --- Duplicate, the context menu, layers and the command palette ---
@@ -4979,7 +5120,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:stack-dock={stackDock} class:low class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
+<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:on-paper={traits.paper} class:laid class:stack-dock={stackDock} class:low class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && !low && mode === '3d' ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
@@ -5002,14 +5143,14 @@
         onpointermove={handlePointerMove}
         onpointerup={endPointer}
         onpointercancel={endPointer}
-        onpointerleave={() => { pointerAt = null; overShape = false; if (hoverId !== null || cursorWorld || shapes.shown || cutAt !== null) { hoverId = cutAt = null; cursorWorld = null; redraw(); kick(); } }}
+        onpointerleave={(event) => { pointerAt = null; if (event.pointerType !== 'touch') foldTool?.hover(null); overShape = false; if (hoverId !== null || cursorWorld || shapes.shown || cutAt !== null) { hoverId = cutAt = null; cursorWorld = null; redraw(); kick(); } }}
         onwheel={handleWheel}
         onlostpointercapture={(event) => { if (!touches.has(event.pointerId)) finishPointer(); }}
       ></canvas>
     </div>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} foot={panelFoot} aside={bendSide} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} closed={closed && mode === '3d'} surface={hyper && onSurface ? surface : traits.net ? 'net' : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
+    <Space3D bind:this={space3d} {engine} foot={panelFoot} aside={bendSide} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} globe={round} ball={hyper && !round} closed={closed && mode === '3d'} surface={hyper && onSurface ? surface : traits.net ? 'net' : traits.sheet ? surfaceKind ?? 'sheet' : ''} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} {creases} table={() => ({ x: canvas.clientWidth / 2 + view.x, y: canvas.clientHeight / 2 + view.y, unit: WORLD_SCALE * view.zoom })} trail={tool === 'fold'} paper={traits.paper ? paperInk(snapshot.geometry?.paper?.colours) : null} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={traits.paper ? foldLines : plane3d} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round && !traits.paper ? globeGrid : showGrid) && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !traits.paper && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -5033,7 +5174,7 @@
 
   {#if !embedded}
     <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
-      {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
+      {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {enterPaper} setPaper={setPaperTo} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 
     <div class="hud hud-left">
@@ -5183,7 +5324,7 @@
       </dl>
       <p class="menu-label">Tools</p>
       <dl class="key-list">
-        {#each TOOL_KEYS as item (item.id)}<dt><kbd>{item.shortcut}</kbd></dt><dd>{item.label}{SPACE_ONLY.includes(item.id) ? ' (3D)' : ''}</dd>{/each}
+        {#each TOOL_KEYS as item (item.id)}<dt><kbd>{item.shortcut}</kbd></dt><dd>{item.label}{SPACE_ONLY.includes(item.id) ? ' (3D)' : item.id === 'fold' || item.id === 'lands' ? ' (origami)' : ''}</dd>{/each}
       </dl>
     </aside>
   {/if}
@@ -5273,6 +5414,12 @@
       </div>
       <p class="landing-copy landing-foot">Local-first · nothing leaves your device</p>
     </section>
+  {/if}
+
+  {#if traits.paper && ready}
+    <FoldTool bind:this={foldTool} bind:status bind:waiting={foldLines} {engine} {snapshot} {positions} {kick} active={tool === 'fold'} probe={probePaper} place={putPoint} made={foldsMade}
+      reach={(px) => px / (mode === '3d' ? WORLD_SCALE : placingScale())} beside={(at) => offPaper(at) > OUTSIDE_DISK_PX / 2 / placingScale()}
+      foot={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} />
   {/if}
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}

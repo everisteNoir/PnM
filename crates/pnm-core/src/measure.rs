@@ -77,13 +77,15 @@ impl Quantity {
     /// Whether this quantity means something in a geometry family.
     pub fn supported_in(self, family: GeometryFamily) -> bool {
         if self == Self::Dot {
-            return family == GeometryFamily::Euclidean;
+            return family.is_euclidean();
         }
         if self == Self::Quadrance {
             return family == GeometryFamily::Finite;
         }
         match family {
-            GeometryFamily::Euclidean => !matches!(self, Self::CrossRatio | Self::ParallelAngle),
+            GeometryFamily::Euclidean | GeometryFamily::Origami => {
+                !matches!(self, Self::CrossRatio | Self::ParallelAngle)
+            }
             // Intervals and areas; a perimeter would add times to distances.
             GeometryFamily::Minkowski | GeometryFamily::CayleyKlein => matches!(
                 self,
@@ -443,6 +445,7 @@ impl Construction {
                 matches!(
                     first,
                     ObjectKind::Segment { .. }
+                        | ObjectKind::PaperEdge { .. }
                         | ObjectKind::Arc { .. }
                         | ObjectKind::Semicircle { .. }
                 ) || first.is_circle()
@@ -648,8 +651,11 @@ impl Construction {
                     middle(targets[0], targets[1]),
                 ),
                 Quantity::Length => match kind {
-                    Some(ObjectKind::Segment { start, end }) => {
-                        (distance(*start, *end), middle(*start, *end))
+                    Some(k @ (ObjectKind::Segment { .. } | ObjectKind::PaperEdge { .. })) => {
+                        match self.segment_ends(k) {
+                            Some((start, end)) => (distance(start, end), middle(start, end)),
+                            None => (None, None),
+                        }
                     }
                     Some(k) if k.is_circle() => {
                         circles.get(&target).map_or((None, None), |(c, r)| {
@@ -779,9 +785,7 @@ impl Construction {
             };
             let ends = match (quantity, kind) {
                 (Quantity::Distance, _) => Some((targets[0], targets[1])),
-                (Quantity::Length, Some(ObjectKind::Segment { start, end })) => {
-                    Some((*start, *end))
-                }
+                (Quantity::Length, Some(kind)) => self.segment_ends(kind),
                 _ => None,
             };
             let dimension =

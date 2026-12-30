@@ -179,7 +179,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     }
     if !matches!(
         construction.geometry.family,
-        GeometryFamily::Euclidean | GeometryFamily::Minkowski
+        GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami
     ) {
         let mut scene = crate::export_curved::scene(construction);
         construction.export_copies(&mut scene, construction.view_map());
@@ -734,7 +734,8 @@ fn manim_tone(kind: &str) -> Option<&'static str> {
         | "tangent_at"
         | "polar"
         | "conic_polar"
-        | "null_line" => "#2e9a78",
+        | "null_line"
+        | "fold" => "#2e9a78",
         "circle"
         | "circle_radius"
         | "circle_through_three"
@@ -843,7 +844,7 @@ fn escape_xml(text: &str) -> String {
 fn options_for(construction: &Construction, options: &ExportOptions) -> ExportOptions {
     let flat = matches!(
         construction.geometry.family,
-        GeometryFamily::Euclidean | GeometryFamily::Minkowski
+        GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami
     );
     ExportOptions {
         grid: options.grid && flat,

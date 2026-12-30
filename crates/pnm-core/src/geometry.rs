@@ -49,6 +49,8 @@ pub enum GeometryFamily {
     Polyhedral,
     /// The plane whose coordinates are the integers mod a prime, its `finite` config (see `finite`).
     Finite,
+    /// The Euclidean plane with a sheet of paper on it, its `paper` config, that can be folded (see `origami`).
+    Origami,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -96,6 +98,8 @@ pub enum GeometryModel {
     PolyhedronNet,
     /// A finite plane as the square grid of its points, zero in the middle.
     FiniteGrid,
+    /// A sheet of paper seen from above.
+    PaperSheet,
 }
 
 /// The corners of a polygon kept in a document: at most [`crate::norm::MAX_CORNERS`], written as a list.
@@ -387,6 +391,57 @@ pub struct FiniteConfig {
     pub p: i64,
 }
 
+/// The shapes a sheet of paper comes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaperKind {
+    #[default]
+    Square,
+    /// A rectangle, `ratio` times as wide as it is high.
+    Rectangle,
+    /// The equilateral triangle.
+    Triangle,
+    /// The isosceles triangle with a right angle.
+    RightTriangle,
+    Pentagon,
+    Hexagon,
+    Octagon,
+    Circle,
+    /// A convex polygon with the given corners.
+    Drawn,
+}
+
+/// The two sides of a sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaperColours {
+    #[default]
+    Blue,
+    Red,
+    Green,
+    Gold,
+    Violet,
+    White,
+}
+
+/// The sheet of an origami document, in the middle of the plane.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaperConfig {
+    pub kind: PaperKind,
+    /// The side of a regular sheet, the width of a rectangle, a leg of the right triangle, the radius of a round one. For
+    /// a drawn sheet it is 1: its corners say how large it is.
+    pub size: f64,
+    /// Width by height; only a rectangle has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f64>,
+    /// The corners of a drawn sheet, anticlockwise.
+    #[serde(default, skip_serializing_if = "Corners::is_empty")]
+    pub corners: Corners,
+    #[serde(default)]
+    pub colours: PaperColours,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryConfig {
@@ -432,6 +487,9 @@ pub struct GeometryConfig {
     /// The prime of a finite plane; only that family has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finite: Option<FiniteConfig>,
+    /// The sheet of paper; only an origami document has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper: Option<PaperConfig>,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -467,9 +525,12 @@ impl GeometryFamily {
     /// Gaussian curvature of the constant-curvature families; `None` for projective geometry.
     pub fn curvature(self) -> Option<f64> {
         match self {
-            Self::Euclidean | Self::Minkowski | Self::Torus | Self::Mobius | Self::KleinBottle => {
-                Some(0.0)
-            }
+            Self::Euclidean
+            | Self::Minkowski
+            | Self::Torus
+            | Self::Mobius
+            | Self::KleinBottle
+            | Self::Origami => Some(0.0),
             Self::Hyperbolic => Some(-1.0),
             Self::Spherical | Self::Elliptic => Some(1.0),
             Self::Projective
@@ -482,6 +543,11 @@ impl GeometryFamily {
             | Self::Polyhedral
             | Self::Finite => None,
         }
+    }
+
+    /// Whether this is the Euclidean plane, with a sheet of paper on it or without.
+    pub fn is_euclidean(self) -> bool {
+        matches!(self, Self::Euclidean | Self::Origami)
     }
 
     /// Whether lengths and angles mean something in this family.
@@ -509,6 +575,7 @@ impl GeometryFamily {
             Self::Inversive => GeometryModel::InversivePlane,
             Self::Polyhedral => GeometryModel::PolyhedronNet,
             Self::Finite => GeometryModel::FiniteGrid,
+            Self::Origami => GeometryModel::PaperSheet,
         }
     }
 }
@@ -535,6 +602,7 @@ impl GeometryConfig {
             finite: (family == GeometryFamily::Finite).then_some(FiniteConfig {
                 p: crate::finite::DEFAULT_MODULUS,
             }),
+            paper: (family == GeometryFamily::Origami).then(|| PaperConfig::of(PaperKind::Square)),
             passing: None,
         }
     }
@@ -612,6 +680,11 @@ impl GeometryConfig {
             (GeometryFamily::Finite, None) => false,
             (_, finite) => finite.is_none(),
         };
+        let paper = match (self.family, self.paper) {
+            (GeometryFamily::Origami, Some(p)) => p.is_valid(),
+            (GeometryFamily::Origami, None) => false,
+            (_, paper) => paper.is_none(),
+        };
         let measured =
             !matches!(
                 self.family,
@@ -621,6 +694,7 @@ impl GeometryConfig {
                     | GeometryFamily::Inversive
                     | GeometryFamily::Polyhedral
                     | GeometryFamily::Finite
+                    | GeometryFamily::Origami
             ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature
             || !unit
@@ -634,6 +708,7 @@ impl GeometryConfig {
             || !polyhedron
             || !space
             || !finite
+            || !paper
             || !measured
         {
             return Err(GeometryError::InvalidProject(
@@ -685,6 +760,7 @@ mod tests {
             GeometryFamily::Hilbert,
             GeometryFamily::Inversive,
             GeometryFamily::Finite,
+            GeometryFamily::Origami,
         ] {
             assert!(GeometryConfig::new(family).validate().is_ok());
         }

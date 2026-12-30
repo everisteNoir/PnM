@@ -1,8 +1,10 @@
+use pnm_core::fold::Folding;
 use pnm_core::geometry::{
-    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, PolyhedronConfig,
-    PolyhedronKind, SurfaceConfig, SurfaceKind,
+    Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, PaperConfig,
+    PaperKind, PolyhedronConfig, PolyhedronKind, SurfaceConfig, SurfaceKind,
 };
 use pnm_core::inversive::{FlowKind, MotionConfig};
+use pnm_core::origami::{Crease, FoldCondition};
 use pnm_core::places::Drawn;
 use pnm_core::space::{Item, ItemKind, Space};
 use pnm_core::symmetry::{Deck, SymmetryConfig};
@@ -42,6 +44,8 @@ pub struct PnmEngine {
     twist: f64,
     /// How far the solid of the 3D view is folded, from its net (0) to closed (1).
     fold: f64,
+    /// How the sheet of paper is folded while it is shown so.
+    folding: Option<Folding>,
     /// The angle by which the 3D view turns the space of a spherical document.
     space_turn: f64,
     /// How far from the figure the 3D view shows the copies of a kaleidoscope.
@@ -90,6 +94,7 @@ impl PnmEngine {
             unit: 1.0,
             twist: 0.0,
             fold: 1.0,
+            folding: None,
             space_turn: 0.0,
             front: f64::MAX,
             motion_base: None,
@@ -110,6 +115,7 @@ impl PnmEngine {
     pub fn load_json(&mut self, source: &str) -> Result<(), JsValue> {
         let loaded = Construction::from_json(source).map_err(js_error)?;
         self.construction = loaded.opened().map_err(js_error)?;
+        self.folding = None;
         self.history.clear();
         self.solid_undo.clear();
         self.solid_redo.clear();
@@ -401,6 +407,7 @@ impl PnmEngine {
             "inversive" => Construction::new_inversive(),
             "polyhedral" => Construction::new_polyhedral(),
             "finite" => Construction::new_finite(),
+            "origami" => Construction::new_origami(),
             "torus" => Construction::new_glued(GeometryFamily::Torus).map_err(js_error)?,
             "mobius" => Construction::new_glued(GeometryFamily::Mobius).map_err(js_error)?,
             "klein_bottle" => {
@@ -419,6 +426,7 @@ impl PnmEngine {
             }
         };
         self.construction = fresh.opened().map_err(js_error)?;
+        self.folding = None;
         self.history.clear();
         self.solid_undo.clear();
         self.solid_redo.clear();
@@ -763,6 +771,170 @@ impl PnmEngine {
         let twins = self.construction.polyhedron_twins();
         let flat = |(id, p): (ObjectId, Vec2)| [f64::from(id.0), p.x, p.y];
         twins.into_iter().flat_map(flat).collect()
+    }
+
+    /// Puts a sheet of paper under the figure, or another one: `"square"`, `"rectangle"` (`ratio` is its width by its
+    /// height), `"triangle"`, `"right_triangle"`, `"pentagon"`, `"hexagon"`, `"octagon"`, `"circle"` or `"drawn"`. Reports
+    /// what stands in the way as [`Self::switch_plane`] does.
+    pub fn enter_paper(
+        &mut self,
+        kind: &str,
+        ratio: Option<f64>,
+        remove: bool,
+    ) -> Result<JsValue, JsValue> {
+        let kind: PaperKind =
+            serde_json::from_value(kind.into()).map_err(|_| JsValue::from_str("unknown paper"))?;
+        let mut paper = PaperConfig::of(kind);
+        if let Some(ratio) = ratio {
+            paper.ratio = Some(ratio);
+        }
+        if let Some(before) = &self.construction.geometry.paper {
+            paper.colours = before.colours;
+            // A sheet of one's own begins as the one that lies there, if that has corners.
+            if kind == PaperKind::Drawn && before.corner_count() > 0 {
+                paper.corners = Corners::new(&before.corners()).unwrap_or(paper.corners);
+            }
+        }
+        self.end_turn();
+        self.folding = None;
+        let solids = self.construction.solids.clone();
+        let report = self
+            .history
+            .enter_paper(&mut self.construction, paper, remove)
+            .map_err(js_error)?;
+        if self.construction.solids != solids {
+            self.solid_undo.clear();
+            self.solid_redo.clear();
+        }
+        serde_wasm_bindgen::to_value(&report).map_err(js_error)
+    }
+
+    /// Gives the sheet the size, proportion, colours and corners of `paper`, which is the `geometry.paper` of a snapshot
+    /// with some of them changed; one drag is one undo step.
+    pub fn set_paper(&mut self, paper: JsValue) -> Result<(), JsValue> {
+        let paper = serde_wasm_bindgen::from_value(paper).map_err(js_error)?;
+        self.folding = None;
+        self.history
+            .set_paper(&mut self.construction, paper)
+            .map_err(js_error)
+    }
+
+    /// The outline of the sheet, `[x0, y0, ...]` anticlockwise; empty in another geometry.
+    pub fn paper_outline(&self) -> Vec<f64> {
+        let sheet = self.construction.paper_sheet();
+        sheet.map_or_else(Vec::new, |s| flat(&s.outline))
+    }
+
+    /// The place of the sheet nearest to `(x, y)`; empty in another geometry.
+    pub fn paper_place(&self, x: f64, y: f64) -> Vec<f64> {
+        let sheet = self.construction.paper_sheet();
+        sheet.map_or_else(Vec::new, |s| flat(&[s.nearest(Vec2::new(x, y))]))
+    }
+
+    /// Every fold that does what the conditions say, as the JSON of `{ axiom, folds }`: the number of the Huzita–Justin axiom, if they
+    /// are one, and each crease with its number, its normal and offset, whether it goes across the paper and whether what is
+    /// brought somewhere lands on the paper.
+    pub fn fold_choices(&self, conditions: JsValue) -> Result<String, JsValue> {
+        let conditions = fold_conditions(conditions)?;
+        let choices = self
+            .construction
+            .fold_choices(&conditions)
+            .map_err(js_error)?;
+        let folds: Vec<_> = choices
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "index": c.index,
+                    "crease": [c.crease.normal.x, c.crease.normal.y, c.crease.offset],
+                    "cuts": c.cuts,
+                    "lands": c.lands,
+                    "ends": c.ends.map(|e| flat(&e)),
+                    "images": flat(&c.images),
+                })
+            })
+            .collect();
+        let axiom = self.construction.fold_axiom(&conditions);
+        Ok(serde_json::json!({ "axiom": axiom, "folds": folds }).to_string())
+    }
+
+    /// The crease `[nx, ny, d]` that takes the place `(px, py)` as near to `(x, y)` as the condition given before allows (or
+    /// none, `null`); empty when there is none.
+    pub fn fold_toward(
+        &self,
+        before: JsValue,
+        px: f64,
+        py: f64,
+        x: f64,
+        y: f64,
+    ) -> Result<Vec<f64>, JsValue> {
+        let before: Option<FoldCondition> =
+            serde_wasm_bindgen::from_value(before).map_err(js_error)?;
+        let crease =
+            self.construction
+                .fold_toward(before.as_ref(), Vec2::new(px, py), Vec2::new(x, y));
+        Ok(crease.map_or_else(Vec::new, |c| vec![c.normal.x, c.normal.y, c.offset]))
+    }
+
+    /// The crease `[nx, ny, d]` of a fold in the document; empty while there is no such fold.
+    pub fn crease(&self, id: u32) -> Vec<f64> {
+        self.construction
+            .crease(oid(id))
+            .map_or_else(Vec::new, |c| vec![c.normal.x, c.normal.y, c.offset])
+    }
+
+    /// Makes the crease with the number `index` among those [`Self::fold_choices`] gives.
+    pub fn add_fold(&mut self, conditions: JsValue, index: u8) -> Result<u32, JsValue> {
+        let conditions = fold_conditions(conditions)?;
+        self.create(|c| c.add_fold(conditions, index))
+    }
+
+    /// Shows the sheet folded about the crease `[nx, ny, d]`, `share` of the way over, with the side of the place `toward`
+    /// (`[x, y]`, or empty for the smaller side) turning; no crease opens it again. It belongs to the view and not to the
+    /// document. Returns whether the crease goes across the paper.
+    pub fn set_folding(&mut self, crease: &[f64], toward: &[f64], share: f64) -> bool {
+        self.folding = match *crease {
+            [x, y, offset] => {
+                let normal = Vec2::new(x, y);
+                let toward = match *toward {
+                    [x, y] => Some(Vec2::new(x, y)),
+                    _ => None,
+                };
+                self.construction
+                    .folding(Crease { normal, offset }, toward, share)
+            }
+            _ => None,
+        };
+        self.folding.is_some()
+    }
+
+    /// The sheet as it is folded now, seen from above, as records `kind, id, under, n` with `n` numbers after them: 0 a part of
+    /// the sheet, the last on top (`under` is 1 when its back is seen), 1 a stroke with NaN between its runs, 2 a point,
+    /// 3 an inside. `under` of these is 1 when paper is over them.
+    pub fn folded_view(&self) -> Vec<f64> {
+        let view = self.construction.folded_view(self.folding.as_ref());
+        let mut out: Vec<f64> = Vec::new();
+        let mut put = |kind: f64, id: u32, under: bool, list: &[f64]| {
+            out.extend([
+                kind,
+                f64::from(id),
+                f64::from(u8::from(under)),
+                list.len() as f64,
+            ]);
+            out.extend(list);
+        };
+        for (i, face) in view.faces.iter().enumerate() {
+            put(0.0, 0, view.turned && i > 0, &flat(face));
+        }
+        for (id, under, run) in &view.strokes {
+            put(1.0, id.0, *under, run);
+        }
+        for (id, under, p) in &view.points {
+            put(2.0, id.0, *under, &[p.x, p.y]);
+        }
+        for (id, under, ring) in &view.fills {
+            put(3.0, id.0, *under, &flat(ring));
+        }
+        out
     }
 
     /// Lets a finite plane count by the prime `p`, from 3 to 23; one drag of the slider is one undo step. Free points outside
@@ -1708,6 +1880,12 @@ impl PnmEngine {
         } else {
             self.pointed(x, y)
         };
+        if let Some(paper) = self.construction.paper_with_corner(oid(id), position) {
+            return self
+                .history
+                .set_paper(&mut self.construction, paper)
+                .map_err(js_error);
+        }
         self.history
             .move_point(&mut self.construction, pnm_core::ObjectId(id), position)
             .map_err(js_error)
@@ -2321,6 +2499,9 @@ impl PnmEngine {
         if self.construction.is_polyhedral() {
             return self.construction.polyhedron_items(self.fold);
         }
+        if self.construction.is_origami() {
+            return self.construction.paper_items(self.folding.as_ref());
+        }
         if self.construction.on_quadric() {
             return self.construction.ck_surface_items(self.unit);
         }
@@ -2473,6 +2654,18 @@ impl PnmEngine {
                 .construction
                 .polyhedron_under(origin, direction, self.fold)
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_origami()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            // What is dragged goes over the table the sheet lies on, also beside it and under the part that is lifted.
+            let under = if near.is_empty() {
+                self.construction
+                    .paper_under(origin, direction, self.folding.as_ref())
+            } else {
+                Construction::table_under(origin, direction)
+            };
+            return under.map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_finite_plane()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
@@ -3512,6 +3705,14 @@ fn graph_area(kind: &str) -> Result<pnm_core::graph_area::GraphArea, JsValue> {
         Some(pnm_core::ObjectKind::GraphArea(area)) => Ok(area),
         _ => Err(JsValue::from_str("this is no region under a graph")),
     }
+}
+
+fn fold_conditions(list: JsValue) -> Result<Vec<FoldCondition>, JsValue> {
+    serde_wasm_bindgen::from_value(list).map_err(js_error)
+}
+
+fn flat(points: &[Vec2]) -> Vec<f64> {
+    points.iter().flat_map(|p| [p.x, p.y]).collect()
 }
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {

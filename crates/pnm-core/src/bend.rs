@@ -168,6 +168,7 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::Mobius
             | GeometryFamily::KleinBottle
             | GeometryFamily::Polyhedral
+            | GeometryFamily::Origami
     )
 }
 
@@ -188,7 +189,7 @@ fn admit(system: &mut System, asked: &mut [bool], parts: &[usize]) {
     }
 }
 
-fn round_up(need: f64) -> f64 {
+pub(crate) fn round_up(need: f64) -> f64 {
     if need <= 1.0 {
         return 1.0;
     }
@@ -347,6 +348,7 @@ impl Construction {
             polyhedron: None,
             space: self.geometry.space && family == GeometryFamily::Spherical,
             finite: None,
+            paper: None,
             passing: None,
         }
     }
@@ -580,6 +582,9 @@ impl Construction {
         if target == self.geometry.family {
             return Blockers::default();
         }
+        if let Some(flat) = self.off_paper() {
+            return flat.switch_blockers(target);
+        }
         self.unsupported_in(target)
     }
 
@@ -624,9 +629,10 @@ impl Construction {
         target: GeometryFamily,
         remove: bool,
     ) -> Result<Result<Self, Blockers>, GeometryError> {
-        // A polyhedron is entered with the solid it is (see `on_polyhedron`).
-        let flat_target = target == GeometryFamily::Euclidean
-            || is_flat_variant(target) && target != GeometryFamily::Polyhedral;
+        // A polyhedron is entered with the solid it is (see `on_polyhedron`), and origami with its sheet (`on_paper`).
+        let entered = matches!(target, GeometryFamily::Polyhedral | GeometryFamily::Origami);
+        let flat_target =
+            target == GeometryFamily::Euclidean || is_flat_variant(target) && !entered;
         if !flat_target || !(self.bends() || is_flat_variant(self.geometry.family)) {
             return Err(GeometryError::InvalidProject(
                 "only the flat plane takes another metric or other sides".into(),
@@ -638,7 +644,8 @@ impl Construction {
                 "flatten the Cayley–Klein plane (K = 0) before leaving it".into(),
             ));
         }
-        let mut source = self.clone();
+        // Without its paper, what is on a sheet is a figure of the plane.
+        let mut source = self.off_paper().unwrap_or_else(|| self.clone());
         if self.bend_curvature() != 0.0 && !is_flat_variant(self.geometry.family) {
             if remove {
                 source.remove_blockers(0.0, false)?;

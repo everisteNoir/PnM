@@ -159,7 +159,7 @@ impl Constraint {
     /// sphere or the elliptic plane; the glued surfaces have no conics; the projective plane has no solver.
     pub(crate) fn applies_in(&self, family: GeometryFamily) -> bool {
         match family {
-            GeometryFamily::Euclidean => true,
+            GeometryFamily::Euclidean | GeometryFamily::Origami => true,
             GeometryFamily::Hyperbolic => !matches!(
                 self,
                 Self::Horizontal { .. }

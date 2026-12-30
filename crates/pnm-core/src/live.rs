@@ -352,7 +352,9 @@ impl<'a> Reader<'a> {
     /// The value of a single object: the length of a segment, a measurement, an angle.
     fn value(&mut self, id: ObjectId, name: &str) -> Result<String, String> {
         match self.kind(id) {
-            ObjectKind::Segment { .. } => self.measure(Quantity::Length, vec![id]),
+            ObjectKind::Segment { .. } | ObjectKind::PaperEdge { .. } => {
+                self.measure(Quantity::Length, vec![id])
+            }
             ObjectKind::Measure { .. } | ObjectKind::GraphArea(_) => {
                 Ok(self.ask(Ask::Measured(id)))
             }

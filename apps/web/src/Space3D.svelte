@@ -9,7 +9,7 @@
   import { isManim, onTheme } from './lib/theme';
   import type { SpaceName } from './lib/curveNames';
   import { readCopies } from './lib/spaceCopies';
-  import { FADING_SOLIDS, Viewer3D, eachCorner, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type Vec3 } from './lib/viewer3d';
+  import { FADING_SOLIDS, Viewer3D, eachCorner, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type TableView, type Vec3 } from './lib/viewer3d';
   import { downloadFile, measured, type PdfFace } from './lib/files';
   import { Stack } from './lib/layers';
   import type { Held } from './lib/keyMoves';
@@ -40,7 +40,14 @@
   export let tones: ReadonlyMap<number, string> = new Map();
   /** The texts of a document on the globe. They have no place on it, and stand in the corner of the view. */
   export let words: { id: number; text: string; /** What was written, if it has formulas. */ source?: string; color?: string }[] = [];
-  export let onglobe: (phase: 'down' | 'move' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
+  export let onglobe: (phase: 'down' | 'move' | 'hover' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
+  /** Whether the pointer is told of also while nothing is held. */
+  export let trail = false;
+  /** The front and the back of a sheet of paper, as `r,g,b`, and the objects drawn dashed on it. */
+  export let paper: [string, string] | null = null;
+  export let creases: ReadonlySet<number> = new Set();
+  /** How the sheet is seen in the flat picture. */
+  export let table: () => TableView = () => ({ x: 0, y: 0, unit: 1 });
   export let filename = 'construction';
   /** Draws over the finished picture, given the time since the last frame and where the pointer is; true while it moves. */
   export let over: (context: CanvasRenderingContext2D, dt: number, pointer: { x: number; y: number } | null) => boolean = () => false;
@@ -303,6 +310,10 @@
       if (globe && !surface && item.kind.type === 'label') continue;
       // The objects of the space fading into or out of a surface come with ids set apart.
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
+    }
+    if (paper) for (const item of data.items) {
+      if (item.label === 'paper') item.paper = paper;
+      if (item.id !== undefined && creases.has(item.id)) item.dashed = true;
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
     for (const item of data.items) {
@@ -644,7 +655,10 @@
       pointer = { x, y };
       if (surface === 'wheel') viewer.kick();
       if (globeHeld) onglobe('move', globeProbe(x, y, false));
-      else viewer.hoverLater(x, y);
+      else {
+        viewer.hoverLater(x, y);
+        if (trail) { lastSpot = []; onglobe('hover', globeProbe(x, y, false)); lastSpot = []; }
+      }
       return;
     }
     if (nameDrag) {
@@ -922,6 +936,8 @@
   export function select(id: number | null, many: number[] = []): void { viewer?.setSelected(id); viewer?.setMarked(many); }
   export function zoomBy(factor: number): void { viewer?.zoomBy(factor); }
   export function fit(): void { viewer?.reset(); }
+  /** Goes back into the flat picture; `then` is called when it is there. */
+  export function lieDown(then: () => void): void { if (viewer) viewer.lieDown(table(), then); else then(); }
   export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
   export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
   /** Draws the view again, when the letters of a formula have come. */
@@ -977,7 +993,9 @@
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
   $: viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball || closed ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball });
-  $: if (viewer && visible) { follow(globe, ball, closed, surface, tones, plane); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.spreadNet(); viewer.intro(); } }
+  $: if (viewer && visible) { follow(globe, ball, closed, surface, tones, plane, paper?.join()); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.spreadNet(); if (paper) viewer.liftFrom(table()); else viewer.intro(); } }
+  // A sheet of paper is looked at from higher up.
+  $: if (paper) viewer?.rest(.35, .85); else viewer?.rest(.9, .45);
   $: { viewer?.set({ mesh, tint, foot, head, aside }); viewer?.kick(); }
   /** Reads the scene again when what it is told from outside changes (the arguments are only there to be watched).
    *  The viewer is never assigned to: that would count as a change of it, and read every scene twice. */
