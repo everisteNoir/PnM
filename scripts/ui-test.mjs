@@ -2462,7 +2462,7 @@ const TESTS = [
     await fold(0, async () => { await drag([1.2, 2.6], [2.2, -4]); await tap(2.8, 1.8); });
     await page.until(`document.querySelector('.fold-said')?.textContent === 'O5 · no fold'`, 'no fold through a point that is too near');
     await page.key('Escape');
-    await page.until(`!document.querySelector('.fold-bar')`, 'the bar to go');
+    await page.until(`!document.querySelector('.fold-said')`, 'what was said to go');
   })],
   ['folds thirds after Haga, the double of a cube after Messer, a triangle, and an angle in three after Abe', (page) => watched(page, async () => {
     const [A, B, C, D] = [[-4, -4], [4, -4], [4, 4], [-4, 4]];
@@ -2653,6 +2653,7 @@ const TESTS = [
     await page.press('button[aria-label="Objects and properties"]');
     await page.until(`(() => { const row = [...document.querySelectorAll('.inspector .object-row')].find((e) => e.textContent.includes('Vertex check')); row?.scrollIntoView({ block: 'center' }); return !!row; })()`, 'the vertex check among the objects');
     await page.press('.inspector .object-row', 'Vertex check');
+    await page.until(`(() => { const button = document.querySelector('.corner-card button'); button?.scrollIntoView({ block: 'center' }); return !!button; })()`, 'the way to mend the corner');
     await page.press('.corner-card button', 'Make it fold flat');
     check = await corner();
     expect(check.verdict === 'flat' && Math.abs(check.mountains - check.valleys) === 2, JSON.stringify(check));
@@ -2661,8 +2662,9 @@ const TESTS = [
     // The whole of a line at once.
     await page.key('n');
     await page.press('.fold-bar button', 'Whole line');
+    await page.press('.fold-bar button', 'Valley');
     await tap(0, 2);
-    expect(JSON.parse(await folded())[down].join() === '0,2,0', await folded());
+    expect(JSON.parse(await folded())[down]?.join() === '0,0,2', await folded());
   })],
   ['folds everything that is marked with one slider, on the page and in space, in two colours', (page) => watched(page, async () => {
     const paper = await sheet(page), { fold, tap } = paper;
@@ -2727,6 +2729,7 @@ const TESTS = [
     await page.press('.present button', 'Exit');
   })],
   ['presents one step at a time with the keys of a clicker', async (page) => {
+    await start(page);
     await page.press('button[aria-label="Presentation mode"]');
     for (let i = 0; i < 3; i++) await page.press('.present button', '+ Pause');
     const now = `(() => { const box = document.querySelector('.present input[type="range"], .present [role="slider"]'); return +(box.value ?? box.getAttribute('aria-valuenow')); })()`;
