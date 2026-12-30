@@ -312,6 +312,7 @@ impl<'a> Reader<'a> {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         id
     }

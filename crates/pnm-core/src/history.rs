@@ -1194,6 +1194,22 @@ impl History {
         })
     }
 
+    /// Makes the paper fold flat at a corner of the crease pattern, as one step; see [`Construction::flatten_corner`].
+    pub fn flatten_corner(
+        &mut self,
+        construction: &mut Construction,
+        point: ObjectId,
+    ) -> Result<crate::pattern::Mended, GeometryError> {
+        let mut after = construction.clone();
+        let mended = after.flatten_corner(point)?;
+        self.push(Operation::Bend {
+            before: Box::new(construction.clone()),
+            after: Box::new(after.clone()),
+        });
+        *construction = after;
+        Ok(mended)
+    }
+
     /// Gives the sheet another size, proportion or colour, or moves its corners; one drag (see `begin_action`) is one undo
     /// step. Every step of it is worked out from the sheet as it was when it began.
     pub fn set_paper(

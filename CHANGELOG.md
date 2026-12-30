@@ -14,6 +14,10 @@ All notable changes to PnM are documented here.
   view into space and is folded there too. **Where it lands** gives the image of a point. **Show why** draws the parabolas, ellipses and
   hyperbolas that a crease has to touch, with the two equal lengths at the place it touches, and **Trace** makes every fold that brings a
   point onto a line or a circle, with the curve they sweep out. A line can be typed by its equation and folded onto. See `docs/ORIGAMI.md`.
+- **Mountains, valleys, and the whole pattern folded.** **Mountain / valley** marks a line, or the part of it between two others, and the
+  slider **Fold** then folds all that is marked at once, in 2D with its layers and in 3D. **Vertex check** says whether the paper can lie flat round a point:
+  every other angle makes 180° (Kawasaki), mountains and valleys differ by two (Maekawa), and what fails is red until one button puts it
+  right. **Two colours** paints the faces so that none is like its neighbour. A presentation can fold the paper as one of its steps.
 - **Points by their coordinates.** `(1, 2)` or `P = (c - a, b)` in the formula bar makes a point whose coordinates are formulas: of sliders, and of what
   they name in the figure, as `(x(A), 0)`. Properties shows both formulas and takes others. It goes into and out of `.ggb` files.
 - **A presentation goes on step by step.** While presenting, → plays the next step and stops, ← goes back; Page Down and Page Up do the same,

@@ -124,7 +124,7 @@ export interface SemicircleObject { id: number; label?: string; hidden?: boolean
 export interface ConicObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'ellipse' | 'hyperbola'; data: { f1: number; f2: number; through: number } } | { type: 'parabola'; data: { focus: number; directrix: number } } | { type: 'conic_five'; data: { points: number[] } } | { type: 'conic_tangents'; data: { lines: number[] } } | { type: 'conic_matrix'; data: { coefficients: number[] } }; }
 export interface AngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'angle'; data: { a: number; vertex: number; b: number; inner?: boolean } }; }
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
-export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot' | 'quadrance'; targets: number[] } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'corner' | 'dot' | 'quadrance'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
@@ -139,7 +139,9 @@ export interface GraphAreaObject { id: number; label?: string; hidden?: boolean;
 export interface PaperObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'paper_corner' | 'paper_edge'; data: { index: number } } | { type: 'paper_middle' | 'paper_rim'; data?: undefined } | { type: 'fold'; data: { conditions: FoldCondition[]; index: number } }; }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
-export type GeometryObject = { layer?: number } & (
+/** A part of a line that is folded for good, between the lines `from` and `to` that cross it (`null` for its end). */
+export interface FoldedPart { way: 'mountain' | 'valley'; from?: number | null; to?: number | null }
+export type GeometryObject = { layer?: number; folds?: FoldedPart[] } & (
   | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
@@ -270,7 +272,7 @@ export type Tool =
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
-  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'lands'
+  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'lands' | 'mark' | 'vertex_check'
   | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
@@ -619,6 +621,28 @@ export interface PnmEngine {
   set_folding(crease: ArrayLike<number>, toward: ArrayLike<number>, share: number): boolean;
   /** The sheet as it is folded now, seen from above (see `readFolded`). */
   folded_view(): Float64Array;
+  /** Folds everything that is marked `share` of the way; whether anything is. */
+  set_folded(share: number): boolean;
+  /** Works out a little of how the paper folds ahead of time; whether there is more to do. */
+  prepare_fold(): boolean;
+  /** Tells the faces between the creases apart in the 3D view, for their two colours. */
+  set_faces(on: boolean): void;
+  /** `[flat, n, x, y, ...]`: whether what is marked folds flat, the `n` corners round which it does not, and the places where a crease ends on the paper; empty when nothing is marked. */
+  pattern_state(): Float64Array;
+  /** `[id, way, n, ax, ay, bx, by, ...]` for every line that is folded somewhere, the way being 0 for not at all, 1 for a mountain and 2 for a valley. */
+  folded_parts(): Float64Array;
+  /** The part of a line nearest to a place, `[way, ax, ay, bx, by]`; empty where nothing can be folded. */
+  crease_part_at(id: number, x: number, y: number): Float64Array;
+  /** Folds that part, or the whole line, as a mountain (1), a valley (2) or not at all (0). */
+  fold_part(id: number, x: number, y: number, way: number, whole: boolean): void;
+  /** The JSON of a list of `CornerCheck`. */
+  corner_checks(): string;
+  /** Makes the paper fold flat round the point: `[added, turned, marked]`, the crease that was added and the one that was turned (0 for none), and how many are marked another way. */
+  flatten_corner(id: number): Uint32Array;
+  /** `[second, n, x0, y0, ...]` for the faces between the creases: whether each has the second of two colours, and its corners. */
+  two_colours(): Float64Array;
+  /** The place of the sheet seen at a place while it is folded; empty beside it. */
+  paper_beneath(x: number, y: number): Float64Array;
   /** Lets a finite plane count by another prime from 3 to 23; one drag of the slider is one undo step. */
   set_modulus(p: number): void;
   /** `[id, count of numbers, x0, y0, x1, y1, ...]` of every line, circle and conic of a finite plane: its points. The strokes of the lines are in `hyperbolic_curves`. */

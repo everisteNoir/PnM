@@ -38,6 +38,10 @@ impl ObjectKind {
                         .for_each(|id| *id = new(*id));
                 }
             }
+            Self::Completion { point, creases, .. } => {
+                *point = new(*point);
+                creases.iter_mut().for_each(|c| c.0 = new(c.0));
+            }
             Self::Implicit { refs, .. } | Self::PointAt { refs, .. } => {
                 for (_, id) in refs {
                     *id = new(*id);
@@ -383,6 +387,11 @@ impl Construction {
             });
             copy.style = copy.style.filter(|style| !style.is_default());
             copy.kind.map_dependencies(&|id| renamed[&id]);
+            for part in &mut copy.folds {
+                for end in [&mut part.from, &mut part.to].into_iter().flatten() {
+                    *end = renamed.get(end).copied().unwrap_or(*end);
+                }
+            }
             if let Some(moved) = copy.kind.shifted(offset) {
                 copy.kind = moved;
             }

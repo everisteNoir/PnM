@@ -35,6 +35,7 @@ pub mod hyperbolic;
 mod integral;
 pub mod inversive;
 mod kappa;
+mod layers;
 mod live;
 pub mod marks;
 pub mod measure;
@@ -45,6 +46,7 @@ mod named;
 mod nconstruct;
 pub mod norm;
 pub mod origami;
+pub mod pattern;
 mod pconstruct;
 pub mod pdf_font;
 pub mod picture;
@@ -58,6 +60,7 @@ mod scone;
 mod sconic;
 mod sconstruct;
 pub mod shape;
+pub mod simulate;
 pub mod solid;
 pub mod space;
 mod sparse;
@@ -229,6 +232,9 @@ pub struct GeometryObject {
     /// Appearance overrides; `None` uses the theme.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
+    /// The parts of a line on a sheet of paper that are folded; see [`pattern`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folds: Vec<pattern::FoldedPart>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -693,6 +699,14 @@ pub enum ObjectKind {
         conditions: Vec<origami::FoldCondition>,
         index: u8,
     },
+    /// The crease from `point` that lets the paper fold flat there with the other creases that leave it, in the gap `gap`
+    /// between them; see [`pattern`]. Each crease is a line through the point and whether it is the part of it that goes
+    /// against its direction.
+    Completion {
+        point: ObjectId,
+        creases: Vec<(ObjectId, bool)>,
+        gap: u8,
+    },
 }
 
 fn unreadable(error: serde_json::Error) -> GeometryError {
@@ -728,6 +742,10 @@ impl ObjectKind {
             | Self::PaperMiddle
             | Self::PaperRim => Vec::new(),
             Self::Fold { conditions, .. } => conditions.iter().flat_map(|c| c.objects()).collect(),
+            Self::Completion { point, creases, .. } => [*point]
+                .into_iter()
+                .chain(creases.iter().map(|c| c.0))
+                .collect(),
             Self::Orthogonal { to } | Self::Apollonius { to, .. } => to.clone(),
             Self::CurveInversion { curve, circle } => vec![*curve, *circle],
             Self::MobiusCurve {
@@ -870,6 +888,7 @@ impl ObjectKind {
                 | Self::NullLine { .. }
                 | Self::PaperEdge { .. }
                 | Self::Fold { .. }
+                | Self::Completion { .. }
         )
     }
 
@@ -1406,6 +1425,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         Ok(id)
     }
@@ -1519,6 +1539,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         Ok(id)
     }
@@ -2988,6 +3009,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         self.refuse_if_empty_in_hyperbolic(id)?;
         Ok(id)
@@ -3263,6 +3285,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         Ok(id)
     }
@@ -3472,6 +3495,7 @@ impl Construction {
                         | timeline::Action::Orbit
                         | timeline::Action::Wait
                         | timeline::Action::Param
+                        | timeline::Action::Fold
                 )
         });
         Ok(removed.into_iter().collect())
@@ -3852,6 +3876,12 @@ impl Construction {
                     return Err(GeometryError::InvalidCoordinate);
                 }
             }
+            let creased = self.is_origami() && object.kind.is_straight() && !object.kind.is_paper();
+            if object.folds.len() > if creased { pattern::MAX_PARTS } else { 0 } {
+                return Err(GeometryError::InvalidProject(
+                    "only straight lines on a sheet of paper are folded, each in a limited number of parts".into(),
+                ));
+            }
         }
 
         self.metadata.validate()?;
@@ -4026,6 +4056,11 @@ impl Construction {
                     (ObjectKind::Measure { .. } | ObjectKind::GraphArea(_), _) => {}
                     // What a fold brings together is checked with its conditions.
                     (ObjectKind::Fold { .. }, _) => {}
+                    (ObjectKind::Completion { .. }, slot) if slot > 0 => {
+                        if !kind.is_straight() {
+                            return Err(GeometryError::ExpectedStraight(dependency));
+                        }
+                    }
                     (kind, _) if Self::only_inversive(kind) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
@@ -4047,6 +4082,14 @@ impl Construction {
                     if !self.is_origami() {
                         return Err(GeometryError::InvalidProject(
                             "the corners and sides of a sheet exist only in origami".into(),
+                        ));
+                    }
+                }
+                ObjectKind::Completion { creases, .. } => {
+                    self.require_plane()?;
+                    if creases.is_empty() || creases.len() > pattern::MAX_CORNER {
+                        return Err(GeometryError::InvalidProject(
+                            "a corner of a crease pattern has too many creases, or none".into(),
                         ));
                     }
                 }
@@ -4411,6 +4454,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         self.refuse_if_empty_in_hyperbolic(id)?;
         Ok(id)
@@ -4444,6 +4488,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         if (self.is_curved() && !self.curved_curve_defined(id))
             || (self.is_minkowski() && !self.minkowski_object_defined(id))
@@ -4500,6 +4545,7 @@ impl Construction {
                         | ObjectKind::Circle { .. }
                         | ObjectKind::PerpendicularBisector { .. }
                         | ObjectKind::Fold { .. }
+                        | ObjectKind::Completion { .. }
                         | ObjectKind::AngleBisector { .. }
                         | ObjectKind::CircleThroughThree { .. }
                         | ObjectKind::CircleRadius { .. }
@@ -5026,6 +5072,26 @@ fn curve_of(
                 max: f64::INFINITY,
             })
         }
+        ObjectKind::Completion {
+            point,
+            creases,
+            gap,
+        } => {
+            let origin = *positions.get(point)?;
+            let lines =
+                (creases.iter()).map(|(id, back)| match curve_of(index, *id, positions, mink)? {
+                    Curve::Straight { direction, .. } => {
+                        Some(direction * if *back { -1.0 } else { 1.0 })
+                    }
+                    _ => None,
+                });
+            Some(Curve::Straight {
+                origin,
+                direction: pattern::completion(&lines.collect::<Option<Vec<_>>>()?, *gap)?,
+                min: 0.0,
+                max: f64::INFINITY,
+            })
+        }
         ObjectKind::Implicit { .. } => {
             let (origin, direction) = region::border(index.line(id, positions)?)?;
             Some(Curve::Straight {
@@ -5259,6 +5325,13 @@ fn straight_direction(
             }
             ObjectKind::Fold { .. } => {
                 return rotate(index.crease(id, positions)?.along(), quarter_turns);
+            }
+            ObjectKind::Completion { .. } => {
+                let Some(Curve::Straight { direction, .. }) = curve_of(index, id, positions, mink)
+                else {
+                    return None;
+                };
+                return rotate(direction, quarter_turns);
             }
             ObjectKind::Parallel { reference, .. } => id = *reference,
             ObjectKind::Perpendicular { reference, .. } => {
@@ -6660,6 +6733,7 @@ y"
                 hidden: false,
                 layer: 0,
                 style: None,
+                folds: Vec::new(),
             });
             previous = id;
         }

@@ -38,6 +38,9 @@ pub struct Line {
     pub color: String,
     pub strength: f64,
     pub dashed: bool,
+    /// Its dashes when they are not the usual ones: with a dot between them for a mountain of folded paper.
+    #[serde(default)]
+    pub dashes: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -136,10 +139,10 @@ impl Picture {
                     filled: false,
                     style: Style {
                         width: Some(LINE),
-                        dash: if line.dashed {
-                            Dash::Dashed
-                        } else {
-                            Dash::Solid
+                        dash: match line.dashes.len() {
+                            4 if line.dashed => Dash::DashDot,
+                            _ if line.dashed => Dash::Dashed,
+                            _ => Dash::Solid,
                         },
                         ..style(&line.color, line.strength)
                     },

@@ -397,6 +397,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                         skipped.push(format!("{tag}: GeoGebra has no angle of parallelism"));
                         continue;
                     }
+                    Quantity::Corner => {
+                        skipped.push(format!("{tag}: GeoGebra has no crease patterns"));
+                        continue;
+                    }
                     Quantity::Quadrance => {
                         skipped.push(format!("{tag}: GeoGebra has no quadrance"));
                         continue;
@@ -471,6 +475,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::PaperMiddle
             | ObjectKind::PaperRim
             | ObjectKind::Fold { .. }
+            | ObjectKind::Completion { .. }
             | ObjectKind::GraphArea(_)
             | ObjectKind::ConicMatrix { .. } => {
                 skipped.push(format!(

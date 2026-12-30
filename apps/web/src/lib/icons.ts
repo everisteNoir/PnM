@@ -46,6 +46,8 @@ export const ICONS: Record<string, string> = {
   quadrangle: `<path d="M5 18L19 6M5 6l14 12M5 18V6M19 18V6M5 6h14M5 18h14" opacity=".55" stroke-width="1.3"/>${dot(5, 6, 1.7)}${dot(19, 6, 1.7)}${dot(5, 18, 1.7)}${dot(19, 18, 1.7)}`,
   polygon: `<path d="M5 17l3-11 10 3 2 8z"/>${dot(5, 17, 1.5)}${dot(8, 6, 1.5)}${dot(18, 9, 1.5)}${dot(20, 17, 1.5)}`,
   fold: `<path d="M4 4h16v9l-7 7H4z" /><path d="M20 13h-7v7" /><path d="M4 11 11 4" stroke-dasharray="2 2.2" />`,
+  mark: `<path d="M3 16 8.500 8l5 8L19 8" /><path d="M19 8l2.500 3.500" opacity=".5" /><path d="M8.500 4.500v.01M19 4.500v.01" stroke-width="2.600" /><path d="M12 19.500h3" />`,
+  vertex_check: `<path d="M12 13V4M12 13l8-4M12 13l5 7M12 13 5 19M12 13 4 9" /><path d="M12 7.500a5.500 5.500 0 0 1 5 3.200M8.200 17a5.500 5.500 0 0 1-1.200-6.200" stroke-dasharray="none" opacity=".6" /><circle cx="12" cy="13" r="1.700" fill="currentColor" />`,
   lands: `<path d="M5 19 19 5" stroke-dasharray="2.500 2.500" /><circle cx="7" cy="8" r="1.700" /><circle cx="16" cy="17" r="1.700" fill="currentColor" /><path d="M9.500 8.500c4 .5 6 2.500 6.500 6" />`,
   reflect: `<path d="M12 3v18" stroke-dasharray="2.5 2.5"/><path d="M4 8l5 4-5 4zM20 8l-5 4 5 4z"/>`,
   reflect_point: `${dot(12, 12, 2.2)}<path d="M5 8l4 2.5-4 2.5zM19 16l-4-2.5 4-2.5z"/>`,

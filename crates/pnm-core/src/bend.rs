@@ -646,6 +646,15 @@ impl Construction {
         }
         // Without its paper, what is on a sheet is a figure of the plane.
         let mut source = self.off_paper().unwrap_or_else(|| self.clone());
+        if self.is_origami() {
+            // What is said of a crease pattern has no meaning without one.
+            let blockers = source.unsupported_in(GeometryFamily::Euclidean);
+            if remove {
+                source.drop_blockers(&blockers, GeometryFamily::Euclidean)?;
+            } else if !blockers.is_empty() {
+                return Ok(Err(blockers));
+            }
+        }
         if self.bend_curvature() != 0.0 && !is_flat_variant(self.geometry.family) {
             if remove {
                 source.remove_blockers(0.0, false)?;

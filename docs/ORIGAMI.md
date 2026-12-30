@@ -58,19 +58,44 @@ Where the crease touches, two equal lengths are marked: to the point, and to the
 
 **Trace**, in the bar of a fold that has only one point brought onto a line or a circle, makes all those folds: a point that runs along the target, its crease, and the curve that the creases touch. Drag that point to go through them one by one. Other traces are made with the Locus and Envelope tools.
 
+## Mountains and valleys
+
+**Mountain / valley** says which creases stay folded, and which way: a valley is dashed, a mountain has a dash and a dot, and a crease that is not folded stays thin. Tap a line, or a segment or a ray drawn with the pencil. A part of it goes from one line that crosses it to the next, so the parts round a point can go different ways; **Whole line** marks them all. Tapping a part again the same way takes the mark off. A part is kept by the lines that end it, so it stays the same part while the figure is dragged.
+
+**Vertex check** looks at a point where creases meet and says whether the paper can lie flat round it. It colours every other angle, and writes both sums and the difference of mountains and valleys:
+
+- **Kawasaki**: the angles taken in turn, every other one, add up to 180°. That needs an even number of creases.
+- **Maekawa**: mountains and valleys differ by two.
+- Both can hold and the paper still not fold: beside a smallest angle one crease has to be a mountain and the other a valley, or else the two sides run into each other. That is checked too.
+
+What does not hold is red. **Make it fold flat**, in Properties, turns or adds one crease, or marks some of them another way, whatever is enough. A crease it adds stays the right one while the others are dragged.
+
+**Two colours**, in the panel, paints the faces between the creases so that no two along a crease are alike. That works whenever the paper folds flat, and the second colour then shows the faces that lie with their backs up.
+
+## Folding all of it
+
+As soon as something is marked, the panel has the slider **Fold**: 0 is the flat sheet, and at 1 everything that is marked is folded all the way. It works in 2D and in 3D, and a step of a presentation can move it. Under it stands what is seen:
+
+- **Simulated**: on the way all creases turn at once, and the paper comes to rest where it is strained least. That is a simulation, and the paper is stretched by a few parts in ten thousand.
+- **Folded flat**: this state is exact, for every face is put there by the reflections in the creases before it.
+- **Does not fold flat**: round the points with a red ring the paper would have to tear. It is folded as far as it goes.
+- **A crease stops short**: at the red rings a marked segment ends where no other crease goes on, and paper cannot be folded along such a line.
+
+The face in the middle of the sheet lies still. Points can be dragged with the Move tool while the paper is folded; any other tool opens it first. Whether faces run through each other is not looked at, except round each point.
+
 ## In 2D and 3D
 
 The flat view shows the paper from above: the part that is folded over lies on the rest, with its back up, and what it covers is faint. In 3D the same sheet lies in space, is folded there with the same tool, and can be looked at from all sides; beside the paper the pointer turns the view. The sheet tilts from one view into the other.
 
 ## What is not there
 
-- Fold makes the crease and opens the paper again. Only one crease is made at a time, so constructions that need two at once, such as the eleven-sided polygon, are not possible.
+- Fold makes the crease and opens the paper again, so one does not fold through several layers. Only one crease is made at a time, so constructions that need two at once, such as the eleven-sided polygon, are not possible.
 - No lines, perpendiculars, parallels and bisectors, for a fold makes each of them; no constraints, no graphs and no solids.
 - GeoGebra export is not offered. SVG, PDF, TikZ and PNG show the opened sheet with its creases dashed.
 
 ## In the engine
 
-`crates/pnm-core/src/origami.rs` has the sheet and the folds, `fold.rs` the paper on its way over, `creases.rs` the curves that creases touch, and `coordinates.rs` points by their coordinates.
+`crates/pnm-core/src/origami.rs` has the sheet and the folds, `fold.rs` the paper on its way over, `creases.rs` the curves that creases touch, and `coordinates.rs` points by their coordinates. `pattern.rs` has the marked parts, the faces between them and what holds round a corner, `simulate.rs` the folding of all of them at once, with the equations of `sparse.rs`, and `layers.rs` what is seen of the folded sheet and of the figure on it. The simulation is the bar-and-hinge model of [Origami Simulator](https://github.com/amandaghassaei/OrigamiSimulator) (MIT), written anew: it looks for each place of rest from the one before.
 
 A crease is the line `n · x = d` with `|n| = 1`. Each thing that is said is an equation for `n` and `d`:
 
@@ -91,5 +116,7 @@ In a `.pnm.json` document:
 { "id": 9, "kind": { "type": "paper_edge", "data": { "index": 0 } } }
 { "id": 20, "kind": { "type": "fold", "data": { "conditions": [{ "type": "onto", "point": 1, "target": 11 }, { "type": "through", "point": 2 }], "index": 0 } } }
 ```
+
+A line that is folded for good lists its parts in `folds`, as `[{ "way": "mountain", "from": 21, "to": 23 }]`: `way` is `mountain` or `valley`, and `from` and `to` are the lines that end the part; without one of them it goes on to the end of the line.
 
 A condition is `through` (`point`), `onto` (`point`, `target`), `align` (`line`, `target`) or `itself` (`line`). A file whose corners and sides do not belong to its sheet, or with a kind of object the Euclidean plane does not have, is refused.

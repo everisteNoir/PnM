@@ -494,7 +494,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
   measure_quadrance: ['finite'],
-  fold: ['origami'], lands: ['origami'],
+  fold: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'],
 };
 /** Whether a tool is one the Euclidean plane does not have. */
 export const isExtra = (tool: string): boolean => tool in ONLY_IN;

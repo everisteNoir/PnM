@@ -84,6 +84,16 @@
   export let showDual: boolean;
   export let toggleDual: () => void;
   export let showWhy: boolean;
+  /** Whether the faces between the creases are painted in two colours. */
+  export let twoColours: boolean;
+  export let toggleTwo: () => void;
+  /** Whether anything on the paper is folded for good, and what comes of it. */
+  export let marked: boolean;
+  export let pattern: { flat: boolean; stiff: unknown[]; loose: number } | null;
+  /** How far the slider asks it to be folded, and how far it is. */
+  export let share: number;
+  export let moving: number;
+  export let foldPaper: (to: number, ms?: number) => void;
   export let toggleWhy: () => void;
   /** Whether the plane is coloured by its curvature. */
   export let tinted: boolean;
@@ -487,6 +497,9 @@
     paperFrame = requestAnimationFrame(step);
   }
 
+  /** What is to be known of the paper as it is folded: between the flat sheet and the end it only bends as paper would. */
+  $: foldNote = pattern?.loose && moving > 0 ? 'A crease stops short' : pattern && !pattern.flat && moving > 0 ? 'Does not fold flat' : moving > 0 && moving < 1 ? 'Simulated' : moving === 1 ? 'Folded flat' : 'Open';
+
   // --- The finite plane ---
   /** What it counts by; 0 in every other plane. */
   $: prime = snapshot.geometry?.finite?.p ?? 0;
@@ -872,6 +885,7 @@
       {/if}
       {#if paper}
           <button class="bend-switch" role="switch" aria-checked={showWhy} aria-label="Show why" data-tip="The curves that a crease has to touch" onclick={toggleWhy} transition:unfold={{ gap: 14 }}><span class:on={showWhy}>Show why</span><i class:on={showWhy}></i></button>
+          <button class="bend-switch" role="switch" aria-checked={twoColours} aria-label="Two colours" data-tip="Paints the faces between the creases in the two colours of the paper" onclick={toggleTwo} transition:unfold={{ gap: 14 }}><span class:on={twoColours}>Two colours</span><i class:on={twoColours}></i></button>
       {/if}
       {#if riemann && !strings}
           <button class="bend-switch" role="switch" aria-checked={tinted} aria-label="Colour by curvature" data-tip="Blue where the plane is curved like a saddle, orange where it is like a ball" onclick={toggleTint} transition:unfold={{ gap: 14 }}><span class:on={tinted}>Colour</span><i class:on={tinted}></i></button>
@@ -927,6 +941,18 @@
           {/each}
         </div>
       </div>
+      {#if marked}
+        <div class="time-row paper-fold" transition:slide={{ duration: 280 }}>
+          <div class="time-slider">
+            <span class="time-name">Fold <b>{share.toFixed(2)}</b></span>
+            <Slider min={0} max={1} step={0.005} value={share} label="Fold: from the flat sheet (0) to everything that is marked folded all the way (1)" put={foldPaper} marks={[
+              { at: 0, text: '0', name: 'flat', pick: () => foldPaper(0, 280) },
+              { at: 1, text: '1', name: 'folded', pick: () => foldPaper(1, 280) },
+            ]} />
+            {#key foldNote}<span class="fold-note" class:wrong={!!pattern && !pattern.flat && moving > 0} in:glide={{ y: 0, duration: 200 }}>{foldNote}</span>{/key}
+          </div>
+        </div>
+      {/if}
     {:else if prime}
       <Slider min={0} max={PRIMES.length - 1} value={PRIMES.indexOf(prime)} label="p: the prime that the plane counts by" said={String(prime)} begin={() => engine?.begin_action()} put={(to) => setPrime(PRIMES[to])} marks={PRIMES.map((p, at) => ({ at, text: String(p), pick: () => { engine?.begin_action(); setPrime(p); } }))} />
       <p class="bend-note"><MathText text={finiteSays(prime)} /></p>

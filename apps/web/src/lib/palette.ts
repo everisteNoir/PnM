@@ -86,6 +86,9 @@ export function toneOf(object: { id: number; kind: { type: string } }, fixed: Re
   return fixed.has(object.id) ? (isManim() ? MANIM_TONES : TONES).fixed : toneOfKind(object.kind.type);
 }
 
+/** The colour of a part of a line that is folded, 1 a mountain and 2 a valley: warm for what rises, cool for what sinks. */
+export const wayColor = (way: number): string => (way === 1 ? (isManim() ? '#fc6255' : '#ff9a72') : isManim() ? '#58c4dd' : '#7cc4ff');
+
 /** The colours of curvature: cool where the plane is like a saddle, warm where it is like a ball. */
 export const curvatureInk = (k: number): [number, number, number] =>
   k < 0 ? (isManim() ? [88, 196, 221] : [104, 124, 255]) : isManim() ? [252, 98, 85] : [255, 148, 82];

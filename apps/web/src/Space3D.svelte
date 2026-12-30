@@ -1,7 +1,8 @@
 <script lang="ts">
   import FormulaText from './lib/FormulaText.svelte';
   import { BESIDE_SANS, laidText, paint } from './lib/formula';
-  import { toneOfKind } from './lib/palette';
+  import { toneOfKind, wayColor } from './lib/palette';
+  import { blended } from './lib/paper';
   import { glide } from './lib/motion';
   import { onDestroy, onMount, tick } from 'svelte';
   import { embedded } from './lib/embed';
@@ -46,6 +47,8 @@
   /** The front and the back of a sheet of paper, as `r,g,b`, and the objects drawn dashed on it. */
   export let paper: [string, string] | null = null;
   export let creases: ReadonlySet<number> = new Set();
+  /** How far the faces between the creases show in two colours. */
+  export let two = 0;
   /** How the sheet is seen in the flat picture. */
   export let table: () => TableView = () => ({ x: 0, y: 0, unit: 1 });
   export let filename = 'construction';
@@ -303,6 +306,11 @@
       hiddenIds = new Set(solids.filter((s) => s.hidden).map((s) => s.id));
       if (selected !== null && selected > 0 && !kinds.has(selected)) selected = null;
     }
+    // The parts of a line that are folded are told by their dashes and their colour.
+    if (paper) for (const item of data.items) {
+      const way = item.label === 'mountain' ? 1 : item.label === 'valley' ? 2 : 0;
+      if (way) Object.assign(item, { color: item.color ?? wayColor(way), dashed: true, dashes: way === 1 ? [8, 4, .1, 4] : [6.5, 4.5], size: 1.35 });
+    }
     // Items without a colour of their own take the colour of their kind: on the globe the items are the document's objects.
     for (const item of data.items) {
       if (item.color || item.id === undefined) continue;
@@ -312,7 +320,7 @@
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     if (paper) for (const item of data.items) {
-      if (item.label === 'paper') item.paper = paper;
+      if (item.label === 'paper' || item.label === 'paper other') { const other = paper[item.label === 'paper' ? 0 : 1]; item.paper = [blended(paper[0], other, two), blended(paper[1], other, two)]; }
       if (item.id !== undefined && creases.has(item.id)) item.dashed = true;
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.

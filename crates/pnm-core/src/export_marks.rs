@@ -320,7 +320,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                         "{} = {}{}",
                         construction.measure_name(measured.id),
                         number(value),
-                        if quantity == Some(Quantity::ParallelAngle) {
+                        if matches!(quantity, Some(Quantity::ParallelAngle | Quantity::Corner)) {
                             "°"
                         } else {
                             ""

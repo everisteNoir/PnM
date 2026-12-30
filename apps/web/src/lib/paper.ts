@@ -1,5 +1,5 @@
 import { isManim } from './theme';
-import type { PaperColours, PaperConfig, PaperKind, PointPositions, Vec2 } from './types';
+import type { GeometryObject, PaperColours, PaperConfig, PaperKind, PnmEngine, PointPositions, Vec2 } from './types';
 
 /** The sheets to begin with. A4, the golden one and the strip are rectangles, `ratio` as wide as high. */
 export interface PaperEntry { id: string; kind: PaperKind; ratio?: number; name: string; says: string }
@@ -36,25 +36,130 @@ export const sizeOf = (kind: PaperKind): string => (kind === 'circle' ? 'Radius'
 export const SIZES: [number, number] = [2, 16];
 export const RATIOS: [number, number] = [1, 12];
 
+/** How a part of a line on the paper is folded: not at all, as a mountain or as a valley. */
+export type Way = 0 | 1 | 2;
+export const WAY_NAMES = ['Not folded', 'Mountain', 'Valley'] as const;
+/** The dashes of origami drawings. */
+export const WAY_DASH = ['solid', 'dash_dot', 'dashed'] as const;
+/** The parts of one line that are folded one way, as strokes with NaN between them, and how much of them is there. */
+export interface WayRun { way: Way; run: Float64Array; alpha: number }
+
 /** The sheet as it is folded, seen from above (`folded_view` of the engine). */
 export interface FoldedSheet {
-  /** The parts of the sheet, the last on top; `back` when its back is seen. */
-  faces: { ring: Float64Array; back: boolean }[];
+  /** The parts of the sheet, the last on top; `back` when its back is seen, `other` for the second of two colours, and `shade` how much darker (below 0) it is. */
+  faces: PaperFace[];
   /** What is seen, by object, and what lies under paper. */
   strokes: Map<number, Float64Array>;
   under: Map<number, Float64Array>;
+  /** What is seen of the lines that are folded. */
+  creases: Map<number, WayRun[]>;
   points: PointPositions;
   covered: Set<number>;
-  fills: { id: number; under: boolean; ring: Float64Array }[];
+  /** The insides, each on one of the faces. */
+  fills: { id: number; under: boolean; face: number; ring: Float64Array }[];
 }
+export interface PaperFace { ring: Float64Array; back: boolean; other: boolean; shade: number }
 export function readFolded(list: Float64Array): FoldedSheet {
-  const out: FoldedSheet = { faces: [], strokes: new Map(), under: new Map(), points: new Map(), covered: new Set(), fills: [] };
+  const out: FoldedSheet = { faces: [], strokes: new Map(), under: new Map(), creases: new Map(), points: new Map(), covered: new Set(), fills: [] };
   for (let i = 0; i < list.length;) {
     const [kind, id, under, count] = list.subarray(i, i + 4), data = list.subarray(i + 4, i += 4 + count);
-    if (kind === 0) out.faces.push({ ring: data, back: under === 1 });
+    if (kind === 0) out.faces.push({ ring: data.subarray(2), back: under === 1, other: data[1] === 1, shade: data[0] });
     else if (kind === 1) (under ? out.under : out.strokes).set(id, data);
     else if (kind === 2) { out.points.set(id, { x: data[0], y: data[1] } satisfies Vec2); if (under) out.covered.add(id); }
-    else out.fills.push({ id, under: under === 1, ring: data });
+    else if (kind === 3) out.fills.push({ id, under: under === 1, face: data[0], ring: data.subarray(1) });
+    // What lies under paper of a folded line is as faint as anything else there.
+    else if (under) out.under.set(id, joined([out.under.get(id), data]));
+    else out.creases.set(id, [...(out.creases.get(id) ?? []), { way: kind === 4 ? 1 : 2, run: data, alpha: 1 }]);
   }
+  for (const [id, runs] of out.creases) { const plain = out.strokes.get(id); if (plain) runs.unshift({ way: 0, run: plain, alpha: 1 }); }
   return out;
 }
+/** Strokes in one list, with NaN between them. */
+export function joined(runs: readonly (Float64Array | undefined)[]): Float64Array {
+  return new Float64Array(runs.flatMap((run, i) => (run?.length ? [...(i ? [NaN, NaN] : []), ...run] : [])));
+}
+
+/** Between two inks given as `r,g,b`. */
+export function blended(from: string, to: string, t: number): string {
+  if (from === to || t <= 0) return from;
+  const b = to.split(',').map(Number);
+  return from.split(',').map((v, i) => Math.round(Number(v) + (b[i] - Number(v)) * t)).join(',');
+}
+
+/** How long a part takes from one way of folding to another. */
+const MARK_MS = 260;
+interface Part { way: Way; ends: Float64Array }
+/** The lines that are folded on the flat sheet. A part that is marked another way dissolves from what it was to what it is. */
+export class Marks {
+  private of: unknown;
+  private folds = '';
+  private at = -Infinity;
+  private now = new Map<number, Part[]>();
+  private was = new Map<number, Part[]>();
+  private settled: Map<number, WayRun[]> | null = null;
+
+  moving(time: number): boolean { return time - this.at < MARK_MS; }
+
+  read(engine: PnmEngine, objects: readonly GeometryObject[], positions: PointPositions, time: number): Map<number, WayRun[]> {
+    const folds = JSON.stringify(objects.flatMap((o) => (o.folds?.length ? [o.id, o.folds] : [])));
+    if (this.of !== positions || folds !== this.folds) {
+      if (folds !== this.folds) { this.was = this.now; this.at = time; }
+      this.of = positions;
+      this.folds = folds;
+      this.now = new Map();
+      this.settled = null;
+      const list = folds === '[]' ? [] : engine.folded_parts();
+      for (let i = 0; i < list.length;) {
+        const id = list[i], way = list[i + 1] as Way, end = (i += 3) + list[i - 1], parts = this.now.get(id) ?? [];
+        for (; i < end; i += 4) parts.push({ way, ends: list.slice(i, i + 4) as Float64Array });
+        this.now.set(id, parts);
+      }
+    }
+    const t = (time - this.at) / MARK_MS;
+    if (t >= 1) return (this.settled ??= new Map([...this.now].map(([id, parts]) => [id, gathered(parts.map((p) => ({ ...p, alpha: 1 })))])));
+    const come = t * t * (3 - 2 * t), out = new Map<number, WayRun[]>();
+    for (const id of new Set([...this.now.keys(), ...this.was.keys()])) {
+      if (!objects.some((o) => o.id === id)) continue;
+      const now = this.now.get(id), was = this.was.get(id) ?? [];
+      out.set(id, gathered((now ?? was).flatMap((part) => {
+        const [from, to] = now ? [wayBefore(was, part), part.way] : [part.way, 0 as Way];
+        return from === to ? [{ way: to, ends: part.ends, alpha: 1 }] : [{ way: from, ends: part.ends, alpha: 1 - come }, { way: to, ends: part.ends, alpha: come }];
+      })));
+    }
+    return out;
+  }
+}
+/** How the place of a part was folded before: the old part whose ends are the least way round by its middle. */
+function wayBefore(was: readonly Part[], { ends }: Part): Way {
+  const x = (ends[0] + ends[2]) / 2, y = (ends[1] + ends[3]) / 2;
+  let best = Infinity, way: Way = 0;
+  for (const { way: own, ends: [ax, ay, bx, by] } of was) {
+    const round = Math.hypot(x - ax, y - ay) + Math.hypot(bx - x, by - y) - Math.hypot(bx - ax, by - ay);
+    if (round < best) { best = round; way = own; }
+  }
+  return way;
+}
+function gathered(parts: readonly (Part & { alpha: number })[]): WayRun[] {
+  const out = new Map<string, { way: Way; alpha: number; runs: Float64Array[] }>();
+  for (const { way, ends, alpha } of parts) {
+    const key = `${way}|${alpha}`, group = out.get(key);
+    if (group) group.runs.push(ends); else out.set(key, { way, alpha, runs: [ends] });
+  }
+  return [...out.values()].map(({ way, alpha, runs }) => ({ way, alpha, run: joined(runs) }));
+}
+
+/** What the engine says of a corner that is checked: the creases round it by their direction in radians and their way, the two
+ * sums of every other angle in degrees, and what comes of them. */
+export interface CornerCheck { id: number; x: number; y: number; rays: [number, Way][]; sums: [number, number]; mountains: number; valleys: number; verdict: Verdict }
+export type Verdict = 'flat' | 'possible' | 'border' | 'nothing' | 'odd' | 'angles' | 'count' | 'order';
+export const foldsFlat = (verdict: Verdict): boolean => verdict === 'flat' || verdict === 'possible';
+export const VERDICTS: Record<Verdict, string> = {
+  flat: 'The paper folds flat round this point',
+  possible: 'The angles allow the paper to fold flat here: mark the creases with Mountain / valley',
+  border: 'This point is on the edge of the paper, where any creases fold flat',
+  nothing: 'No crease comes to this point',
+  odd: 'An odd number of creases cannot fold flat',
+  angles: 'Every other angle must add up to 180°',
+  count: 'The mountains and the valleys must differ by two',
+  order: 'A smallest angle here has two creases of the same kind, so its neighbours run into each other',
+};

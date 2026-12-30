@@ -800,6 +800,21 @@ button:focus-visible { outline-color: var(--accent); }
 .finish-chip.fold-bar .fold-chip.fold-chip { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; color: #fff; background: rgba(255, 255, 255, .08); white-space: nowrap; font-size: 12.5px; transition: background .18s; }
 .finish-chip.fold-bar .fold-chip.fold-chip:hover { background: rgba(255, 255, 255, .16); }
 .fold-chip i { font-style: normal; opacity: .55; }
+.finish-chip.fold-bar .fold-chip.fold-chip.on { color: #000; background: #fff; }
+.fold-chip .way-line { width: 30px; height: 8px; padding: 0 3px; border-radius: 4px; transition: background .18s; }
+.fold-chip.on .way-line { background: #10151d; }
+.way-line line { stroke-width: 2.4; stroke-linecap: round; }
+/* The slider that folds everything that is marked, and what is to be known of the paper as it is then. */
+.paper-fold .time-slider { position: relative; }
+.fold-note { position: absolute; top: 4px; right: 2px; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.fold-note.wrong { color: #ff8f8f; }
+/* What is said of a corner of creases. */
+.corner-card { display: grid; gap: 8px; margin: 10px 0; padding: 10px 12px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 12px; background: rgba(255, 255, 255, .04); font-size: 12px; line-height: 1.45; transition: border-color .25s, background .25s; }
+.corner-card.wrong { border-color: rgba(255, 110, 110, .55); background: rgba(255, 90, 90, .08); }
+.corner-card strong { font-weight: 600; }
+.corner-card dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; }
+.corner-card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.corner-card .mini-toggle.wide { margin-top: 0; }
 .fold-said { padding: 0 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .finish-chip.fold-bar .fold-all { min-height: 34px; padding: 0 14px; color: #000; background: #fff; white-space: nowrap; font-size: 12.5px; }
 .outlines { display: grid; gap: 3px; }
@@ -921,6 +936,7 @@ html[data-theme='manim'] .geo-light { box-shadow: inset 0 0 0 1px rgba(var(--acc
 .low .dock { top: 64px; }
 .low .dock-button { max-width: calc((100vw - 34px) / 13); }
 .low .zoom-pill { bottom: 12px; }
+.low .finish-chip, .low .finish-chip.fold-bar { left: calc((100vw - var(--taken)) / 2); bottom: 64px; max-width: calc(100vw - var(--taken) - 24px); transition: bottom .32s var(--ease), left .32s var(--ease); }
 .low .bend-panel, .low .bend-panel.nine { left: auto; right: 12px; translate: none; width: var(--side); max-height: calc(100dvh - var(--tools) - 12px); }
 .low .bend-panel:not(:has(.ck-menu)) { overflow: hidden auto; overscroll-behavior: contain; }
 .low .bend-panel > * { flex: none; }

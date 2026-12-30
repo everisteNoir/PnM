@@ -915,7 +915,7 @@ impl System {
                     let points = self.parts[*part].points.iter();
                     points.map(|i| slot[*i]).collect()
                 });
-                Normal::new(piece.points.len(), &joined.collect::<Vec<_>>())
+                Normal::new(piece.points.len(), 2, &joined.collect::<Vec<_>>())
             });
             normal.set(rows.iter().map(|(_, row)| row));
             let mut b = vec![0.0; 2 * piece.points.len()];

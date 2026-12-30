@@ -1486,6 +1486,7 @@ impl Construction {
                 Quantity::Slope
                 | Quantity::CrossRatio
                 | Quantity::ParallelAngle
+                | Quantity::Corner
                 | Quantity::Dot
                 | Quantity::Quadrance => (None, None),
             };

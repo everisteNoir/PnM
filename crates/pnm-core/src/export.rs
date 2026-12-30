@@ -191,6 +191,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let circles = construction.circle_geometries();
     let arcs = construction.arc_geometries();
     let conics = construction.conic_geometries();
+    let creases = construction.folded_parts();
 
     let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
     let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -284,6 +285,17 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
                         scene
                             .paths
                             .push(crate::export_marks::zero_ring(at, size, style()));
+                    }
+                } else if !object.folds.is_empty() {
+                    // A crease that is folded for good: each part in its way.
+                    let own = creases.iter().filter(|(id, ..)| *id == object.id);
+                    for (_, way, parts) in own {
+                        let style = way.map_or_else(style, |way| way.style(object.style.as_ref()));
+                        let lines = parts.iter().map(|ends| SceneLine {
+                            ends: *ends,
+                            style: style.clone(),
+                        });
+                        scene.lines.extend(lines);
                     }
                 } else if let Some(g) = straights.get(&object.id) {
                     if let Some((t0, t1)) =

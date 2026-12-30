@@ -958,6 +958,7 @@ impl Construction {
                     hidden: false,
                     layer: 0,
                     style: None,
+                    folds: Vec::new(),
                 },
             );
             at += 1;
@@ -998,6 +999,7 @@ impl Construction {
         let corner = |i: usize| ObjectId(base + (i % corners.len().max(1)) as u32);
         let mut out = self.clone();
         for object in &mut out.objects {
+            object.folds.clear();
             object.kind = match object.kind {
                 ObjectKind::PaperCorner { index } => ObjectKind::Point {
                     position: *corners.get(usize::from(index))?,

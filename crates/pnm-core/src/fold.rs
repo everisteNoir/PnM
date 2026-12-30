@@ -7,13 +7,15 @@
 
 use std::f64::consts::PI;
 
+use crate::layers::{point_item, stroke_item};
 use crate::origami::{Crease, Sheet};
+use crate::pattern::FoldWay;
 use crate::polyhedron::Frame;
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE};
 
 /// How far a part folded flat lies above the other, as a share of the size of the sheet, so that the two do not mix in 3D.
-const THICKNESS: f64 = 0.004;
+pub(crate) const THICKNESS: f64 = 0.004;
 
 /// The table the sheet lies on.
 const FLAT: Frame = Frame {
@@ -31,20 +33,32 @@ pub struct Folding {
 }
 
 /// A stroke or a point as it is seen, on top (`false`) or through the paper (`true`).
-type Seen<T> = (ObjectId, bool, T);
+pub(crate) type Seen<T> = (ObjectId, bool, T);
 
 /// The sheet and the figure on it as they are seen from above.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FoldedView {
-    /// The part that stays and the part that turns, which is over it; without a fold the whole sheet.
-    pub faces: Vec<Vec<Vec2>>,
-    /// Whether the part that turns shows its back.
-    pub turned: bool,
+    /// The parts of the sheet, the last on top.
+    pub faces: Vec<Face>,
+    /// The parts of creases that are folded for good.
+    pub creases: Vec<(FoldWay, Seen<Vec<f64>>)>,
     /// `[x0, y0, ...]`, with NaN between two runs.
     pub strokes: Vec<Seen<Vec<f64>>>,
     pub points: Vec<Seen<Vec2>>,
-    /// The insides of polygons and sectors, as rings.
-    pub fills: Vec<Seen<Vec<Vec2>>>,
+    /// The insides of polygons and sectors, as rings, each with the number of the face it is on.
+    pub fills: Vec<(usize, Seen<Vec<Vec2>>)>,
+}
+
+/// A part of the sheet as it is seen from above.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Face {
+    pub ring: Vec<Vec2>,
+    /// Whether its back is seen.
+    pub back: bool,
+    /// Whether it has the second of two colours, in which no two faces along a crease are alike.
+    pub other: bool,
+    /// How much lighter (up to 1) or darker (down to -1) it is than the table, being tilted.
+    pub shade: f64,
 }
 
 /// Where a piece of a stroke is: on the part of the paper that turns, or not.
@@ -217,7 +231,7 @@ impl Construction {
     }
 
     /// The curves of the figure. A crease runs from its middle to both ends, so that the dashes of two in one place lie on each other.
-    fn paper_outlines(&self) -> Vec<(ObjectId, Vec<f64>)> {
+    pub(crate) fn paper_outlines(&self) -> Vec<(ObjectId, Vec<f64>)> {
         let mut out = self.flat_outlines();
         for (id, run) in &mut out {
             let crease = self
@@ -237,43 +251,51 @@ impl Construction {
             return FoldedView::default();
         };
         let mut out = FoldedView {
-            faces: vec![sheet.outline.clone()],
+            faces: vec![Face {
+                ring: sheet.outline.clone(),
+                ..Face::default()
+            }],
             ..FoldedView::default()
         };
+        let mut turned = false;
         if let Some(f) = folding {
             let moving = part_of(&sheet.outline, &f.crease, 1.0);
-            out.faces = vec![
-                part_of(&sheet.outline, &f.crease, -1.0),
-                moving.iter().map(|p| f.seen_from_above(*p)).collect(),
-            ];
-            out.turned = f.width() < 0.0;
+            turned = f.width() < 0.0;
+            out.faces[0].ring = part_of(&sheet.outline, &f.crease, -1.0);
+            out.faces.push(Face {
+                ring: moving.iter().map(|p| f.seen_from_above(*p)).collect(),
+                back: turned,
+                ..Face::default()
+            });
         }
         let lay = |p: Vec2| folding.map_or(p, |f| f.seen_from_above(p));
-        // The creases and sides of the paper are seen on its back too; what is drawn on it shines through.
-        let through = |kind: &ObjectKind| {
-            out.turned && !(kind.is_paper() || matches!(kind, ObjectKind::Fold { .. }))
-        };
-        for (id, run) in self.paper_outlines() {
-            let Some(object) = self.get(id) else {
-                continue;
-            };
+        for drawn in self.drawn_on_paper() {
+            let (id, object, run) = (drawn.object.id, drawn.object, drawn.flat());
             let pieces = cut(&sheet, folding, &run);
             let mut add = |under: bool, run: Vec<f64>| {
-                if !run.is_empty() {
-                    match out
-                        .strokes
-                        .iter_mut()
-                        .find(|(i, u, _)| *i == id && *u == under)
-                    {
-                        Some((_, _, known)) => {
-                            known.extend([f64::NAN, f64::NAN]);
-                            known.extend(run);
-                        }
-                        None => out.strokes.push((id, under, run)),
+                if run.is_empty() {
+                    return;
+                }
+                let known = match drawn.way {
+                    None => (out.strokes.iter_mut()).find(|(i, u, _)| *i == id && *u == under),
+                    Some(way) => {
+                        let same = |(w, (i, u, _)): &&mut (FoldWay, Seen<Vec<f64>>)| {
+                            *w == way && *i == id && *u == under
+                        };
+                        out.creases.iter_mut().find(same).map(|(_, seen)| seen)
                     }
+                };
+                match (known, drawn.way) {
+                    (Some((.., known)), _) => {
+                        known.extend([f64::NAN, f64::NAN]);
+                        known.extend(run);
+                    }
+                    (None, None) => out.strokes.push((id, under, run)),
+                    (None, Some(way)) => out.creases.push((way, (id, under, run))),
                 }
             };
-            let behind = through(&object.kind);
+            // The creases and sides of the paper are seen on its back too; what is drawn on it shines through.
+            let behind = turned && !Self::is_crease(object);
             add(false, pieces.flat(Part::Still, |p| p));
             add(true, pieces.flat(Part::Under, |p| p));
             add(behind, pieces.flat(Part::Moving, lay));
@@ -284,18 +306,18 @@ impl Construction {
             {
                 let ring: Vec<Vec2> = run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
                 match folding {
-                    None => out.fills.push((id, false, ring)),
+                    None => out.fills.push((0, (id, false, ring))),
                     Some(f) => {
                         let still = part_of(&ring, &f.crease, -1.0);
                         let moving = part_of(&ring, &f.crease, 1.0);
-                        out.fills.push((id, false, still));
-                        out.fills
-                            .push((id, behind, moving.into_iter().map(lay).collect()));
+                        let moving = moving.into_iter().map(lay).collect();
+                        out.fills.push((0, (id, false, still)));
+                        out.fills.push((1, (id, behind, moving)));
                     }
                 }
             }
         }
-        out.fills.retain(|(_, _, ring)| ring.len() > 2);
+        out.fills.retain(|(_, (.., ring))| ring.len() > 2);
         let slack = PARAMETER_TOLERANCE * sheet.reach();
         for (id, p) in self.positions() {
             let Some(object) = self.get(id) else {
@@ -303,7 +325,7 @@ impl Construction {
             };
             let place = match folding {
                 Some(f) if f.crease.side(p) > slack && sheet.holds(p) => {
-                    (id, through(&object.kind), f.seen_from_above(p))
+                    (id, turned && !Self::is_crease(object), f.seen_from_above(p))
                 }
                 Some(f) => {
                     let covered = f.crease.side(p) * f.width() > slack
@@ -356,11 +378,8 @@ impl Construction {
             edge.opacity = 0.5;
             out.push(edge);
         }
-        for (id, run) in self.paper_outlines() {
-            let Some(object) = self.get(id).filter(|o| !o.hidden) else {
-                continue;
-            };
-            let runs = cut(&sheet, folding, &run)
+        for drawn in self.drawn_on_paper().iter().filter(|d| !d.object.hidden) {
+            let runs = cut(&sheet, folding, &drawn.flat())
                 .runs
                 .into_iter()
                 .map(|(part, run)| {
@@ -371,12 +390,7 @@ impl Construction {
                     run.iter().map(|p| frame.lay(*p)).collect()
                 })
                 .collect();
-            let style = object.style.as_ref();
-            let mut item = Item::polyline(None, runs);
-            item.id = Some(id.0);
-            item.color = style.and_then(|s| s.color.clone());
-            item.opacity = style.and_then(|s| s.opacity).unwrap_or(1.0);
-            out.push(item);
+            out.push(stroke_item(drawn, runs));
         }
         let slack = PARAMETER_TOLERANCE * sheet.reach();
         let place = |p: Vec2| match (folding, &turned) {
@@ -388,14 +402,7 @@ impl Construction {
             let Some(at) = positions.get(&object.id) else {
                 continue;
             };
-            let name = object
-                .label
-                .clone()
-                .unwrap_or_else(|| format!("P{}", object.id.0));
-            let mut point = Item::point(Some(name), place(*at));
-            point.id = Some(object.id.0);
-            point.color = object.style.as_ref().and_then(|s| s.color.clone());
-            out.push(point);
+            out.push(point_item(object, place(*at)));
         }
         out
     }
@@ -507,9 +514,10 @@ mod tests {
             let shut = c.folding(crease, Some(at(2.0, 1.0)), 1.0).unwrap();
             for f in [open, shut] {
                 let faces = c.folded_view(Some(&f)).faces;
-                assert!((area(&faces[0]) + area(&faces[1]) - whole).abs() < 1e-9);
+                assert!((area(&faces[0].ring) + area(&faces[1].ring) - whole).abs() < 1e-9);
             }
-            assert!(!c.folded_view(Some(&open)).turned && c.folded_view(Some(&shut)).turned);
+            assert!(!c.folded_view(Some(&open)).faces[1].back);
+            assert!(c.folded_view(Some(&shut)).faces[1].back);
         }
     }
 

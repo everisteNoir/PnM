@@ -1370,6 +1370,7 @@ mod tests {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         bad.next_id = 100;
         assert!(Construction::from_json(&bad.to_json().unwrap()).is_err());

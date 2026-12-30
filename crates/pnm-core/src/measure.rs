@@ -39,6 +39,8 @@ pub enum Quantity {
     Dot,
     /// Finite planes only: `(Δx)² + (Δy)²` between two points, from 0 to `p - 1`.
     Quadrance,
+    /// Origami only: the sum of every other angle round a corner of the crease pattern, in degrees.
+    Corner,
 }
 
 impl Quantity {
@@ -55,6 +57,7 @@ impl Quantity {
             Self::ParallelAngle => "Π",
             Self::Dot => "·",
             Self::Quadrance => "Q",
+            Self::Corner => "α₁+α₃",
         }
     }
 
@@ -70,6 +73,7 @@ impl Quantity {
             "parallel_angle" => Self::ParallelAngle,
             "dot" => Self::Dot,
             "quadrance" => Self::Quadrance,
+            "corner" => Self::Corner,
             _ => return None,
         })
     }
@@ -81,6 +85,9 @@ impl Quantity {
         }
         if self == Self::Quadrance {
             return family == GeometryFamily::Finite;
+        }
+        if self == Self::Corner {
+            return family == GeometryFamily::Origami;
         }
         match family {
             GeometryFamily::Euclidean | GeometryFamily::Origami => {
@@ -459,6 +466,7 @@ impl Construction {
             }
             Quantity::Radius => first.is_circle(),
             Quantity::Slope => first.is_straight(),
+            Quantity::Corner => first.is_point(),
             Quantity::ParallelAngle => first.is_point() && kind_of(targets[1])?.is_straight(),
             Quantity::Dot => {
                 for id in targets {
@@ -532,7 +540,8 @@ impl Construction {
                         Quantity::Slope
                         | Quantity::CrossRatio
                         | Quantity::ParallelAngle
-                        | Quantity::Quadrance => 1.0,
+                        | Quantity::Quadrance
+                        | Quantity::Corner => 1.0,
                     },
                     _ => 1.0,
                 };
@@ -772,6 +781,10 @@ impl Construction {
                         Some(s.origin + s.direction * 0.5),
                     )
                 }),
+                Quantity::Corner => (
+                    self.fan_at(target).map(|fan| fan.sums()[0].to_degrees()),
+                    positions.get(&target).copied(),
+                ),
                 // Between the middles of the two vectors.
                 Quantity::Dot => match (self.vector_value(target), self.vector_value(targets[1])) {
                     (Some((p, u)), Some((q, v))) => (

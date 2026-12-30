@@ -1,5 +1,8 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
+  import { slide } from 'svelte/transition';
+  import MathText from './lib/MathText.svelte';
+  import { foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
   import { glide } from './lib/motion';
   import { scrolls } from './lib/scroll';
   import Slider from './Slider.svelte';
@@ -23,6 +26,9 @@
   export let turnsRound: boolean;
   /** Why the selected text shows a `?` in the place of a value. */
   export let textProblem: string | undefined;
+  /** What is said of the corner of creases whose check is selected. */
+  export let corner: CornerCheck | undefined;
+  export let flattenCorner: (point: number) => void;
   export let selectedId: number | null;
   export let marqueeIds: number[];
   export let status: string;
@@ -367,6 +373,20 @@
           </div>
           <button class="mini-toggle wide" onclick={() => applyStyle(null)}>Reset style</button>
         </div>
+        {#if corner}
+          {@const point = selectedObject.kind.type === 'measure' ? selectedObject.kind.data.targets[0] : 0}
+          <div class="corner-card" class:wrong={!foldsFlat(corner.verdict) && corner.verdict !== 'border'} transition:slide={{ duration: 220 }}>
+            <strong>{VERDICTS[corner.verdict]}</strong>
+            {#if corner.rays.length > 1 && corner.verdict !== 'border'}
+              <dl>
+                <dt><MathText text="$\alpha_1 + \alpha_3 + \dots$" /></dt><dd>{corner.sums[0].toFixed(1)}°</dd>
+                <dt><MathText text="$\alpha_2 + \alpha_4 + \dots$" /></dt><dd>{corner.sums[1].toFixed(1)}°</dd>
+                <dt><MathText text="$M - V$" /></dt><dd>{corner.mountains} − {corner.valleys} = {String(corner.mountains - corner.valleys).replace('-', '−')}</dd>
+              </dl>
+            {/if}
+            {#if !foldsFlat(corner.verdict) && corner.verdict !== 'border' && corner.verdict !== 'nothing'}<button class="mini-toggle wide" onclick={() => flattenCorner(point)}>Make it fold flat</button>{/if}
+          </div>
+        {/if}
         <div class="property-row detail-row dependency-row">
           <span>Built from</span>
           <span class="dependency-chips">

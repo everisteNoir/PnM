@@ -97,6 +97,14 @@ selected by `cargo-about`; PnM may use them under any of the offered licenses.
   Tauri logo artwork has separate CC-BY-NC-ND terms; PnM does not use Tauri's logo
   as its application icon. See <https://github.com/tauri-apps/tauri>.
 
+## Methods written anew
+
+No code of these projects is in PnM; their published methods are used, and they are named in the source files that do so.
+
+| Project | License | Used for | Upstream |
+|---|---|---|---|
+| Origami Simulator (Amanda Ghassaei, Erik Demaine, Neil Gershenfeld) | MIT | The bar-and-hinge model in `crates/pnm-core/src/simulate.rs` | <https://github.com/amandaghassaei/OrigamiSimulator> |
+
 ## Generated reports
 
 After running the license generation script, the repository contains:

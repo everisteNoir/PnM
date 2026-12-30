@@ -2613,6 +2613,119 @@ const TESTS = [
     await page.press('.fold-all', 'Trace');
     await drawn(`Math.hypot(x, y) + Math.hypot(x, y + 2) - ${radius}`, 'the ellipse');
   })],
+  ['folds lines for good part by part, checks a corner, and mends it', (page) => watched(page, async () => {
+    const paper = await sheet(page), { fold, tap } = paper;
+    const folded = () => page.evaluate(`(() => { const all = eng.folded_parts(), out = {}; for (let i = 0; i < all.length; i += 3 + all[i + 2]) (out[all[i]] ??= [0, 0, 0])[all[i + 1]] += all[i + 2] / 4; return JSON.stringify(out); })()`);
+    const corner = () => page.evaluate(`JSON.parse(eng.corner_checks())[0]`);
+    // Two creases that cross in the middle: four parts.
+    const [{ id: across }] = await fold(1, () => paper.drag([-4, -4], [-4, 4]));
+    const [{ id: down }] = await fold(1, () => paper.drag([-4, -4], [4, -4]));
+    expect(await page.evaluate(`!document.querySelector('.paper-fold')`), 'there is a slider while nothing is folded for good');
+    await page.key('n');
+    await page.until(`document.querySelectorAll('.fold-bar .fold-chip').length === 3`, 'the ways to fold a line');
+    await tap(2, 0);
+    await page.until(`!!document.querySelector('.paper-fold')`, 'the Fold slider');
+    // The sheet makes room for the slider.
+    await still(page);
+    expect(await folded() === JSON.stringify({ [across]: [1, 0, 1] }), await folded());
+    await tap(-2, 0);
+    await tap(0, 2);
+    await page.press('.fold-bar button', 'Mountain');
+    await tap(0, -2);
+    expect(await folded() === JSON.stringify({ [across]: [0, 0, 2], [down]: [0, 1, 1] }), await folded());
+    // Tapped again a part is not folded any more, and back it comes.
+    await tap(0, -2);
+    expect(await folded() === JSON.stringify({ [across]: [0, 0, 2], [down]: [1, 0, 1] }), await folded());
+    await page.key('z', 'ctrl');
+    expect(await folded() === JSON.stringify({ [across]: [0, 0, 2], [down]: [0, 1, 1] }), await folded());
+    // Four right angles, three valleys and one mountain fold flat, as Kawasaki and Maekawa say.
+    await page.key('a');
+    await tap(0, 0);
+    let check = await corner();
+    expect(check?.verdict === 'flat' && near(check.sums, [180, 180]) && check.mountains === 1 && check.valleys === 3, JSON.stringify(check));
+    await page.until(`document.querySelector('.hint').textContent.includes('folds flat')`, 'the verdict');
+    // With as many mountains as valleys it does not, and one of them is turned over.
+    await page.key('n');
+    await tap(0, 2);
+    check = await corner();
+    expect(check.verdict === 'count' && check.mountains === 2, JSON.stringify(check));
+    await page.key('v');
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`(() => { const row = [...document.querySelectorAll('.inspector .object-row')].find((e) => e.textContent.includes('Vertex check')); row?.scrollIntoView({ block: 'center' }); return !!row; })()`, 'the vertex check among the objects');
+    await page.press('.inspector .object-row', 'Vertex check');
+    await page.press('.corner-card button', 'Make it fold flat');
+    check = await corner();
+    expect(check.verdict === 'flat' && Math.abs(check.mountains - check.valleys) === 2, JSON.stringify(check));
+    await page.key('z', 'ctrl');
+    expect((await corner()).verdict === 'count', 'mending the corner is not undone');
+    // The whole of a line at once.
+    await page.key('n');
+    await page.press('.fold-bar button', 'Whole line');
+    await tap(0, 2);
+    expect(JSON.parse(await folded())[down].join() === '0,2,0', await folded());
+  })],
+  ['folds everything that is marked with one slider, on the page and in space, in two colours', (page) => watched(page, async () => {
+    const paper = await sheet(page), { fold, tap } = paper;
+    await fold(1, () => paper.drag([-4, -4], [-4, 4]));
+    await fold(1, () => paper.drag([-4, -4], [4, -4]));
+    await page.key('n');
+    await tap(2, 0);
+    // The sheet makes room for the slider also when the canvas is pressed meanwhile.
+    await page.until(`!!document.querySelector('.paper-fold')`, 'the Fold slider');
+    await page.click(60, 400);
+    await still(page);
+    for (const place of [[-2, 0], [0, 2]]) await tap(...place);
+    await page.press('.fold-bar button', 'Mountain');
+    await tap(0, -2);
+    await page.key('v');
+    /** The faces as they are seen: how large each is, and how many show their back. */
+    const faces = () => page.evaluate(`(() => { const all = eng.folded_view(), out = []; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0) { const ring = [...all.slice(i + 6, i + 4 + all[i + 3])]; let area = 0; for (let k = 0; k < ring.length; k += 2) { const n = (k + 2) % ring.length; area += (ring[k] * ring[n + 1] - ring[n] * ring[k + 1]) / 2; } out.push({ area: Math.abs(area), back: all[i + 2] }); } return out; })()`);
+    const foldTo = async (name) => { await page.press('.paper-fold button', name); await page.until(`document.querySelector('.fold-note:last-of-type').textContent === '${name === 'folded' ? 'Folded flat' : 'Open'}'`, `the paper to be ${name}`); };
+    await page.press('.paper-fold button', 'folded');
+    await page.until(`[...document.querySelectorAll('.fold-note')].some((n) => n.textContent === 'Simulated')`, 'what is said of the paper on its way');
+    await foldTo('folded');
+    const shut = await faces();
+    expect(shut.length === 4 && shut.every(({ area }) => Math.abs(area - 16) < 1e-6) && shut.filter(({ back }) => back).length === 2, JSON.stringify(shut));
+    // Drawing on it opens it out first.
+    await page.key('s');
+    await foldTo('flat');
+    await page.press('button[aria-label="Two colours"]');
+    expect(await page.evaluate(`(() => { const all = eng.two_colours(); let n = 0, second = 0; for (let i = 0; i < all.length; i += 2 + all[i + 1]) { n++; second += all[i]; } return [n, second].join(); })()`) === '4,2', 'the faces are not in two colours');
+    // In space the same slider folds the same sheet.
+    await page.press('button[aria-label="Switch to 3D"]');
+    await still3d(page);
+    const inSpace = () => page.evaluate(`JSON.parse(eng.space_json()).items.filter((i) => i.label?.startsWith('paper')).length`);
+    await foldTo('folded');
+    expect(await inSpace() === 4, `${await inSpace()} faces in space`);
+    await foldTo('flat');
+    await page.press('button[aria-label="Switch to 2D"]');
+    await still(page);
+    await page.press('button[aria-label="Two colours"]');
+    // With three creases at a point the paper cannot be shut, and that is said.
+    await page.key('n');
+    await page.press('.fold-bar button', 'Mountain');
+    await tap(0, -2);
+    await page.key('v');
+    await page.press('.paper-fold button', 'folded');
+    await page.until(`!!document.querySelector('.fold-note.wrong')`, 'the paper that does not fold flat');
+  })],
+  ['folds the paper in a presentation', (page) => watched(page, async () => {
+    const paper = await sheet(page), { fold, tap } = paper;
+    await fold(1, () => paper.drag([-4, -4], [4, -4]));
+    await page.key('n');
+    await tap(0, 1);
+    await page.key('v');
+    await page.press('button[aria-label="Presentation mode"]');
+    await page.press('.present button', '+ Fold the paper');
+    await page.press('.present button', '+ Fold the paper');
+    const share = `(() => { const all = eng.folded_view(); let n = 0; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0 && all[i + 2]) n++; return n; })()`;
+    expect(await page.evaluate(share) === 0, 'the paper is folded from the start');
+    await page.key('ArrowRight');
+    await page.until(`${share} === 1 && [...document.querySelectorAll('.present button')].some((b) => b.textContent === 'Play')`, 'the paper to be folded');
+    await page.key('ArrowRight');
+    await page.until(`${share} === 0 && [...document.querySelectorAll('.present button')].some((b) => b.textContent === 'Play')`, 'the paper to be opened');
+    await page.press('.present button', 'Exit');
+  })],
   ['presents one step at a time with the keys of a clicker', async (page) => {
     await page.press('button[aria-label="Presentation mode"]');
     for (let i = 0; i < 3; i++) await page.press('.present button', '+ Pause');

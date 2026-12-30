@@ -34,8 +34,9 @@ export type SpaceItem = {
   detail?: number;
   /** How large its strokes and points are beside the usual ones: a small copy in a kaleidoscope has fine ones. */
   size?: number;
-  /** A crease of a sheet of paper. */
+  /** A crease of a sheet of paper, and its dashes when they are not the usual ones. */
   dashed?: boolean;
+  dashes?: number[];
   /** A part of a sheet of paper: its front and its back, as `r,g,b`. */
   paper?: [string, string];
   kind:
@@ -82,8 +83,9 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; }
 
+const DASHES = [6, 5];
 /** How much of a stroke is seen through a sheet of paper. */
 const PAPER_SHOWS = .16;
 /** How solid the ball of hyperbolic space is on the Space stage. */
@@ -263,7 +265,7 @@ type Place = [number, number];
 export interface Flat {
   width: number; height: number;
   faces: { rings: Place[][]; color: string; strength: number }[];
-  lines: { points: Place[]; color: string; strength: number; dashed: boolean }[];
+  lines: { points: Place[]; color: string; strength: number; dashed: boolean; dashes?: number[] }[];
   dots: { at: Place; color: string; label: string }[];
   /** Lines of words, centred on their place or beginning there; `of` is the text with formulas one belongs to, and its corner. */
   words: { of: [number, Place] | null; text: string; at: Place; from_left: boolean; size: number; color: string; strength: number }[];
@@ -1237,7 +1239,7 @@ export class Viewer3D {
       if (d.kind === 'polygon') {
         out.faces.push({ rings: (d.rings ?? [d.pts]).map((ring) => ring.map(at)), color, strength: Math.min(.3, d.opacity * .5) });
         if (!d.clear && !d.turned && !d.bare) out.lines.push({ points: [...d.pts, d.pts[0]].map(at), color, strength: .5, dashed: false });
-      } else if (d.kind === 'line') out.lines.push({ points: d.pts.map(at), color, strength: Math.max(.05, d.opacity) * strength, dashed: !!d.dashed });
+      } else if (d.kind === 'line') out.lines.push({ points: d.pts.map(at), color, strength: Math.max(.05, d.opacity) * strength, dashed: !!d.dashed, dashes: d.dashes });
       else if (d.textOnly) {
         const p = d.pts[0], lines = (d.label ?? '').split('\n'), t = typeset.get(d.id!), h = t?.h ?? 1.25 * lines.length;
         const of: [number, Place] | null = d.label?.includes('$') ? [d.id!, at({ ...p, x: p.x - 12 * (t?.w ?? 0) / 2, y: p.y + 6 * h })] : null;
@@ -1268,7 +1270,7 @@ export class Viewer3D {
       body.push(`<path d="${`M${d}`.replace(/M+/g, 'M').replace(/M$/, '')}" fill="none" stroke="${ink(NET_INK)}" stroke-width="1.4" stroke-opacity="${NET_ALPHA * level.dim}"/>`);
     }
     for (const { rings, color, strength } of faces) body.push(`<path d="${rings.map((ring) => `M${pts(ring)}Z`).join('')}" fill="${color}" fill-opacity="${strength}"/>`);
-    for (const { points, color, strength, dashed } of lines) body.push(`<polyline points="${pts(points)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${strength}"${dashed ? ' stroke-dasharray="6 5"' : ''}/>`);
+    for (const { points, color, strength, dashed, dashes } of lines) body.push(`<polyline points="${pts(points)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${strength}"${dashed ? ` stroke-dasharray="${(dashes ?? DASHES).join(' ')}"${dashes ? ' stroke-linecap="round"' : ''}` : ''}/>`);
     for (const { at: [x, y], color, label } of dots) body.push(`<circle cx="${x}" cy="${y}" r="3.5" fill="${color}"/>${label ? `<text x="${x + 7}" y="${y - 7}" font-size="12" font-family="sans-serif">${plain(label)}</text>` : ''}`);
     const laid = new Set<number>();
     for (const { of, text, at: [x, y], from_left, size, color, strength } of written) {
@@ -1812,7 +1814,7 @@ export class Viewer3D {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t, this.away) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: lineColor, opacity: lineOpacity, thin, dashed: item.dashed });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t, this.away) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: lineColor, opacity: lineOpacity, thin, size, dashed: item.dashed, dashes: item.dashes });
             continue;
           }
           const pts = run.map(place);
@@ -1820,7 +1822,7 @@ export class Viewer3D {
           let ok = pts as Screen[];
           if (t < 1 && !sw) ok = truncate(ok, t, this.away);
           if (ok.length < 2) continue;
-          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size, dashed: item.dashed });
+          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size, dashed: item.dashed, dashes: item.dashes });
         }
       } else {
         const sw = swell(item.id, t, fade);
@@ -1889,7 +1891,7 @@ export class Viewer3D {
       // What goes with an object of a surface is lit with it.
       const of = d.id !== undefined && d.id > FADING_SOLIDS ? d.id - FADING_SOLIDS : d.id;
       const lit = of !== undefined && (of === this.selected || of === this.hover || this.marked.has(of));
-      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}|${d.dashed}`;
+      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}|${d.dashed}|${d.dashes}`;
       const strand = { pts: d.pts, dim: d.dim ?? 1, phase: d.dashPhase };
       const strands = bundles.get(key);
       if (strands) { strands.push(strand); continue; }
@@ -2432,7 +2434,7 @@ export class Viewer3D {
           pts.forEach((p, i) => (i === 0 ? layer.moveTo(p.x, p.y, phase) : layer.lineTo(p.x, p.y)));
         }
         layer.stroke({
-          dash: d.dashed ? [6, 5] : undefined, rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
+          dash: d.dashed ? d.dashes ?? DASHES : undefined, rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
           haloAlpha: (!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit) ? (lit ? .3 : .12) * Math.max(.2, d.opacity) * light : 0,
         }, d.fade);
       } else if (d.kind === 'line') {
@@ -2451,7 +2453,7 @@ export class Viewer3D {
           g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
           return g;
         };
-        if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
+        if (d.dashed) { ctx.setLineDash(d.dashes ?? DASHES); ctx.lineDashOffset = d.dashPhase ?? 0; }
         if ((!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit)) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity) * light);
           ctx.lineWidth = lit ? 9 : 6 * (d.size ?? 1);
