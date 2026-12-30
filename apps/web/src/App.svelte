@@ -42,7 +42,7 @@
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { formulasReady, onFormulas, setFormulaTexts, setPlainReader } from './lib/formula';
   import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
-  import { theme, setTheme, onTheme, smooth, type Theme } from './lib/theme';
+  import { theme, setTheme, onTheme, isManim, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
   import { NAME_REACH, isInequality, isNamedCurve, isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
@@ -339,7 +339,9 @@
   // Takes the map as an argument so the template re-runs when it changes.
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
   // The solids beside a surface of the hyperbolic plane are those of its space.
-  const labelOf = (id: DockItem, view: string) => (view === '2d' && !SPACE_ONLY.includes(id) ? undefined : LABELS_CURVED[view === '2d' ? 'ball' : view]?.[id] ?? LABELS_3D[id]) ?? toolMeta(id).label;
+  /** On a sheet of paper there are no graphs, and what sweeps out a curve is a crease. */
+  const ON_PAPER: Partial<Record<DockItem, string>> = { function: 'Point, line or slider by its formula', envelope: 'Envelope (crease, moving point)' };
+  const labelOf = (id: DockItem, view: string) => (traits.paper ? ON_PAPER[id] : undefined) ?? (view === '2d' && !SPACE_ONLY.includes(id) ? undefined : LABELS_CURVED[view === '2d' ? 'ball' : view]?.[id] ?? LABELS_3D[id]) ?? toolMeta(id).label;
   const iconOf = (id: DockItem, view: string) => ((view !== '2d' || SPACE_ONLY.includes(id)) && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
   const groupOf = (id: DockItem, among = families) => among.find((group) => group.tools.includes(id));
   const isActive = (id: DockItem) => tool === id;
@@ -456,6 +458,7 @@
             bendOpen = window.localStorage.getItem('pnm-bend-open') !== 'false';
             showAbsolute = window.localStorage.getItem('pnm-show-absolute') === 'true';
             tinted = window.localStorage.getItem('pnm-curvature-colour') !== 'false';
+            showWhy = window.localStorage.getItem('pnm-show-why') === 'true';
             engine.set_dual((showDual = window.localStorage.getItem('pnm-show-dual') === 'true'));
           }
         } catch { /* Storage may be unavailable. */ }
@@ -522,6 +525,7 @@
         else if (key === 's') { event.preventDefault(); saveProject(); }
         return;
       }
+      if (presenting && STEP_KEYS[event.key]) { event.preventDefault(); presentation.goStep(STEP_KEYS[event.key]); return; }
       if (mode === '3d' && !round) {
         if (key === 'escape') { openGroup = null; menuOpen = false; keysOpen = false; toolbarOpen = false; return; }
         if (key === '?') { keysOpen = !keysOpen; return; }
@@ -1607,6 +1611,11 @@
     const flat = mode === '2d', [wide, high] = flat ? [canvas.clientWidth, canvas.clientHeight] : [2000, 2000], seen = flat ? view : { x: 0, y: 0, zoom: 1 };
     const scale = WORLD_SCALE * seen.zoom, x = wide / 2 + seen.x + at.x * scale, y = high / 2 + seen.y - at.y * scale;
     const point = hitTestPoint(snapshot, positions, x, y, wide, high, finger ? 22 : 12, seen);
+    // The last frame may have shown it folded; the next one says again what it draws.
+    setHyperbolicCurves(null);
+    setCircleGeometries(circles);
+    setArcGeometries(arcs);
+    setConicGeometries(conics);
     return { point, curve: point === null ? hitTestCurve(snapshot, positions, straights, x, y, wide, high, finger ? 16 : 9, seen) : null };
   }
   function putPoint(at: Vec2): number {
@@ -2174,6 +2183,15 @@
     return dualCache.figure;
   }
 
+  /** Whether the curves behind a fold are shown. */
+  let showWhy = false;
+  function toggleWhy(): void {
+    showWhy = !showWhy;
+    try { window.localStorage.setItem('pnm-show-why', String(showWhy)); } catch { /* Storage may be unavailable. */ }
+    status = showWhy ? 'Show why · select a crease, or begin a fold: the curves are those that the crease has to touch' : 'The creases alone';
+    kick();
+  }
+
   function toggleDual(): void {
     showDual = !showDual;
     try { window.localStorage.setItem('pnm-show-dual', String(showDual)); } catch { /* Storage may be unavailable. */ }
@@ -2486,7 +2504,7 @@
       if (next !== undefined) { event.preventDefault(); goTo(next); }
     } else if (event.key === 'Escape' && onCanvas) {
       if (embedded) goTo(null); else setRing(null);
-    } else if (ARROWS[event.key] && (onCanvas || target === document.body) && keys.press(event.key, event.shiftKey)) event.preventDefault();
+    } else if (ARROWS[event.key] && !(presenting && STEP_KEYS[event.key]) && (onCanvas || target === document.body) && keys.press(event.key, event.shiftKey)) event.preventDefault();
   }
 
   /** What the arrows move: the selection as one, or the selected point. */
@@ -2531,7 +2549,7 @@
     ['Space + drag', 'Pan (also middle or right drag)'], ['Scroll, + , −', 'Zoom'], ['0', 'Fit to the construction'],
     ['Ctrl K', 'Command palette'], ['Right click', 'Actions on an object'], ['Ctrl D', 'Duplicate the selection'],
     ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Ctrl S', 'Save'], ['Ctrl A', 'Select all'], ['Delete', 'Delete the selection'],
-    ['Esc', 'Cancel'], ['Tab', 'Go from point to point on the canvas'], ['← ↑ ↓ →', 'Move the point or the selection by 10 pixels, with ⇧ by 1, or to the next node of the grid'], ['Enter', 'Finish a polygon'], ['⇧ drag', 'Select an area'], ['G', 'Snap to grid'], ['O', 'Snap to objects'],
+    ['Esc', 'Cancel'], ['Tab', 'Go from point to point on the canvas'], ['← ↑ ↓ →', 'Move the point or the selection by 10 pixels, with ⇧ by 1, or to the next node of the grid'], ['Enter', 'Finish a polygon'], ['→ ←', 'While presenting: play the next step, go back a step'], ['⇧ drag', 'Select an area'], ['G', 'Snap to grid'], ['O', 'Snap to objects'],
     ['⇧ G', 'Grid'], ['⇧ A', 'Axes'], ['⇧ K', 'Open or fold the curvature panel'], ['?', 'This list'],
   ];
   /** The tool of a key: two tools may share one where only one of them is to be had. */
@@ -2598,6 +2616,8 @@
   }
 
   let formula = 'sin(x)';
+  // No sheet of paper has a graph on it.
+  $: if (traits.paper && formula === 'sin(x)') formula = '(1, 2)'; else if (!traits.paper && formula === '(1, 2)') formula = 'sin(x)';
   function addFunction(): void {
     if (!engine) return;
     try {
@@ -2615,13 +2635,17 @@
       formulaError = '';
       refresh();
       const last = snapshot.objects.find((o) => o.id === selectedId);
-      status = last && isInequality(last) ? `Region of ${formula}` : formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
+      status = last?.kind.type === 'point_at' ? `Point ${objectTitle(last)} at (${last.kind.data.x}, ${last.kind.data.y})`
+        : traits.paper ? (straights.has(selectedId) ? `Line ${formula}` : `Line ${formula} · it does not cross the paper now`)
+        : last && isInequality(last) ? `Region of ${formula}` : formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
   // --- What the presentation timeline shows now ---
   let presentation: Presentation;
   let presenting = false;
+  /** While presenting, these go from step to step, as do the two buttons of a clicker. */
+  const STEP_KEYS: Record<string, 1 | -1> = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 };
   let presentHeight = 0;
   let presentTime = 0;
   let timelineAlpha: Map<number, number> | null = null;
@@ -3108,7 +3132,7 @@
     drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       drawShape(context);
-      foldTool?.draw(context, screenAt, accent());
+      foldTool?.draw(context, screenAt, accent(), isManim());
       if (ring.draw(context, at ? screenAt(at) : null, accent())) kick();
     } });
     // What the drawing itself has set in motion, such as a name going to the other side of its curve.
@@ -3488,7 +3512,7 @@
       tool = next;
       remember(next);
       openGroup = null;
-      status = space3d?.useTool(next) ?? '';
+      status = (traits.paper && next === 'function' ? LINE_HINT : null) ?? space3d?.useTool(next) ?? '';
       return;
     }
     tool = next;
@@ -3502,7 +3526,7 @@
       : next === 'point'
         ? 'Click the canvas to create a point'
         : next === 'function'
-          ? 'Type a formula in x, an equation, inequalities, or k = 2 for a slider, and press Enter'
+          ? traits.paper ? LINE_HINT : 'Type a formula in x, an equation, inequalities, a point as (1, 2), or k = 2 for a slider, and press Enter'
           : next === 'graph_area' ? AREA_HINT
           : next === 'region_corners' ? 'Click the region that the inequalities have in common'
           : next === 'fold' ? FOLD_HINT
@@ -3510,6 +3534,7 @@
   }
 
   const FOLD_HINT = 'Drag a point or a side to where it is to land, or tap a point or a line the crease goes through';
+  const LINE_HINT = 'Type a point as (1, 2), a line as x = 2, or k = 2 for a slider, and press Enter';
   const AREA_HINT = 'Click a graph where the region begins: a number, or a point on it';
   /** The graph a region is being made under, and where it begins. */
   let areaFrom: { graph: number; from: string } | null = null;
@@ -5173,7 +5198,7 @@
   </main>
 
   {#if !embedded}
-    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} bind:tinted bind:status
+    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {enterPaper} setPaper={setPaperTo} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 
@@ -5417,7 +5442,7 @@
   {/if}
 
   {#if traits.paper && ready}
-    <FoldTool bind:this={foldTool} bind:status bind:waiting={foldLines} {engine} {snapshot} {positions} {kick} active={tool === 'fold'} probe={probePaper} place={putPoint} made={foldsMade}
+    <FoldTool bind:this={foldTool} bind:status bind:waiting={foldLines} {engine} {snapshot} {positions} {kick} {selectedId} why={showWhy} active={tool === 'fold'} probe={probePaper} place={putPoint} made={foldsMade}
       reach={(px) => px / (mode === '3d' ? WORLD_SCALE : placingScale())} beside={(at) => offPaper(at) > OUTSIDE_DISK_PX / 2 / placingScale()}
       foot={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} />
   {/if}
@@ -5436,7 +5461,7 @@
       {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
       {#if tool === 'function'}
         <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
-          <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1   or   x >= 0, x + 2y < 4" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
+          <label class="param">{traits.paper ? 'point / line' : 'y = / equation'} <input bind:this={formulaInput} placeholder={traits.paper ? '(1, 2)   or   x = 2   or   k = 2' : 'sin(x)   or   x^2 + y^2 = 1   or   x >= 0, x + 2y < 4   or   (1, 2)'} type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
           <button class="param-go" onclick={addFunction}>Plot</button>
           {#if formulaError}<span class="formula-error" transition:glide={{ y: 0, duration: 160 }}>{formulaError}</span>{/if}
           {#if suggestions.length}

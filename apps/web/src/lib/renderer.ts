@@ -3065,6 +3065,7 @@ function traceCurve(
     if (sector && !animating) context.closePath();
     if (animating && tips) tips.push(c.x + Math.cos(arc.start + sweep) * radius, c.y - Math.sin(arc.start + sweep) * radius);
   } else if (object.kind.type === 'implicit') {
+    if (paper?.folded) return; // all of it lies under paper
     // A new curve spreads outward from the origin of the plane.
     const runs = implicitRuns(object.id, width, height, view);
     const away = (p: Vec2) => Math.hypot(p.x - cx, p.y - cy);

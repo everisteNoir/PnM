@@ -450,6 +450,25 @@ mod tests {
     }
 
     #[test]
+    fn a_line_by_its_equation_folds_with_the_paper_and_ends_with_it() {
+        let (mut c, crease) = halved();
+        let line = c.add_formula("y = -1").unwrap();
+        let sheet = c.paper_sheet().unwrap();
+        let f = Folding::new(&sheet, crease, Some(at(3.0, 0.0)), 0.8);
+        let view = c.folded_view(Some(&f));
+        let strokes: Vec<_> = view.strokes.iter().filter(|s| s.0 == line).collect();
+        assert!(!strokes.is_empty());
+        for (_, _, run) in strokes {
+            for p in run.chunks(2).filter(|p| p[0].is_finite()) {
+                assert!(
+                    p[0].abs() <= 4.0 + 1e-9 && (p[1] + 1.0).abs() < 1e-9,
+                    "{p:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_fold_keeps_every_length_on_the_paper() {
         let (c, crease) = halved();
         let sheet = c.paper_sheet().unwrap();

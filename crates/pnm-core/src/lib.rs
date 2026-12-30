@@ -9,6 +9,8 @@ mod ckconstruct;
 mod conformal;
 pub mod conic;
 pub mod constraints;
+mod coordinates;
+pub mod creases;
 mod derivative;
 mod drawn;
 mod edit;
@@ -677,6 +679,14 @@ pub enum ObjectKind {
     PaperMiddle,
     /// Origami only: the rim of a round sheet.
     PaperRim,
+    /// The point whose coordinates are the formulas `x` and `y`; see [`coordinates`]. `refs` are the names of objects in
+    /// them, each with the object it means.
+    PointAt {
+        x: String,
+        y: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refs: Vec<(String, ObjectId)>,
+    },
     /// The crease left by a fold that brings together what its `conditions` say. There can be several such folds; which
     /// one `index` means is told in [`origami`].
     Fold {
@@ -779,7 +789,9 @@ impl ObjectKind {
             }
             Self::Semicircle { a, b } => vec![*a, *b],
             Self::Function { .. } | Self::Parametric { .. } => Vec::new(),
-            Self::Implicit { refs, .. } => refs.iter().map(|(_, id)| *id).collect(),
+            Self::Implicit { refs, .. } | Self::PointAt { refs, .. } => {
+                refs.iter().map(|(_, id)| *id).collect()
+            }
             Self::Text { anchor, .. } => anchor.iter().copied().collect(),
             Self::Ellipse { f1, f2, through } | Self::Hyperbola { f1, f2, through } => {
                 vec![*f1, *f2, *through]
@@ -919,6 +931,7 @@ impl ObjectKind {
                 | Self::PointOn { .. }
                 | Self::PaperCorner { .. }
                 | Self::PaperMiddle
+                | Self::PointAt { .. }
         )
     }
 }
@@ -2091,6 +2104,38 @@ impl Construction {
         }
     }
 
+    /// Where a point at `parameter` of `curve` goes when it runs along it by itself.
+    fn mover_range(&self, curve: ObjectId, parameter: f64) -> Option<(f64, f64)> {
+        match curve_of(&Figure::of(self), curve, &self.positions(), false)? {
+            Curve::Circle { .. } => Some((0.0, std::f64::consts::TAU)),
+            Curve::Straight {
+                origin,
+                direction,
+                min,
+                max,
+            } => {
+                let (min, max) =
+                    Self::stretch_on(self.paper_sheet().as_ref(), (origin, direction), (min, max))?;
+                Some((
+                    if min.is_finite() {
+                        min
+                    } else {
+                        parameter - 10.0
+                    },
+                    if max.is_finite() {
+                        max
+                    } else {
+                        parameter + 10.0
+                    },
+                ))
+            }
+            Curve::Conic(c) => Some(match c.kind {
+                conic::ConicKind::Ellipse => (0.0, std::f64::consts::TAU),
+                _ => (-5.0, 5.0),
+            }),
+        }
+    }
+
     /// Outlines of loci and envelopes: the construction is replayed with the moving point at many
     /// places along its curve. Pieces are separated by a NaN point.
     fn trace_geometries(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
@@ -2128,7 +2173,6 @@ impl Construction {
             else {
                 continue;
             };
-            let base_positions = self.positions();
             let base_index = Figure::of(self);
             let (lo, hi) = if self.is_curved() {
                 // Curved geometries trace loci only (an envelope of lines or circles needs the Euclidean plane).
@@ -2142,24 +2186,8 @@ impl Construction {
             } else if base_index.is_graph(curve) {
                 (parameter - 10.0, parameter + 10.0)
             } else {
-                match curve_of(&base_index, curve, &base_positions, false) {
-                    Some(Curve::Circle { .. }) => (0.0, std::f64::consts::TAU),
-                    Some(Curve::Straight { min, max, .. }) => (
-                        if min.is_finite() {
-                            min
-                        } else {
-                            parameter - 10.0
-                        },
-                        if max.is_finite() {
-                            max
-                        } else {
-                            parameter + 10.0
-                        },
-                    ),
-                    Some(Curve::Conic(c)) => match c.kind {
-                        conic::ConicKind::Ellipse => (0.0, std::f64::consts::TAU),
-                        _ => (-5.0, 5.0),
-                    },
+                match self.mover_range(curve, parameter) {
+                    Some(range) => range,
                     None => continue,
                 }
             };
@@ -2311,8 +2339,15 @@ impl Construction {
     /// Adds what the user typed: a function `y = f(x)`, an equation of a curve such as
     /// `x^2 + y^2 = 1`, or a system of inequalities such as `x >= 0, x + 2y < 4`, which
     /// becomes one object for each. An equation and an inequality may name objects: `MF` is the
-    /// distance of two points. What the formula language reads by itself names none. Returns the last.
+    /// distance of two points. What the formula language reads by itself names none. `P = (1, 2)` is a point. Returns the
+    /// last.
     pub fn add_formula(&mut self, text: &str) -> Result<ObjectId, GeometryError> {
+        if let Some(point) = self.add_typed_point(text) {
+            return point;
+        }
+        if self.is_origami() {
+            return self.add_line_on_paper(text);
+        }
         let error = match self.check_expression(text) {
             Ok(()) => return self.add_plain_formula(text),
             Err(error) => error,
@@ -2379,14 +2414,22 @@ impl Construction {
 
     /// Checks what [`Construction::add_formula`] would make of a text, for the word that is wrong in it.
     pub fn check_formula(&self, text: &str) -> Result<(), expr::ExprError> {
+        let said = |e: GeometryError| expr::ExprError {
+            message: e.to_string(),
+            position: 0,
+            suggestion: None,
+        };
+        if let Some(point) = coordinates::typed(text) {
+            return self.check_typed_point(&point).map_err(said);
+        }
+        if self.is_origami() {
+            let added = self.clone().add_line_on_paper(text);
+            return added.map(|_| ()).map_err(said);
+        }
         self.check_expression(text)
             .or_else(|error| match self.named_equations(text) {
                 None => Err(error),
-                Some(read) => read.map(|_| ()).map_err(|e| expr::ExprError {
-                    message: e.to_string(),
-                    position: 0,
-                    suggestion: None,
-                }),
+                Some(read) => read.map(|_| ()).map_err(said),
             })
     }
 
@@ -3467,13 +3510,9 @@ impl Construction {
                         min,
                         max,
                     } => {
-                        // A crease ends where the paper does.
-                        let (min, max) = match (&object.kind, &sheet) {
-                            (ObjectKind::Fold { .. }, Some(sheet)) => {
-                                sheet.chord(origin, direction)?
-                            }
-                            _ => (min, max),
-                        };
+                        // On a sheet every line ends where the paper does.
+                        let (min, max) =
+                            Self::stretch_on(sheet.as_ref(), (origin, direction), (min, max))?;
                         Some((
                             object.id,
                             StraightGeometry {
@@ -3576,6 +3615,7 @@ impl Construction {
                 ObjectKind::PaperCorner { .. } | ObjectKind::PaperMiddle => {
                     self.paper_point(&object.kind)
                 }
+                ObjectKind::PointAt { .. } => self.place_at(object.id, &positions),
                 ObjectKind::Midpoint { a, b } => match (positions.get(a), positions.get(b)) {
                     (Some(a), Some(b)) => Some((*a + *b) * 0.5),
                     _ => None,
@@ -3961,7 +4001,7 @@ impl Construction {
                     }
                     (ObjectKind::PointOn { .. }, _) => {}
                     // What an equation asks of the objects it names is checked with its formula.
-                    (ObjectKind::Implicit { .. }, _) => {}
+                    (ObjectKind::Implicit { .. } | ObjectKind::PointAt { .. }, _) => {}
                     (ObjectKind::Parabola { .. }, 1) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
@@ -4089,6 +4129,9 @@ impl Construction {
                     self.check_named(object.id)?;
                 }
                 ObjectKind::GraphArea(area) => self.check_graph_area(object.id, area)?,
+                ObjectKind::PointAt { refs, .. } => {
+                    self.check_point_at(object.id, !refs.is_empty())?;
+                }
                 ObjectKind::Implicit { expression, .. } => {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_relation(expression, &scope)?;

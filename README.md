@@ -37,6 +37,7 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - **Vectors:** sums (parallelogram and tip to tail), multiples, projections and dot products that follow the vectors they were made from.
 - **Values in a text:** `a² = {BC^2}` always says what the figure measures, also in space, and formulas in LaTeX stand between dollar signs, as in `$a^2 = \val{BC^2}$`. See [docs/LIVE_TEXT.md](docs/LIVE_TEXT.md).
 - **Objects tab** grouped by type, creation order, dependency tree, layer or visibility; with the Function tool the plotted functions are listed under the formula bar.
+- **Points by their coordinates**, `(1, 2)` or `P = (c - a, b)`, which follow the sliders and the points they name.
 - **Equations of curves** such as `x^2 + y^2 = 1` or `x*y = 1`, drawn live, with points that run on them; an equation can use the points of the figure, as in `x^2 + y^2 = (MF/MH)^2*(x + 2)^2`; *Functions & equations* in the menu lists every function the formula language understands.
 - **Constraints** solved live while dragging, with explanations for under- and over-constrained constructions; smart snapping to objects and the grid.
 - **Marks** for equal segments and angles, parallel lines and right angles, in one size at every zoom.

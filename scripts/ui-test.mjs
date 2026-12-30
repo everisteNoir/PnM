@@ -342,6 +342,14 @@ const sheet = async (page) => {
     },
   };
 };
+/** Types a formula and enters it. */
+const plotted = async (page, text) => {
+  if (!await page.evaluate(`!!document.querySelector('input[aria-label="Function formula"]')`)) await pick(page, 'Point, line or slider');
+  await page.until(`!!document.querySelector('input[aria-label="Function formula"]')`, 'the formula bar');
+  await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Function formula"]'); box.focus(); box.select(); })()`);
+  await page.type(text);
+  await page.key('Enter');
+};
 /** The mirror image of a place across a crease. */
 const across = ([a, b, d], [x, y]) => { const k = 2 * (a * x + b * y - d); return [x - k * a, y - k * b]; };
 const near = (a, b, by = 1e-9) => Math.hypot(a[0] - b[0], a[1] - b[1]) < by;
@@ -2527,6 +2535,106 @@ const TESTS = [
     const slopes = (await fold(3, () => page.press('.fold-all'))).map(({ crease: [a, b] }) => -a / b).sort((a, b) => b - a);
     expect(slopes.every((t, k) => Math.abs(t - 2 * Math.cos(2 * Math.PI * (k + 1) / 7)) < 1e-9), `the slopes are ${slopes}`);
   })],
+  ['solves a cubic after Beloch: sliders, points and lines by their formulas, and three folds that follow them', (page) => watched(page, async () => {
+    const paper = await sheet(page), { fold, drag } = paper;
+    const slider = (name) => page.until(`!!document.querySelector('input[aria-label="Parameter ${name}"]')`, `the slider ${name}`);
+    // t^3 + a t^2 + b t + c = 0.
+    for (const [name, value] of Object.entries({ a: 1, b: -2, c: -1 })) { await plotted(page, `${name} = ${value}`); await slider(name); }
+    for (const text of ['P = (0, 1)', 'Q = (c - a, b)', 'y = -1', 'x = -a - c']) await plotted(page, text);
+    await page.until(`eng.snapshot().objects.slice(-4).map((o) => o.kind.type).join() === 'point_at,point_at,implicit,implicit'`, 'two points and two lines');
+    // On paper an equation is that of a straight line.
+    await plotted(page, 'x^2 + y^2 = 4');
+    await page.until(`document.querySelector('.formula-error')?.textContent.includes('straight line')`, 'why a circle is no line');
+    await page.evaluate('document.activeElement?.blur()');
+    await still(page);
+    await page.key('f');
+    await drag([0, 1], [3.2, -1]);
+    await drag([-2, -2], [0, 3]);
+    await page.until(`document.querySelector('.fold-said')?.textContent === 'O6 · 3 folds'`, 'three folds');
+    await fold(3, () => page.press('.fold-all'));
+    const solved = async (a, b, c) => {
+      const slopes = (await paper.folds()).map(({ crease: [x, y] }) => -x / y), off = slopes.map((t) => Math.abs(t ** 3 + a * t * t + b * t + c));
+      expect(slopes.length === 3 && off.every((v) => v < 1e-9) && new Set(slopes.map((t) => t.toFixed(6))).size === 3, `the slopes are ${slopes}`);
+    };
+    await solved(1, -2, -1);
+    // The points, the lines and the folds follow the sliders.
+    await page.evaluate(`(() => { const box = document.querySelector('input[aria-label="Parameter b"]'); box.value = '-3'; box.dispatchEvent(new Event('input', { bubbles: true })); box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await page.until(`(() => { const all = eng.point_positions(); for (let i = 0; i < all.length; i += 3) if (Math.abs(all[i + 1] + 2) < 1e-9 && Math.abs(all[i + 2] + 3) < 1e-9) return true; return false; })()`, 'the point to follow b');
+    await solved(1, -3, -1);
+  })],
+  ['shows why a crease is where it is, and sweeps out a parabola and an ellipse', (page) => inked(page, async () => {
+    const paper = await sheet(page), { fold, drag, tap } = paper;
+    const kinds = () => page.evaluate(`eng.snapshot().objects.filter((o) => !o.kind.type.startsWith('paper')).map((o) => o.kind.type).join()`);
+    /** Whether a long stroke of the last picture keeps to a curve of the paper, given by how far a place is from it. */
+    const drawn = async (off, what) => {
+      const [ox, oy] = await paper.at(0, 0), [x1] = await paper.at(1, 0), unit = x1 - ox;
+      await page.until(`strokes.some(({ lines }) => lines.some((run) => run.length > 40 && run.every(([sx, sy]) => { const x = (sx - ${ox}) / ${unit}, y = (${oy} - sy) / ${unit}; return Math.abs(${off}) < .03; })))`, what);
+    };
+    const parabola = 'Math.hypot(x, y + 2) - (y + 4)'; // focus (0, -2), directrix y = -4
+    await page.press('button[aria-label="Show why"]');
+    await page.key('p');
+    await tap(0, -2);
+    await page.key('f');
+    await drag([0, -2], [1, -4]);
+    await drawn(parabola, 'the parabola of a point that is brought onto a side');
+    // The crease through a second point touches it, and the two lengths at that place are equal.
+    const [{ id, crease }] = await fold(1, () => tap(-4, -4));
+    const why = JSON.parse(await page.evaluate(`eng.fold_reasons(eng.snapshot().objects.find((o) => o.id === ${id}).kind.data.conditions, eng.crease(${id}))`));
+    expect(why.curves.map((c) => c.name).join() === 'parabola,circle' && why.touches.length === 1, JSON.stringify(why.touches));
+    const [px, py, x, y, qx, qy] = why.touches[0];
+    expect(near(across(crease, [px, py]), [qx, qy]) && Math.abs(Math.hypot(x - px, y - py) - Math.hypot(x - qx, y - qy)) < 1e-9, JSON.stringify(why.touches));
+    await page.press('button[aria-label="Show why"]');
+    // All the folds that bring it there, and the curve they touch; one step to undo.
+    const before = await kinds();
+    await drag([0, -2], [1, -4]);
+    await page.press('.fold-all', 'Trace');
+    await page.until(`eng.swept_creases().length > 4 * 40`, 'the creases');
+    expect(await kinds() === `${before},point_on,fold,envelope`, await kinds());
+    await drawn(parabola, 'the envelope of the creases');
+    await page.key('z', 'ctrl');
+    await page.until(`eng.swept_creases().length === 0`, 'the trace to be undone');
+    expect(await kinds() === before, await kinds());
+    // On a round sheet the rim is the target, and the creases touch an ellipse.
+    await page.press('.papers button', 'Circle');
+    await page.until(`!!document.querySelector('.bend-blocked') || eng.snapshot().geometry.paper.kind === 'circle'`, 'the round sheet');
+    if (await page.evaluate(`!!document.querySelector('.bend-blocked')`)) await page.press('.bend-blocked button', 'Delete and switch');
+    await page.until(`eng.snapshot().geometry.paper.kind === 'circle'`, 'the round sheet');
+    await still(page);
+    await page.key('f');
+    const radius = await page.evaluate('eng.snapshot().geometry.paper.size');
+    // The paper is folded over the rim by the time the point is let go there.
+    const [from, to] = [await paper.at(0, -2), await paper.at(radius, 0)];
+    await press(page, 'mousePressed', ...from);
+    for (const part of [.3, .7, 1]) await press(page, 'mouseMoved', ...from.map((v, i) => v + (to[i] - v) * part));
+    const flap = `(() => { const all = eng.folded_view(); let n = 0; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0 && all[i + 3]) n++; return n; })()`;
+    await page.until(`${flap} === 2`, 'the paper to be on its way');
+    await sleep(300);
+    await press(page, 'mouseReleased', ...to);
+    await page.press('.fold-all', 'Trace');
+    await drawn(`Math.hypot(x, y) + Math.hypot(x, y + 2) - ${radius}`, 'the ellipse');
+  })],
+  ['presents one step at a time with the keys of a clicker', async (page) => {
+    await page.press('button[aria-label="Presentation mode"]');
+    for (let i = 0; i < 3; i++) await page.press('.present button', '+ Pause');
+    const now = `(() => { const box = document.querySelector('.present input[type="range"], .present [role="slider"]'); return +(box.value ?? box.getAttribute('aria-valuenow')); })()`;
+    const at = async (ms) => { await page.until(`Math.abs(${now} - ${ms}) < 2 && [...document.querySelectorAll('.present button')].some((b) => b.textContent === 'Play')`, `the presentation to stop at ${ms} ms`); };
+    await at(0);
+    await page.key('ArrowRight');
+    await at(800);
+    await page.key('PageDown');
+    await at(1600);
+    await page.key('PageUp');
+    await at(800);
+    await page.press('.present button[aria-label="Next step"]');
+    await at(1600);
+    // A press while a step is playing finishes it and goes on with the next.
+    await page.key('ArrowLeft');
+    await at(800);
+    await page.key('ArrowRight');
+    await page.key('ArrowRight');
+    await at(2400);
+    await page.press('.present button', 'Exit');
+  }],
   ['changes the sheet of paper, asks before a fold is lost, and folds in space what it folds on the page', (page) => inked(page, async () => {
     const paper = await sheet(page), { fold, drag, points } = paper;
     const now = () => page.evaluate(`eng.snapshot().geometry.paper`), corners = async () => Object.keys(await points()).join('');

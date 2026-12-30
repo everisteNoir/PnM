@@ -342,6 +342,16 @@ impl<'x> Run<'x> {
                     Err(error) => self.skip(node, &[label.to_string()], None, error.to_string()),
                 }
             }
+            // `(c - a, b)` is a point that follows the sliders, or the points it names.
+            "point" if self.moving_pair(label).is_some() => {
+                let Some(pair) = self.moving_pair(label) else {
+                    return;
+                };
+                match self.construction.add_formula(&pair) {
+                    Ok(id) => self.accept(label, id, Some(node)),
+                    Err(error) => self.skip(node, &[label.to_string()], None, error.to_string()),
+                }
+            }
             "point" => match point_coords(node) {
                 Some(position) => match self.construction.add_point(position) {
                     Ok(id) => self.accept(label, id, Some(node)),
@@ -591,6 +601,15 @@ impl<'x> Run<'x> {
         let (x, y): (f64, f64) = (x.trim().parse().ok()?, y.trim().parse().ok()?);
         let length = x.hypot(y);
         (length > 0.0 && length.is_finite()).then(|| (base, length, y.atan2(x).to_degrees()))
+    }
+
+    /// The coordinates of a point that are not only two numbers, as `(c - a, b)`.
+    fn moving_pair(&self, label: &str) -> Option<String> {
+        let text = self.expressions.get(label)?.trim();
+        let inside = text.strip_prefix('(')?.strip_suffix(')')?;
+        let number = |part: &str| part.trim().parse::<f64>().is_ok();
+        let moves = !inside.split(',').all(number) && self.construction.is_point_formula(text);
+        moves.then(|| text.to_string())
     }
 
     /// A free conic given by its matrix: `A0 x² + A1 y² + A2 + 2 A3 xy + 2 A4 x + 2 A5 y = 0`.

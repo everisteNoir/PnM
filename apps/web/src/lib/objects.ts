@@ -15,6 +15,7 @@ export function objectTitle(object: GeometryObject): string {
   switch (object.kind.type) {
     case 'point': return `Point P${object.id}`;
     case 'midpoint': return `Midpoint P${object.id}`;
+    case 'point_at': return `Point P${object.id}`;
     case 'center': return `Centre P${object.id}`;
     case 'antipode': return `Antipode P${object.id}`;
     case 'pole': return `Pole P${object.id}`;
@@ -92,7 +93,7 @@ export function objectTitle(object: GeometryObject): string {
 export function objectSymbol(object: GeometryObject): string {
   switch (object.kind.type) {
     case 'point': return '•';
-    case 'midpoint': return '◦';
+    case 'midpoint': case 'point_at': return '◦';
     case 'center': return '◦';
     case 'antipode': return '⊗';
     case 'pole': return '⊙';
@@ -136,6 +137,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
       const at = shown ? shown.get(object.id) : object.kind.data.position;
       return at ? `x ${at.x.toFixed(3)} · y ${at.y.toFixed(3)}` : 'On the far hemisphere';
     }
+    case 'point_at': return `(${object.kind.data.x}, ${object.kind.data.y})`;
     case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
     case 'center': return `Centre of #${object.kind.data.of}`;
     case 'antipode': return `Opposite P${object.kind.data.of}`;

@@ -58,6 +58,7 @@ These are new kinds of content in fields and objects there already were, so the 
 - `point_on` and `tangent_at` may name a `function`; the `parameter` of the point is its x.
 - Two points of a line, a segment or a vector may stand on one spot.
 - An `implicit` object with `refs` (`[["F", 1], ["M", 5]]`) uses the objects with these numbers under these names in its `expression`. They have to come before it in the file.
+- A `point_at` object (`x`, `y`), only in a Euclidean document or on a sheet of paper, is the point with these coordinates, which are formulas; `refs` lists the names of objects in them, as in an equation.
 - A `point_on` with `near` is the place of the curve of an equation nearest to that point; its `parameter` is not used.
 - An `intersection` may name a `function`, and then a second one or a line, a ray or a segment. Without `near` its `index` counts the meetings of two polynomials, 0 to 31; with it the meeting is the one nearest to that x, coming from below (`index` 0) or from above (1).
 - An `angle` with `"inner": true` is the smaller angle between its rays, at most 180°. Without the field it opens anticlockwise from the first ray to the second, up to 360°.
@@ -73,7 +74,7 @@ These are new kinds of content in fields and objects there already were, so the 
 
 | GeoGebra | Imported as | Notes |
 |---|---|---|
-| free Point | Point | Points at infinity are reported and skipped |
+| free Point | Point | Points at infinity are reported and skipped. One whose coordinates are formulas of sliders, `(c - a, b)`, stays one, both ways; written back, one that names objects keeps only its present place, and that is reported |
 | Segment, Ray, Line(A,B) | Segment, Ray, Line | |
 | Line(P, line) | Parallel | |
 | PerpendicularLine, PerpendicularBisector, AngularBisector | Perpendicular, perpendicular bisector, angle bisector | |

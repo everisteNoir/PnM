@@ -38,7 +38,7 @@ impl ObjectKind {
                         .for_each(|id| *id = new(*id));
                 }
             }
-            Self::Implicit { refs, .. } => {
+            Self::Implicit { refs, .. } | Self::PointAt { refs, .. } => {
                 for (_, id) in refs {
                     *id = new(*id);
                 }

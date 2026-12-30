@@ -81,6 +81,9 @@ export interface MidpointObject {
   kind: { type: 'midpoint'; data: { a: number; b: number } };
 }
 
+/** A point by its coordinates, which are formulas of the sliders and of what they name. */
+export interface PointAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'point_at'; data: { x: string; y: string; refs?: [string, number][] } }; }
+
 export interface IntersectionObject {
   id: number;
   label?: string;
@@ -157,7 +160,7 @@ export type GeometryObject = { layer?: number } & (
   | RayObject
   | PerpendicularObject
   | ParallelObject
-  | CenterObject | OffsetObject | MidpointObject | AntipodeObject | PoleObject | PolarObject | PointAtInfinityObject | ConicPolarObject | ConicPoleObject | HarmonicConjugateObject | ProjectiveImageObject
+  | CenterObject | OffsetObject | PointAtObject | MidpointObject | AntipodeObject | PoleObject | PolarObject | PointAtInfinityObject | ConicPolarObject | ConicPoleObject | HarmonicConjugateObject | ProjectiveImageObject
   | IntersectionObject);
 
 /** A straight object as `origin + t * direction` for `t` in `min..=max` (bounds may be infinite). */
@@ -173,7 +176,7 @@ export type StraightGeometries = Map<number, StraightGeometry>;
 /** Current position of every defined point, free or derived. */
 export type PointPositions = Map<number, Vec2>;
 
-const POINT_KINDS = new Set(['point', 'paper_corner', 'paper_middle', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'infinity', 'mobius_image']);
+const POINT_KINDS = new Set(['point', 'point_at', 'paper_corner', 'paper_middle', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'infinity', 'mobius_image']);
 
 export function isPointObject(object: GeometryObject): boolean {
   return POINT_KINDS.has(object.kind.type);
@@ -223,6 +226,9 @@ export type FoldCondition =
   | { type: 'itself'; line: number };
 /** The line `nx x + ny y = d`, the normal of length 1. */
 export type Crease = [nx: number, ny: number, d: number];
+/** The curves that creases touch, or a point runs round, with their runs `[x0, y0, ...]` on the paper; and `[px, py, x, y, qx, qy]` of each point that is
+ * brought somewhere: where it is, where the crease touches the curve, and where it lands. */
+export interface FoldReasons { curves: { name: 'parabola' | 'ellipse' | 'hyperbola' | 'circle'; runs: number[][] }[]; touches: number[][] }
 export interface FoldChoice { index: number; crease: Crease; /** Whether it goes across the paper. */ cuts: boolean; /** Whether what is brought somewhere lands on the paper. */ lands: boolean; /** Where the crease leaves the paper: `[x0, y0, x1, y1]`. */ ends: number[] | null; /** Where the points that are brought somewhere land. */ images: number[] }
 
 /** The net of a solid. Each cut is an edge of the solid that is twice in the net: `first[0]` is glued to `second[0]`, and `first[1]` to `second[1]`. */
@@ -397,6 +403,8 @@ export interface PnmEngine {
   add_regular_polygon(a: number, b: number, sides: number): number;
   add_function(expression: string): number;
   add_formula(text: string): number;
+  /** Gives a point that was made by its coordinates other ones; both are formulas. */
+  set_point_at(id: number, x: string, y: string): void;
   /** The curve of an equation or the border of an inequality: `[x, y, ...]`, with a NaN pair between two pieces. */
   implicit_runs(id: number, x_min: number, y_min: number, x_max: number, y_max: number, cols: number, rows: number): Float64Array;
   /** What some inequalities have in common, as closed outlines in the same form. */
@@ -596,6 +604,12 @@ export interface PnmEngine {
   paper_place(x: number, y: number): Float64Array;
   /** The JSON of `{ axiom, folds }`: every fold that does what the conditions say, and the axiom that they are, if one. */
   fold_choices(conditions: FoldCondition[]): string;
+  /** The JSON of `FoldReasons`: what shows why the folds that do what the conditions say are where they are, and where a crease touches it. */
+  fold_reasons(conditions: FoldCondition[], crease: ArrayLike<number>): string;
+  /** The creases of the families whose envelopes are shown: `id, n` and then `n` creases `ax, ay, bx, by`, and so on. */
+  swept_creases(): Float64Array;
+  /** Folds a point onto a line or a circle near `(x, y)` and lets that place run along it: makes the moving point, its crease and the envelope, in this order. */
+  add_fold_trace(point: number, target: number, x: number, y: number): number;
   /** The crease that takes the place `(px, py)` as near to `(x, y)` as the condition given before allows; empty when there is none. */
   fold_toward(before: FoldCondition | null, px: number, py: number, x: number, y: number): Float64Array;
   /** The crease `[nx, ny, d]` of a fold in the document; empty while there is none. */

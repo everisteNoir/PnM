@@ -67,6 +67,19 @@
     input.value = at[axis].toFixed(3);
   }
 
+  /** Gives a point another formula for one of its coordinates; one that means nothing is put back. */
+  function typeFormula(input: HTMLInputElement, axis: 'x' | 'y'): void {
+    if (selectedObject?.kind.type !== 'point_at') return;
+    const { x, y } = selectedObject.kind.data, typed = input.value.trim();
+    input.value = axis === 'x' ? x : y;
+    if (!typed || typed === input.value) return;
+    try {
+      startMorph(selectedObject.id);
+      engine!.set_point_at(selectedObject.id, axis === 'x' ? typed : x, axis === 'y' ? typed : y);
+      refresh();
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
+  }
+
   const DASH_LABELS: [DashKind, string][] = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dash_dot', 'Dash-dot']];
   const SWATCHES = ['#ffffff', '#ff6b6b', '#ffa94d', '#ffe066', '#69db7c', '#4dd4e0', '#74a7ff', '#c792ff', '#ff8ad8'];
   $: styleTargets = marqueeIds.length ? marqueeIds : selectedId !== null ? [selectedId] : [];
@@ -298,6 +311,12 @@
           {@const still = pinnedPoints.has(selectedObject.id) || layerBit(lockedLayers, selectedObject.layer)}
           {#each ['x', 'y'] as const as axis (axis)}
             <div class="property-row"><span>{axis} coordinate</span>{#if shownPosition && !still}<input class="name-input" type="text" inputmode="decimal" aria-label="{axis} coordinate" value={shownPosition[axis].toFixed(3)} onchange={(event) => typeCoordinate(event.currentTarget, axis)} />{:else}<strong>{shownPosition ? shownPosition[axis].toFixed(3) : '—'}</strong>{/if}</div>
+          {/each}
+        {:else if selectedObject.kind.type === 'point_at'}
+          {@const formulas = selectedObject.kind.data}
+          {@const now = positions.get(selectedObject.id)}
+          {#each ['x', 'y'] as const as axis (axis)}
+            <div class="property-row"><span>{axis} = {now ? now[axis].toFixed(3) : '?'}</span><input class="name-input" type="text" maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="{axis} coordinate" value={formulas[axis]} onchange={(event) => typeFormula(event.currentTarget, axis)} /></div>
           {/each}
         {:else if isPointObject(selectedObject)}
           {@const derivedPosition = positions.get(selectedObject.id)}

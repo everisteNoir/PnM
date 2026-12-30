@@ -11,7 +11,13 @@ All notable changes to PnM are documented here.
   app names the axiom and finds every fold there is, up to three; each can be tried before it is taken. So paper can cut an angle in three and
   double a cube, which ruler and compass cannot. The sheet is a square, A4, golden, a strip, any rectangle, a triangle, a pentagon, a hexagon, an octagon, a
   circle or one of your own, with a colour on each side. Creases are dashed, in 2D, in 3D and in exports; the sheet tilts from the flat
-  view into space and is folded there too. **Where it lands** gives the image of a point. See `docs/ORIGAMI.md`.
+  view into space and is folded there too. **Where it lands** gives the image of a point. **Show why** draws the parabolas, ellipses and
+  hyperbolas that a crease has to touch, with the two equal lengths at the place it touches, and **Trace** makes every fold that brings a
+  point onto a line or a circle, with the curve they sweep out. A line can be typed by its equation and folded onto. See `docs/ORIGAMI.md`.
+- **Points by their coordinates.** `(1, 2)` or `P = (c - a, b)` in the formula bar makes a point whose coordinates are formulas: of sliders, and of what
+  they name in the figure, as `(x(A), 0)`. Properties shows both formulas and takes others. It goes into and out of `.ggb` files.
+- **A presentation goes on step by step.** While presenting, → plays the next step and stops, ← goes back; Page Down and Page Up do the same,
+  so a clicker works, and there are two buttons for it.
 - **Inner angles.** The Angle tool gives the angle between two rays, from 0° to 180°, whichever ray is clicked first; Properties
   turns it into the angle that opens anticlockwise, up to 360°, as all were before. The arc, the number beside it and `{α}` in a text
   say the same in every geometry and on the sphere in 3D. Angles of older drawings and of `.ggb` files stay as they are, and an

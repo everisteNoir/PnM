@@ -857,7 +857,9 @@ impl Construction {
     /// The equations and the areas with a formula that names the object `id`.
     fn formulas_with(&self, id: ObjectId) -> Vec<ObjectId> {
         let named = |kind: &ObjectKind| match kind {
-            ObjectKind::Implicit { refs, .. } => refs.iter().any(|(_, of)| *of == id),
+            ObjectKind::Implicit { refs, .. } | ObjectKind::PointAt { refs, .. } => {
+                refs.iter().any(|(_, of)| *of == id)
+            }
             ObjectKind::GraphArea(area) => area.refs.iter().any(|(_, of)| *of == id),
             _ => false,
         };

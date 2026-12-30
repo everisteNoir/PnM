@@ -857,6 +857,50 @@ impl PnmEngine {
         Ok(serde_json::json!({ "axiom": axiom, "folds": folds }).to_string())
     }
 
+    /// Why the folds that do what the conditions say are where they are, as the JSON of `{ curves, touches }`: the curves such
+    /// creases touch, or a point runs round, each with its name and its runs on the paper, and for the crease `[nx, ny, d]`,
+    /// if one is given, the places `[px, py, x, y, qx, qy]` of a point, of where the crease touches, and of where it lands.
+    pub fn fold_reasons(&self, conditions: JsValue, crease: &[f64]) -> Result<String, JsValue> {
+        let conditions = fold_conditions(conditions)?;
+        let crease = match *crease {
+            [x, y, offset] => Some(Crease {
+                normal: Vec2::new(x, y),
+                offset,
+            }),
+            _ => None,
+        };
+        let why = self.construction.fold_reasons(&conditions, crease.as_ref());
+        let curves: Vec<_> = why
+            .curves
+            .iter()
+            .map(|c| serde_json::json!({ "name": c.name, "runs": c.runs.iter().map(|r| flat(r)).collect::<Vec<_>>() }))
+            .collect();
+        let touches: Vec<_> = why.touches.iter().map(|t| flat(t)).collect();
+        Ok(serde_json::json!({ "curves": curves, "touches": touches }).to_string())
+    }
+
+    /// The creases of the families whose envelopes are shown: `id, n` and then `n` creases `ax, ay, bx, by`, and so on.
+    pub fn swept_creases(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (id, creases) in self.construction.swept_creases() {
+            out.extend([f64::from(id.0), creases.len() as f64]);
+            out.extend(creases.iter().flat_map(|c| flat(c)));
+        }
+        out
+    }
+
+    /// Folds a point onto a line or a circle at a place near `(x, y)` and lets that place run along it: makes the moving
+    /// point, its crease and the curve the creases touch, which it returns.
+    pub fn add_fold_trace(
+        &mut self,
+        point: u32,
+        target: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<u32, JsValue> {
+        self.create_many(|c| c.add_fold_trace(oid(point), oid(target), Vec2::new(x, y)))
+    }
+
     /// The crease `[nx, ny, d]` that takes the place `(px, py)` as near to `(x, y)` as the condition given before allows (or
     /// none, `null`); empty when there is none.
     pub fn fold_toward(
@@ -2249,6 +2293,15 @@ impl PnmEngine {
     /// `x >= 0, x + 2y < 4`: one object for each, in one undo step. Returns the last.
     pub fn add_formula(&mut self, text: &str) -> Result<u32, JsValue> {
         self.create_many(|c| c.add_formula(text))
+    }
+
+    /// Gives a point that was made by its coordinates other ones; both are formulas.
+    pub fn set_point_at(&mut self, id: u32, x: &str, y: &str) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| {
+                c.set_point_at(oid(id), x, y)
+            })
+            .map_err(js_error)
     }
 
     /// The curve of an equation, or the border of an inequality, inside the box: flat `[x, y, ...]`, with a NaN pair

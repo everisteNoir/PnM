@@ -46,8 +46,9 @@
   let presentCaption = '';
   let baseView: CanvasView = { x: 0, y: 0, zoom: 1 };
   let baseOrbit = { yaw: 0.9, pitch: 0.45, zoom: 1 };
-  let playStart = 0;
   let playHandle = 0;
+  /** Where what is playing stops. */
+  let playEnd = 0;
   function syncTimeline(): void {
     if (!engine) return;
     try { engine.set_timeline(JSON.stringify(timelineSteps)); timelineSteps = JSON.parse(engine.timeline_json()); scheduleSave(); }
@@ -206,13 +207,19 @@
 
   function togglePlay(): void {
     if (playing) { cancelAnimationFrame(playHandle); playing = false; void endRecording(false); return; }
-    playing = true;
     const from = presentTime >= presentTotal ? 0 : presentTime;
-    playStart = performance.now() - from;
+    run(from, presentTotal, presentTotal - from);
+  }
+
+  function run(from: number, to: number, ms: number): void {
+    cancelAnimationFrame(playHandle);
+    playing = true;
+    playEnd = to;
+    const start = performance.now();
     const tick = (now: number) => {
-      const t = now - playStart;
-      showFrame(Math.min(t, presentTotal));
-      if (t >= presentTotal) {
+      const part = Math.min(1, Math.max(0, now - start) / Math.max(1, ms));
+      showFrame(from + (to - from) * part);
+      if (part >= 1) {
         playing = false;
         // A moment on the last frame, so its animations finish in the video.
         if (recording) { const active = recording; setTimeout(() => { if (recording === active) void endRecording(true); }, 600); }
@@ -223,13 +230,25 @@
     playHandle = requestAnimationFrame(tick);
   }
 
+  /** Plays the next step and stops, or goes back to where the last one began: for the arrow keys and a clicker. */
+  export function goStep(by: 1 | -1): void {
+    if (!timelineSteps.length || recording) return;
+    // A step that is still playing is over at once.
+    const now = playing && by > 0 && playEnd < presentTotal ? playEnd : presentTime;
+    const ends = timelineSteps.reduce((at, step) => [...at, at[at.length - 1] + step.duration_ms], [0]);
+    const to = by > 0 ? ends.find((at) => at > now + 1) : ends.filter((at) => at < now - 1).pop();
+    if (to !== undefined) run(now, to, by > 0 ? to - now : Math.min(280, now - to));
+  }
+
   function scrub(value: number): void { void endRecording(false); cancelAnimationFrame(playHandle); playing = false; showFrame(value); }</script>
 
 {#if presenting}
   <aside use:scrolls class="present glass" bind:offsetHeight={presentHeight} aria-label="Presentation timeline" transition:glide>
     <header>
       <strong>Presentation</strong>
+      <button class="pbtn" aria-label="Previous step" data-tip="Back · ←" disabled={presentTime <= 0} onclick={() => goStep(-1)}>‹</button>
       <button class="pbtn" onclick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
+      <button class="pbtn" aria-label="Next step" data-tip="One step · →" disabled={presentTime >= presentTotal} onclick={() => goStep(1)}>›</button>
       <Slider min={0} max={Math.max(1, presentTotal)} value={presentTime} label="Timeline position" put={scrub} />
       <button class="pbtn" class:on={recording !== null} onclick={() => void recordVideo()}>{recording ? 'Stop recording' : 'Record video'}</button>
       <button class="pbtn" onclick={stopPresenting}>Exit</button>

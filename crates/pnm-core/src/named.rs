@@ -117,6 +117,7 @@ impl Construction {
         match &self.get(id)?.kind {
             ObjectKind::Implicit { expression, refs } => Some((vec![expression], refs, true)),
             ObjectKind::GraphArea(area) => Some((area.numbers(), &area.refs, false)),
+            ObjectKind::PointAt { x, y, refs } => Some((vec![x, y], refs, false)),
             _ => None,
         }
     }
@@ -495,7 +496,7 @@ impl Construction {
             *text = new;
         }
         match &mut self.objects[at].kind {
-            ObjectKind::Implicit { refs, .. } => *refs = now,
+            ObjectKind::Implicit { refs, .. } | ObjectKind::PointAt { refs, .. } => *refs = now,
             ObjectKind::GraphArea(area) => area.refs = now,
             _ => {}
         }

@@ -471,9 +471,9 @@ const WITHOUT: Record<GeometryId, ReadonlySet<string>> = {
     ...less(UNEVEN, 'parallel', 'conic_five', 'quadrangle'), 'center', 'segment', 'segment_length', 'ray', 'median', 'circle_radius', 'compass', 'polygon', 'angle',
     'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   ]),
-  // Every line here is a crease, and one tool makes them all; formulas and what is held in place belong to no sheet of paper.
+  // Every line here is a crease, and one tool makes them all; nothing is held in place, and a formula gives a point or a straight line.
   origami: new Set([
-    ...ROOM, ...less(FORMULAS, 'envelope'), ...ARROWS, ...POLARITY, ...HELD, 'line', 'vector', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'reflect',
+    ...ROOM, 'graph_area', 'region_corners', ...ARROWS, ...POLARITY, ...HELD, 'line', 'vector', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'reflect',
   ]),
   torus: new Set(GLUED),
   mobius: new Set(GLUED),

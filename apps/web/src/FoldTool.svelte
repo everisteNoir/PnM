@@ -1,8 +1,9 @@
 <script lang="ts">
   import { eased, glide, unfold } from './lib/motion';
   import { objectTitle } from './lib/objects';
+  import { toneOfKind } from './lib/palette';
   import type { SpaceItem } from './lib/viewer3d';
-  import { isPointObject, isStraight, type Construction, type Crease, type FoldChoice, type FoldCondition, type PnmEngine, type PointPositions, type Vec2 } from './lib/types';
+  import { isPointObject, isStraight, type Construction, type Crease, type FoldChoice, type FoldCondition, type FoldReasons, type PnmEngine, type PointPositions, type Vec2 } from './lib/types';
 
   // One tool for all seven axioms: what the crease has to do is said by tapping and dragging, and the engine finds every fold
   // that does it. While something is dragged the paper is folded under the hand.
@@ -25,7 +26,10 @@
   /** Tells of the creases that were made. */
   export let made: (ids: number[]) => void;
   export let kick: () => void;
-  /** The folds to choose from as lines of the 3D view. */
+  /** Whether the curves behind a fold are shown, and the object that is selected, which may be a crease. */
+  export let why: boolean;
+  export let selectedId: number | null;
+  /** The folds to choose from and what explains them, as lines of the 3D view. */
   export let waiting: SpaceItem[] = [];
 
   const HINT = 'Drag a point or a side to where it is to land, or tap a point or a line the crease goes through';
@@ -42,6 +46,8 @@
   let tried: number | null = null;
   /** The place that was taken hold of last: its side of the paper is the one that turns. */
   let grabbed: Vec2 | null = null;
+  /** Where on its target the last point was let go, and the crease made last. */
+  let landed: Vec2 | null = null, last: number | null = null;
   /** How brightly each of the folds to choose from is drawn. */
   let light: number[] = [];
 
@@ -150,7 +156,8 @@
   export function release(): void { if (held) { held = null; open(); } }
 
   export function clear(): void {
-    held = cursor = grabbed = null;
+    held = cursor = grabbed = landed = null;
+    last = null;
     conditions = [];
     choices = [];
     axiom = tried = null;
@@ -160,6 +167,8 @@
   /** Forgets the figure: another one was opened. */
   export function reset(): void {
     clear();
+    reasons = [];
+    swept = [];
     paper = next = null;
     engine?.set_folding([], [], 0);
   }
@@ -194,6 +203,7 @@
 
   function drop(h: Held): void {
     grabbed = h.at;
+    landed = cursor;
     const target = targetAt(cursor!, h);
     if (target === null && (h.line || before() || beside(cursor!))) {
       open();
@@ -236,13 +246,76 @@
   /** Makes the creases, the paper folded along the last one and opened again. */
   function take(list: FoldChoice[]): void {
     const of = conditions, name = axiom === null ? 'Fold' : `O${axiom}`;
-    const ids = list.map(({ index }) => engine!.add_fold(of, index)), [last] = list.slice(-1);
-    if (list.length === 1) show(last.crease, last, true); else open();
+    const ids = list.map(({ index }) => engine!.add_fold(of, index)), [one] = list;
+    if (list.length === 1) show(one.crease, one, true); else open();
+    last = list.length === 1 ? ids[0] : null;
     status = `${name} · ${of.map((c) => words(c, snapshot)).join(', ')}`;
     conditions = [];
     choices = [];
     axiom = tried = null;
     made(ids);
+  }
+
+  /** Lets the place a point is folded onto run along its target: the creases of all those folds, and the curve they touch. */
+  function trace(): void {
+    const [c] = conditions, from = c?.type === 'onto' ? positions.get(c.point) : undefined;
+    if (c?.type !== 'onto' || !engine || !from) return;
+    const near = landed ?? from, said = `${nameOf(c.point)} onto ${nameOf(c.target)}`;
+    try {
+      const curve = engine.add_fold_trace(c.point, c.target, near.x, near.y);
+      conditions = [];
+      choices = [];
+      axiom = tried = null;
+      open();
+      made([curve - 2, curve - 1, curve]);
+      status = `Every fold of ${said} touches this curve · drag the new point along to see them one by one`;
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
+    kick();
+  }
+
+  // --- Why a crease is where it is ---
+  /** What explains the folds of some conditions: `light` how brightly it is seen, `shown` the same of the places a crease touches. */
+  interface Shown { key: string; curves: FoldReasons['curves']; touches: number[][]; light: number; shown: number; goal: 0 | 1; touching: boolean }
+  let reasons: Shown[] = [];
+  /** The creases that sweep out an envelope; a new family appears one crease after another. */
+  interface Swept { id: number; creases: Float64Array; light: number; goal: 0 | 1 }
+  let swept: Swept[] = [];
+  const SWEEP_MS = 1500, REASON_MS = 260;
+  const keyOf = (list: FoldCondition[]) => list.map((c) => Object.values(c).join(' ')).sort().join();
+  $: chosen = [selectedId, active ? last : null].map((id) => snapshot.objects.find((o) => o.id === id)).find((o) => o?.kind.type === 'fold');
+  $: explain(why, conditions, tried, chosen, positions, engine);
+  $: sweep(snapshot, positions, engine);
+
+  function explain(..._of: unknown[]): void {
+    const list = !why ? [] : conditions.length ? conditions : chosen?.kind.type === 'fold' ? chosen.kind.data.conditions : [];
+    const crease = conditions.length ? (tried !== null ? usable[tried]?.crease : held?.moved ? paper?.crease : undefined) : chosen && engine?.crease(chosen.id);
+    const key = keyOf(list), found: FoldReasons | null = key && engine ? JSON.parse(engine.fold_reasons(list, crease ?? [])) : null;
+    for (const shown of reasons) if (shown.key !== key) shown.goal = 0;
+    if (found && (found.curves.length || found.touches.length)) {
+      let shown = reasons.find((r) => r.key === key);
+      if (!shown) reasons.push((shown = { key, curves: [], touches: [], light: 0, shown: 0, goal: 1, touching: false }));
+      Object.assign(shown, { curves: found.curves, goal: 1, touching: found.touches.length > 0 });
+      if (shown.touching) shown.touches = found.touches;
+    }
+    if (reasons.length) { waiting = lines(); kick(); }
+  }
+  function sweep(..._of: unknown[]): void {
+    const flat = snapshot.objects.some((o) => o.kind.type === 'envelope') && engine ? engine.swept_creases() : new Float64Array(), now = new Map<number, Float64Array>();
+    for (let i = 0; i < flat.length; i += 2 + 4 * flat[i + 1]) now.set(flat[i], flat.slice(i + 2, i + 2 + 4 * flat[i + 1]));
+    for (const family of swept) { const creases = now.get(family.id); family.goal = creases ? 1 : 0; if (creases) family.creases = creases; now.delete(family.id); }
+    for (const [id, creases] of now) swept.push({ id, creases, light: 0, goal: 1 });
+    if (swept.length) { waiting = lines(); kick(); }
+  }
+  /** Moves what comes and goes on by a frame; whether any of it is still on its way. */
+  function fade(dt: number): boolean {
+    let busy = false;
+    const toward = (now: number, goal: number, ms: number) => { const next = goal > now ? Math.min(goal, now + dt / ms) : Math.max(goal, now - dt / ms); if (next !== now) busy = true; return next; };
+    for (const r of reasons) { r.light = toward(r.light, r.goal, REASON_MS); r.shown = toward(r.shown, r.goal && r.touching ? 1 : 0, REASON_MS); }
+    for (const f of swept) f.light = toward(f.light, f.goal, f.goal ? SWEEP_MS : REASON_MS);
+    const kept = reasons.filter((r) => r.light > 0 || r.goal), left = swept.filter((f) => f.light > 0 || f.goal);
+    if (kept.length !== reasons.length) reasons = kept;
+    if (left.length !== swept.length) swept = left;
+    return busy;
   }
 
   // --- The paper on its way ---
@@ -288,6 +361,9 @@
       const goal = i === tried ? 1 : tried === null ? .55 : .3;
       if (Math.abs(goal - now) < .01) light[i] = goal; else { light[i] = now + (goal - now) * (1 - Math.exp(-dt / 90)); busy = true; }
     });
+    // The crease under the hand touches the curve in one place after another.
+    if (why && held?.moved && paper && before()) explain();
+    if (fade(dt)) busy = true;
     if (busy) waiting = lines();
     if (!engine) return { paper: false, busy };
     if (held?.moved && cursor) follow(held, cursor);
@@ -313,15 +389,85 @@
 
   // --- The folds to choose from ---
   const ACCENT = '#8fd8ff';
+  const runOf = (flat: ArrayLike<number>, z = .01) => Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[2 * i], y: flat[2 * i + 1], z }));
   function lines(): SpaceItem[] {
+    const ink = toneOfKind('envelope') ?? ACCENT, line = (runs: { x: number; y: number; z: number }[][], opacity: number, dashed = false, color = ink): SpaceItem => ({ color, opacity, dashed, kind: { type: 'polyline', data: { runs } } });
+    return [
+      ...swept.filter((f) => f.light > 0).map((f) => line(chords(f).map(([ax, ay, bx, by]) => runOf([ax, ay, bx, by], .006)), .28 * (f.goal ? 1 : f.light), true, ACCENT)),
+      ...reasons.flatMap((r) => [
+        ...(r.light > 0 ? r.curves.map((c) => line(c.runs.map((run) => runOf(run)), .85 * eased(r.light))) : []),
+        ...(r.shown > 0 ? r.touches.map((t) => line([runOf(t)], .7 * eased(r.shown))) : []),
+      ]),
+      ...waitingLines(),
+    ];
+  }
+  /** The creases of a family that are there so far. */
+  const chords = (f: Swept): number[][] => { const n = f.creases.length / 4, there = f.goal ? Math.ceil(n * f.light) : n; return Array.from({ length: there }, (_, i) => [...f.creases.subarray(4 * i, 4 * i + 4)]); };
+  function waitingLines(): SpaceItem[] {
+    if (usable.length < 2) return [];
     return usable.flatMap(({ ends }, i) => (ends ? [{ color: ACCENT, opacity: .35 + .65 * (light[i] ?? 0), dashed: true, kind: { type: 'polyline' as const, data: { runs: [[{ x: ends[0], y: ends[1], z: .01 }, { x: ends[2], y: ends[3], z: .01 }]] } } }] : []));
   }
-  $: waiting = usable.length > 1 ? lines() : [];
+  $: if (usable) waiting = lines();
 
-  export function draw(context: CanvasRenderingContext2D, screen: (at: Vec2) => Vec2, accent: string): void {
-    if (usable.length < 2) return;
+  export function draw(context: CanvasRenderingContext2D, screen: (at: Vec2) => Vec2, accent: string, plain: boolean): void {
     context.save();
-    context.lineCap = 'round';
+    context.lineCap = context.lineJoin = 'round';
+    drawWhy(context, screen, accent, plain);
+    if (usable.length > 1) drawChoices(context, screen, accent);
+    context.restore();
+  }
+  /** The creases that sweep a curve out, and the curves that explain a fold with the two equal lengths at the place it touches. */
+  function drawWhy(context: CanvasRenderingContext2D, screen: (at: Vec2) => Vec2, accent: string, plain: boolean): void {
+    const trace = (run: ArrayLike<number>) => { for (let i = 0; i + 1 < run.length; i += 2) { const p = screen({ x: run[i], y: run[i + 1] }); if (i) context.lineTo(p.x, p.y); else context.moveTo(p.x, p.y); } };
+    const ink = toneOfKind('envelope') ?? '#fff';
+    for (const f of swept) {
+      if (f.light <= 0) continue;
+      context.beginPath();
+      chords(f).forEach(trace);
+      context.setLineDash([5, 5]);
+      context.lineWidth = 1;
+      context.globalAlpha = 1;
+      context.strokeStyle = `rgba(${accent},${.2 * (f.goal ? 1 : eased(f.light))})`;
+      context.stroke();
+    }
+    context.setLineDash([]);
+    context.strokeStyle = context.fillStyle = ink;
+    for (const r of reasons) {
+      const light = eased(r.light), shown = eased(r.shown);
+      for (const c of r.curves) {
+        context.beginPath();
+        c.runs.forEach(trace);
+        // The stage draws flat strokes; in space a line glows.
+        if (!plain) { context.globalAlpha = .16 * light; context.lineWidth = 6; context.stroke(); }
+        context.globalAlpha = .9 * light;
+        context.lineWidth = plain ? 2 : 1.5;
+        context.stroke();
+      }
+      if (shown <= 0) continue;
+      for (const [px, py, x, y, qx, qy] of r.touches) {
+        const at = screen({ x, y });
+        context.globalAlpha = .8 * shown;
+        context.lineWidth = 1.5;
+        context.beginPath();
+        trace([px, py, x, y, qx, qy]);
+        // One stroke across each of the two lengths: they are equal.
+        for (const [ex, ey] of [[px, py], [qx, qy]]) {
+          const e = screen({ x: ex, y: ey }), long = Math.hypot(e.x - at.x, e.y - at.y), mx = (e.x + at.x) / 2, my = (e.y + at.y) / 2;
+          if (long < 24) continue;
+          const nx = -(e.y - at.y) / long * 5, ny = (e.x - at.x) / long * 5;
+          context.moveTo(mx - nx, my - ny);
+          context.lineTo(mx + nx, my + ny);
+        }
+        context.stroke();
+        context.globalAlpha = shown;
+        context.beginPath();
+        context.arc(at.x, at.y, 3.6, 0, 2 * Math.PI);
+        context.fill();
+      }
+    }
+    context.globalAlpha = 1;
+  }
+  function drawChoices(context: CanvasRenderingContext2D, screen: (at: Vec2) => Vec2, accent: string): void {
     context.setLineDash([7, 6]);
     usable.forEach(({ ends }, i) => {
       if (!ends) return;
@@ -333,7 +479,6 @@
       context.lineWidth = 1.3 + on;
       context.stroke();
     });
-    context.restore();
   }
 </script>
 
@@ -343,6 +488,7 @@
       <button class="fold-chip" aria-label="Remove: {words(condition, snapshot)}" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => remove(i)}><span>{words(condition, snapshot)}</span><i aria-hidden="true">×</i></button>
     {/each}
     {#if said}<b class="fold-said" transition:unfold={{ gap: 6, duration: 220 }}>{said}</b>{/if}
+    {#if conditions.length === 1 && conditions[0].type === 'onto' && !whole(conditions[0])}<button class="fold-all" data-tip="All the folds that do this, and the curve they touch" transition:unfold={{ gap: 6, duration: 220 }} onclick={trace}>Trace</button>{/if}
     {#if usable.length > 1}<button class="fold-all" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => { take(usable); kick(); }}>Take all</button>{/if}
   </div>
 {/if}
