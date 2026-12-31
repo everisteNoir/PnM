@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::f64::consts::{PI, TAU};
+use std::rc::Rc;
 
 use crate::cut::Cuts;
 use crate::origami::Sheet;
@@ -1389,17 +1390,29 @@ impl Construction {
         (faces, odd.iter().map(place).collect())
     }
 
-    /// Makes `kept` the simulation of what is marked: what was worked out before stays unless the creases have changed.
-    fn simulate(&self, kept: &mut Option<Simulation>, pattern: Pattern) -> Option<()> {
+    /// Makes `kept` the simulation of what is marked, or of `all` creases: what was worked out before stays unless the creases
+    /// have changed.
+    fn simulate(&self, kept: &mut Option<Simulation>, pattern: Pattern, all: bool) -> Option<()> {
         let sheet = self.paper_sheet()?;
-        if kept.as_ref().is_none_or(|s| *s.pattern() != pattern) {
+        if kept.as_ref().is_none_or(|s| **s.pattern() != pattern) {
             let new = Simulation::new(&sheet, pattern, None);
             *kept = match (new, kept.take()) {
                 (Some(new), Some(old)) => Some(new.after(old)),
                 (new, _) => new,
             };
         }
+        if let Some(simulation) = kept {
+            simulation.comes_of(self, all);
+        }
         Some(())
+    }
+
+    /// The pattern of the creases that are folded, out of `kept` if that is of this drawing.
+    pub fn folded_pattern(&self, kept: Option<&Simulation>) -> Option<Rc<Pattern>> {
+        match kept.filter(|s| s.is_of(self, false)) {
+            Some(simulation) => Some(simulation.pattern().clone()),
+            None => self.pattern().map(Rc::new),
+        }
     }
 
     /// The paper with everything that is marked folded `share` of the way. `kept` is what was worked out for it before.
@@ -1409,25 +1422,32 @@ impl Construction {
         kept: &mut Option<Simulation>,
         share: f64,
         faces: bool,
-    ) -> Option<Laid> {
+    ) -> Option<Rc<Laid>> {
         let folded = self.is_folded();
         let share = if folded { share } else { 0.0 };
-        // Its faces are shown between all creases as long as none is folded.
-        let pattern = match self.pattern() {
-            Some(pattern) if folded || !faces => pattern,
-            None if !faces => return None,
-            _ => self.creased_pattern()?,
-        };
-        self.simulate(kept, pattern)?;
+        // While the slider moves the drawing stays as it is, and so do its creases.
+        let known = kept.as_ref().is_some_and(|s| {
+            (folded || !faces) && s.is_of(self, false) || faces && s.is_of(self, true)
+        });
+        if !known {
+            // Its faces are shown between all creases as long as none is folded.
+            let (pattern, all) = match self.pattern() {
+                Some(pattern) if folded || !faces => (pattern, false),
+                None if !faces => return None,
+                _ => (self.creased_pattern()?, true),
+            };
+            self.simulate(kept, pattern, all)?;
+        }
         kept.as_mut().map(|s| s.laid(share))
     }
 
     /// Works out one more step of the folding ahead of time; whether there are any left.
     pub fn prepare_fold(&self, kept: &mut Option<Simulation>) -> bool {
-        self.pattern()
-            .and_then(|pattern| self.simulate(kept, pattern))
-            .is_some()
-            && kept.as_mut().is_some_and(Simulation::prepare)
+        let known = kept.as_ref().is_some_and(|s| s.is_of(self, false))
+            || (self.pattern())
+                .and_then(|pattern| self.simulate(kept, pattern, false))
+                .is_some();
+        known && kept.as_mut().is_some_and(Simulation::prepare)
     }
 }
 

@@ -654,8 +654,8 @@ export interface PnmEngine {
   kept_under(ray: ArrayLike<number>, table: boolean): Float64Array;
   /** Shows the sheet folded, `share` of the way, with the side of the place `toward` turning (empty for the smaller one); an empty crease opens it. `folds` is how many of the kept folds lie under it. False where the paper would tear: it stays as it was. */
   set_folding(crease: ArrayLike<number>, toward: ArrayLike<number>, share: number, way: number, layers: number, folds: number): boolean;
-  /** The sheet as it is folded now, seen from above (see `readFolded`). */
-  folded_view(): Float64Array;
+  /** The sheet as it is folded now, seen from above (see `readFolded`). The strokes of `unseen` may be left out. */
+  folded_view(unseen?: Uint32Array): Float64Array;
   /** Folds everything that is marked `share` of the way; whether anything is. */
   set_folded(share: number): boolean;
   /** Works out a little of how the paper folds ahead of time; whether there is more to do. */

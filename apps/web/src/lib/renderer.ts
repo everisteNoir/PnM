@@ -1618,10 +1618,10 @@ function drawPaper(context: CanvasRenderingContext2D, { faces, ink, folded, shar
   if (two > 0) for (const ring of tint) { trace(ring); fill(ink[1], .92 * two); }
   if (folded) {
     for (const [id, run] of folded.under) {
-      const object = objects.get(id), alpha = object ? visibility(object, extras, lit(id)) : 0;
+      const object = objects.get(id), alpha = object ? Math.min(1, visibility(object, extras, lit(id))) * shown : 0;
       if (alpha <= .003) continue;
       const { rgb, core, dash } = strokeOf(false, toned(object!));
-      context.globalAlpha = Math.min(1, alpha) * .22 * shown;
+      context.globalAlpha = alpha * .22;
       context.setLineDash([...(dash ?? [])]);
       trace(run);
       context.lineWidth = Math.min(core, 1.7);

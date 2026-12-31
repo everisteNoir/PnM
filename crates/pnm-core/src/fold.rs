@@ -386,7 +386,7 @@ impl Construction {
                     run.iter().map(|p| frame.lay(*p)).collect()
                 })
                 .collect();
-            out.push(stroke_item(drawn, runs));
+            out.push(stroke_item(drawn.object, drawn.way, runs));
         }
         let slack = PARAMETER_TOLERANCE * sheet.reach();
         let place = |p: Vec2| match (folding, &turned) {

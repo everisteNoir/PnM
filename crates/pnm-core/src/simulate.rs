@@ -9,14 +9,17 @@
 //! The state in which all is folded flat is not simulated: each face is put there by the reflections in the creases between
 //! it and the face that lies still.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
+use std::rc::Rc;
 
+use crate::layers::OnSheet;
 use crate::origami::Sheet;
 use crate::pattern::{FoldWay, Pattern};
 use crate::space::Vec3;
 use crate::sparse::{Normal, Row};
-use crate::{cross, dot, Vec2, PARAMETER_TOLERANCE};
+use crate::{cross, dot, Construction, Vec2, PARAMETER_TOLERANCE};
 
 /// In how many steps the sheet is folded, from flat to flat.
 const STEPS: usize = 60;
@@ -75,7 +78,9 @@ struct Step {
 
 /// A crease pattern that is folded, step by step as far as was asked for.
 pub struct Simulation {
-    pattern: Pattern,
+    pattern: Rc<Pattern>,
+    /// The drawing the pattern came of, and whether it has every crease, for none is folded.
+    of: Option<(Construction, bool)>,
     /// The face that lies still.
     base: usize,
     /// The size of the sheet; the simulation takes it as 1.
@@ -93,6 +98,11 @@ pub struct Simulation {
     likely: Vec<Option<Step>>,
     /// The state folded flat, if there is one.
     flat: Option<Vec<Vec3>>,
+    /// Where the corners of each face of the pattern are on the pieces.
+    rings: Vec<Vec<Spot>>,
+    /// The state that was asked for last, and what is drawn on the paper in every state.
+    last: Option<Rc<Laid>>,
+    drawn: Rc<RefCell<Option<Rc<OnSheet>>>>,
 }
 
 /// Where the paper has come to.
@@ -100,7 +110,7 @@ pub struct Simulation {
 pub struct Laid {
     /// The pieces of the faces: on the sheet, in space, and the number of the face.
     pub pieces: Vec<Piece>,
-    pub pattern: Pattern,
+    pub pattern: Rc<Pattern>,
     /// The places of the corners of each face in space.
     pub rings: Vec<Vec<Vec3>>,
     /// The faces from the lowest to the highest, seen from above.
@@ -113,6 +123,15 @@ pub struct Laid {
     pub share: f64,
     /// The size of the sheet.
     pub reach: f64,
+    /// What is drawn on the paper, once it was asked for.
+    pub(crate) drawn: Rc<RefCell<Option<Rc<OnSheet>>>>,
+}
+
+/// A place of the sheet on one of the pieces it is cut into: the number of that piece, and the weights of its corners.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Spot {
+    piece: usize,
+    weights: [f64; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,8 +148,7 @@ impl Piece {
     }
 
     /// Where the place `p` of the sheet has come to, if it is on this piece; beside it, where the piece would have taken it.
-    fn lay(&self, p: Vec2) -> Vec3 {
-        let k = self.shares(p);
+    fn lay(&self, k: [f64; 3]) -> Vec3 {
         (0..3).fold(Vec3::new(0.0, 0.0, 0.0), |sum, i| {
             sum.add(self.at[i].scale(k[i]))
         })
@@ -332,7 +350,8 @@ impl Simulation {
         });
         let mut out = Self {
             base,
-            pattern,
+            pattern: Rc::new(pattern),
+            of: None,
             reach,
             normal: Normal::new(corners.len(), 3, &joined),
             steps,
@@ -343,13 +362,34 @@ impl Simulation {
             bars,
             hinges,
             flat: None,
+            rings: Vec::new(),
+            last: None,
+            drawn: Rc::default(),
         };
         out.flat = out.folded_flat();
+        let open = out.laid(0.0);
+        out.rings = (out.pattern.faces.iter().enumerate())
+            .map(|(face, ring)| {
+                let corners = ring.iter().map(|i| out.pattern.corners[*i]);
+                corners.filter_map(|p| open.spot(face, p)).collect()
+            })
+            .collect();
+        out.last = None;
         Some(out)
     }
 
-    pub(crate) fn pattern(&self) -> &Pattern {
+    pub(crate) fn pattern(&self) -> &Rc<Pattern> {
         &self.pattern
+    }
+
+    /// Remembers which drawing the pattern came of, and whether it has every crease.
+    pub(crate) fn comes_of(&mut self, drawing: &Construction, all: bool) {
+        self.of = Some((drawing.clone(), all));
+    }
+
+    /// Whether it is that of a drawing, with every crease or only with those that are folded.
+    pub(crate) fn is_of(&self, drawing: &Construction, all: bool) -> bool {
+        (self.of.as_ref()).is_some_and(|(of, every)| *every == all && of == drawing)
     }
 
     /// Whether all creases can be folded at once so that the paper lies flat.
@@ -623,8 +663,12 @@ impl Simulation {
     }
 
     /// The paper with its creases folded `share` of the way, 0 to 1.
-    pub fn laid(&mut self, share: f64) -> Laid {
-        let at = share.clamp(0.0, 1.0) * STEPS as f64;
+    pub fn laid(&mut self, share: f64) -> Rc<Laid> {
+        let share = share.clamp(0.0, 1.0);
+        if let Some(last) = self.last.as_ref().filter(|last| last.share == share) {
+            return last.clone();
+        }
+        let at = share * STEPS as f64;
         let (low, high) = (at.floor() as usize, at.ceil() as usize);
         let (from, to) = (self.step(low), self.step(high));
         let part = at - low as f64;
@@ -663,15 +707,15 @@ impl Simulation {
             order,
             raise: crate::layers::raise(&levels, share, self.reach),
             lift,
-            share: share.clamp(0.0, 1.0),
+            share,
             reach: self.reach,
+            drawn: self.drawn.clone(),
         };
-        out.rings = (self.pattern.faces.iter().enumerate())
-            .map(|(face, ring)| {
-                let corners = ring.iter().map(|i| self.pattern.corners[*i]);
-                corners.map(|p| out.lay(face, p)).collect()
-            })
+        out.rings = (self.rings.iter())
+            .map(|ring| ring.iter().map(|spot| out.at(*spot)).collect())
             .collect();
+        let out = Rc::new(out);
+        self.last = Some(out.clone());
         out
     }
 }
@@ -679,12 +723,24 @@ impl Simulation {
 impl Laid {
     /// Where the place `p` of the sheet has come to, taken as a part of `face`.
     pub fn lay(&self, face: usize, p: Vec2) -> Vec3 {
-        let least = |piece: &&Piece| piece.shares(p).into_iter().fold(f64::INFINITY, f64::min);
-        self.pieces
-            .iter()
-            .filter(|piece| piece.face == face)
+        (self.spot(face, p)).map_or(Vec3::new(p.x, p.y, 0.0), |spot| self.at(spot))
+    }
+
+    /// Where the place `p` of the sheet is on the pieces of `face`, however far the paper is folded.
+    pub(crate) fn spot(&self, face: usize, p: Vec2) -> Option<Spot> {
+        let least = |spot: &Spot| spot.weights.into_iter().fold(f64::INFINITY, f64::min);
+        (self.pieces.iter().enumerate())
+            .filter(|(_, piece)| piece.face == face)
+            .map(|(piece, on)| Spot {
+                piece,
+                weights: on.shares(p),
+            })
             .max_by(|a, b| least(a).total_cmp(&least(b)))
-            .map_or(Vec3::new(p.x, p.y, 0.0), |piece| piece.lay(p))
+    }
+
+    /// Where that has come to.
+    pub(crate) fn at(&self, spot: Spot) -> Vec3 {
+        self.pieces[spot.piece].lay(spot.weights)
     }
 
     /// The faces that the place `p` of the sheet is on: more than one along a crease, none beside the paper.
@@ -707,8 +763,8 @@ impl Laid {
     }
 }
 
-/// Where two triangles overlap, as a ring.
-fn overlap(a: [Vec2; 3], b: [Vec2; 3]) -> Vec<Vec2> {
+/// Puts into `ring` where two triangles overlap. `next` is room to work in.
+fn overlap(a: [Vec2; 3], b: [Vec2; 3], ring: &mut Vec<Vec2>, next: &mut Vec<Vec2>) {
     let turned = |t: [Vec2; 3]| {
         if cross(t[1] - t[0], t[2] - t[0]) < 0.0 {
             [t[0], t[2], t[1]]
@@ -716,11 +772,13 @@ fn overlap(a: [Vec2; 3], b: [Vec2; 3]) -> Vec<Vec2> {
             t
         }
     };
-    let (mut ring, b) = (turned(a).to_vec(), turned(b));
+    let b = turned(b);
+    ring.clear();
+    ring.extend(turned(a));
     for i in 0..3 {
         let (p, q) = (b[i], b[(i + 1) % 3]);
         let side = |v: Vec2| cross(q - p, v - p);
-        let mut next = Vec::with_capacity(ring.len() + 1);
+        next.clear();
         for (j, u) in ring.iter().enumerate() {
             let v = ring[(j + 1) % ring.len()];
             let (from, to) = (side(*u), side(v));
@@ -731,39 +789,49 @@ fn overlap(a: [Vec2; 3], b: [Vec2; 3]) -> Vec<Vec2> {
                 next.push(*u + (v - *u) * (from / (from - to)));
             }
         }
-        ring = next;
+        std::mem::swap(ring, next);
     }
-    ring
+}
+
+/// The least and the greatest coordinates, `[x, y, x, y]`.
+pub(crate) fn bounds(points: impl Iterator<Item = Vec2>) -> [f64; 4] {
+    let none = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    points.fold(none, |b, p| {
+        [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]
+    })
+}
+
+/// Whether two of these are apart, or overlap by no more than `slack`.
+pub(crate) fn apart(p: [f64; 4], q: [f64; 4], slack: f64) -> bool {
+    p[0] >= q[2] - slack || q[0] >= p[2] - slack || p[1] >= q[3] - slack || q[1] >= p[3] - slack
 }
 
 /// The faces from the lowest to the highest, each one after those it lies over, and how many lie under each, one on the other.
 fn stacked(pieces: &[Piece], of_face: &[Vec<usize>], reach: f64) -> (Vec<usize>, Vec<usize>) {
     let faces = of_face.len();
     let slack = PARAMETER_TOLERANCE * reach;
-    let boxes: Vec<[f64; 4]> = (of_face.iter())
-        .map(|own| {
-            let all = own.iter().flat_map(|i| pieces[*i].at);
-            all.fold(
-                [
-                    f64::INFINITY,
-                    f64::INFINITY,
-                    f64::NEG_INFINITY,
-                    f64::NEG_INFINITY,
-                ],
-                |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)],
-            )
+    // Each piece seen from above and how far it reaches, or `None` when it is seen from its edge.
+    let seen: Vec<([Vec2; 3], Option<[f64; 4]>)> = (pieces.iter())
+        .map(|piece| {
+            let t = piece.seen_above();
+            let thin = cross(t[1] - t[0], t[2] - t[0]).abs() <= slack * reach;
+            (t, (!thin).then(|| bounds(t.into_iter())))
         })
         .collect();
+    let boxes: Vec<[f64; 4]> = (of_face.iter())
+        .map(|own| bounds(own.iter().flat_map(|i| seen[*i].0)))
+        .collect();
+    let (mut ring, mut room) = (Vec::new(), Vec::new());
     let mut under = vec![0_usize; faces];
     let mut over: Vec<Vec<usize>> = vec![Vec::new(); faces];
     for a in 0..faces {
         for b in a + 1..faces {
-            let (p, q) = (boxes[a], boxes[b]);
-            if p[0] >= q[2] - slack
-                || q[0] >= p[2] - slack
-                || p[1] >= q[3] - slack
-                || q[1] >= p[3] - slack
-            {
+            if apart(boxes[a], boxes[b], slack) {
                 continue;
             }
             // Which one is higher is told where they are farthest apart.
@@ -772,12 +840,13 @@ fn stacked(pieces: &[Piece], of_face: &[Vec<usize>], reach: f64) -> (Vec<usize>,
                 .iter()
                 .flat_map(|i| of_face[b].iter().map(move |j| (*i, *j)))
             {
-                let (s, t) = (pieces[i].seen_above(), pieces[j].seen_above());
-                let thin = |t: [Vec2; 3]| cross(t[1] - t[0], t[2] - t[0]).abs() <= slack * reach;
-                if thin(s) || thin(t) {
+                let ((s, Some(p)), (t, Some(q))) = (seen[i], seen[j]) else {
+                    continue;
+                };
+                if apart(p, q, 0.0) {
                     continue;
                 }
-                let ring = overlap(s, t);
+                overlap(s, t, &mut ring, &mut room);
                 if crate::norm::polygon_area(&ring) <= slack * reach {
                     continue;
                 }

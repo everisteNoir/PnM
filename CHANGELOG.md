@@ -308,6 +308,8 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **Folding paper is lighter.** What of the figure lies on which part of the paper is found once and kept until the drawing changes, and creases that
+  are hidden are not worked out. The engine takes about a quarter of the time for each frame of a fold, and the picture is the same.
 - **Dragging K and choosing a geometry are smoother in Firefox.** Every grid is drawn by the graphics card now, with the wave it comes and goes
   with, instead of being cut into thousands of pieces on the processor for each frame. In a window as large as the screen, frames lost in a drag
   of K fell from about 27% to 8%, and those in the second after a geometry is chosen from about 45% to 20%. The picture is the same.

@@ -1,10 +1,13 @@
 //! A sheet of paper folded along all its creases at once ([`crate::simulate`]): what is seen of it and of the figure on it,
 //! from above and in space, and which place of the sheet something points at.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use crate::fold::{Face, FoldedView, Seen, THICKNESS};
 use crate::pattern::{FoldWay, Pattern};
 use crate::repeat::uncovered;
-use crate::simulate::{shares, Laid};
+use crate::simulate::{apart, bounds, shares, Laid, Spot};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{cross, Construction, GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE};
 
@@ -36,12 +39,43 @@ impl Drawn<'_> {
     }
 }
 
+/// What is drawn on the paper, cut at its creases, and on which of its pieces that is. All of it is the same however far the
+/// paper is folded, so it is worked out once for a drawing. Objects are told by their places in the list.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OnSheet {
+    of: Construction,
+    strokes: Vec<(usize, Option<FoldWay>, Vec<Bit>)>,
+    /// The part of an inside that is on a piece of the paper, and the face of that piece.
+    fills: Vec<(usize, usize, Vec<Spot>)>,
+    points: Vec<(usize, Vec2, On<Spot>)>,
+    /// Which faces have the second of two colours.
+    other: Vec<bool>,
+}
+
+/// Where something is on each of the faces it lies on: more than one along a crease, none beside the paper.
+type On<T> = Vec<(usize, T)>;
+
+/// The part of a stroke between two creases.
+#[derive(Debug, Clone, PartialEq)]
+struct Bit {
+    ends: [Vec2; 2],
+    on: On<[Spot; 2]>,
+}
+
+/// The highest of the faces something lies on.
+fn top<T: Copy>(on: &On<T>, ranks: &[usize]) -> Option<(usize, T)> {
+    on.iter().copied().max_by_key(|(face, _)| ranks[*face])
+}
+
 /// What the paper hides of a stroke: from where to where along it, under how many layers.
-fn hidden(ends: [Vec2; 2], rings: &[&Vec<Vec2>], slack: f64) -> Vec<(f64, f64, usize)> {
+fn hidden(ends: [Vec2; 2], rings: &[(&Vec<Vec2>, [f64; 4])], slack: f64) -> Vec<(f64, f64, usize)> {
     let [a, b] = ends;
     let (way, long) = (b - a, a.distance(b));
     let mut stops = vec![0.0, 1.0];
-    let near: Vec<&&Vec<Vec2>> = (rings.iter())
+    let own = bounds(ends.into_iter());
+    let near: Vec<&Vec<Vec2>> = (rings.iter())
+        .filter(|(_, reach)| !apart(own, *reach, -slack))
+        .map(|(ring, _)| *ring)
         .filter(|ring| {
             // Those with a corner on each side, or whose sides the stroke goes along.
             let on = |v: Vec2| cross(way, v - a) / long;
@@ -299,6 +333,13 @@ impl Construction {
 
     /// The folded sheet and what is on it as they are seen from above.
     pub fn laid_view(&self, laid: &Laid) -> FoldedView {
+        self.laid_view_without(laid, &[])
+    }
+
+    /// The same but for the strokes of some objects, which are not shown: finding what paper hides of a stroke takes the most.
+    /// They still hide what goes along them in a lower layer, as an edge of the paper under a fold; of what lies under paper
+    /// there is less then.
+    pub fn laid_view_without(&self, laid: &Laid, unseen: &[ObjectId]) -> FoldedView {
         let Some(sheet) = self.paper_sheet() else {
             return FoldedView::default();
         };
@@ -306,7 +347,7 @@ impl Construction {
         let (ranks, rings) = (laid.ranks(), laid.seen_above());
         let light = LIGHT.normalized().unwrap_or(LIGHT);
         let mut out = FoldedView::default();
-        let (other, _) = laid.pattern.colours(laid.pattern.base());
+        let on_sheet = self.on_sheet(laid);
         for face in &laid.order {
             let up = normal(&laid.rings[*face]);
             let back = up.z < 0.0;
@@ -314,17 +355,18 @@ impl Construction {
             out.faces.push(Face {
                 ring: rings[*face].clone(),
                 back,
-                other: other[*face],
+                other: on_sheet.other[*face],
                 shade: seen.map_or(0.0, |n| (n.dot(light) - light.z).clamp(-1.0, 1.0)),
             });
         }
-        let cut = self.is_cut();
-        // What was on a part that is gone.
-        let gone = |face: Option<usize>, p: Vec2| cut && face.is_none() && sheet.holds(p);
         let back = |face: Option<usize>| face.is_some_and(|f| out.faces[ranks[f]].back);
-        let above = |face: Option<usize>| -> Vec<&Vec<Vec2>> {
-            let from = face.map_or(0, |f| ranks[f] + 1);
-            laid.order[from..].iter().map(|f| &rings[*f]).collect()
+        let stack: Vec<(&Vec<Vec2>, [f64; 4])> = (laid.order.iter())
+            .map(|f| (&rings[*f], bounds(rings[*f].iter().copied())))
+            .collect();
+        let above = |face: Option<usize>| &stack[face.map_or(0, |f| ranks[f] + 1)..];
+        let seen = |spot: Spot| {
+            let p = laid.at(spot);
+            Vec2::new(p.x, p.y)
         };
         /// What is seen of a stroke in one go: which it is, how high its layer is, whether paper is over it, and its ends.
         struct Part {
@@ -334,32 +376,31 @@ impl Construction {
             ends: [Vec2; 2],
         }
         let mut parts: Vec<Part> = Vec::new();
-        let drawn_there = self.drawn_on_paper();
-        for (of, drawn) in drawn_there.iter().enumerate() {
-            let shown_behind = Self::is_crease(drawn.object);
-            for (a, b) in self.pieces_of(drawn, laid, slack) {
-                let face = laid.top_at(&ranks, (a + b) * 0.5, slack);
-                if gone(face, (a + b) * 0.5) {
-                    continue;
-                }
-                let lay = |p: Vec2| {
-                    face.map_or(p, |f| {
-                        let p = laid.lay(f, p);
-                        Vec2::new(p.x, p.y)
-                    })
-                };
-                let ends = [lay(a), lay(b)];
+        // Along the edge of the layers over it a stroke is hidden by theirs, or it would be seen between the dashes.
+        let mut over: Vec<(usize, [Vec2; 2])> = Vec::new();
+        for (of, (object, _, bits)) in on_sheet.strokes.iter().enumerate() {
+            let unseen = unseen.contains(&self.objects[*object].id);
+            let shown_behind = Self::is_crease(&self.objects[*object]);
+            for bit in bits {
+                let top = top(&bit.on, &ranks);
+                let face = top.map(|(face, _)| face);
+                let ends = top.map_or(bit.ends, |(_, spots)| spots.map(seen));
                 if ends[0].distance(ends[1]) <= slack {
                     continue;
                 }
+                let rank = face.map_or(0, |f| ranks[f] + 1);
                 let faint = usize::from(back(face) && !shown_behind);
-                for (from, to, layers) in hidden(ends, &above(face), slack) {
+                if unseen {
+                    over.extend((faint == 0).then_some((rank, ends)));
+                    continue;
+                }
+                for (from, to, layers) in hidden(ends, above(face), slack) {
                     // Through more than one layer nothing is seen.
                     if layers + faint < 2 {
                         let at = |t: f64| ends[0] + (ends[1] - ends[0]) * t;
                         parts.push(Part {
                             of,
-                            rank: face.map_or(0, |f| ranks[f] + 1),
+                            rank,
                             under: layers + faint,
                             ends: [at(from), at(to)],
                         });
@@ -367,14 +408,12 @@ impl Construction {
                 }
             }
         }
-        // Along the edge of the layers over it a stroke is hidden by theirs, or it would be seen between the dashes.
-        let mut over: Vec<(usize, [Vec2; 2])> = (parts.iter().filter(|p| p.under == 0))
-            .map(|p| (p.rank, p.ends))
-            .collect();
+        let open = parts.iter().filter(|p| p.under == 0);
+        over.extend(open.map(|p| (p.rank, p.ends)));
         over.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
         let mut parts = parts.into_iter().peekable();
         let (mut strokes, mut creases) = (Vec::new(), Vec::new());
-        for (of, drawn) in drawn_there.iter().enumerate() {
+        for (of, (object, way, _)) in on_sheet.strokes.iter().enumerate() {
             let mut runs = [Vec::new(), Vec::new()];
             while let Some(part) = parts.next_if(|part| part.of == of) {
                 let higher = (over.iter().take_while(|(rank, _)| *rank > part.rank)).map(|o| o.1);
@@ -383,62 +422,33 @@ impl Construction {
                 }
             }
             for (under, run) in runs.into_iter().enumerate().filter(|(_, r)| !r.is_empty()) {
-                let seen: Seen<Vec<f64>> = (drawn.object.id, under == 1, run);
-                match drawn.way {
-                    Some(way) => creases.push((way, seen)),
+                let seen: Seen<Vec<f64>> = (self.objects[*object].id, under == 1, run);
+                match way {
+                    Some(way) => creases.push((*way, seen)),
                     None => strokes.push(seen),
                 }
             }
         }
         (out.strokes, out.creases) = (strokes, creases);
-        let filled = |o: &&GeometryObject| {
-            matches!(
-                o.kind,
-                ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
-            )
-        };
-        let outlines: std::collections::HashMap<ObjectId, Vec<f64>> =
-            self.paper_outlines().into_iter().collect();
-        for object in self.objects.iter().filter(filled) {
-            let Some(run) = outlines.get(&object.id) else {
-                continue;
-            };
-            let ring: Vec<Vec2> = run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
-            if !ring.iter().all(|p| p.is_valid()) {
-                continue;
-            }
-            for piece in &laid.pieces {
-                let part: Vec<Vec2> = (part_on(&ring, piece.on).into_iter())
-                    .map(|p| laid.lay(piece.face, p))
-                    .map(|p| Vec2::new(p.x, p.y))
-                    .collect();
-                if part.len() > 2 {
-                    let faint = back(Some(piece.face));
-                    out.fills
-                        .push((ranks[piece.face], (object.id, faint, part)));
-                }
-            }
-        }
+        out.fills = (on_sheet.fills.iter())
+            .map(|(object, face, part)| {
+                let part = part.iter().map(|spot| seen(*spot)).collect();
+                let inside = (self.objects[*object].id, back(Some(*face)), part);
+                (ranks[*face], inside)
+            })
+            .collect();
         // The points nothing lies over, with how high their layers are.
         let mut open: Vec<(usize, usize, Vec2)> = Vec::new();
-        for (id, p) in self.positions() {
-            let Some(object) = self.get(id) else {
-                continue;
-            };
-            let face = laid.top_at(&ranks, p, slack);
-            if gone(face, p) {
-                continue;
-            }
-            let place = face.map_or(p, |f| {
-                let p = laid.lay(f, p);
-                Vec2::new(p.x, p.y)
-            });
-            let covered = above(face).iter().any(|ring| inside(ring, place, slack));
+        for (object, p, on) in &on_sheet.points {
+            let (object, top) = (&self.objects[*object], top(on, &ranks));
+            let face = top.map(|(face, _)| face);
+            let place = top.map_or(*p, |(_, spot)| seen(spot));
+            let covered = (above(face).iter()).any(|(ring, _)| inside(ring, place, slack));
             let faint = back(face) && !Self::is_crease(object);
             if !(covered || faint || object.hidden) {
                 open.push((out.points.len(), face.map_or(0, |f| ranks[f]), place));
             }
-            out.points.push((id, covered || faint, place));
+            out.points.push((object.id, covered || faint, place));
         }
         // Of points that have come to lie on each other, as corners do, the highest is seen.
         open.sort_by(|a, b| a.2.x.total_cmp(&b.2.x));
@@ -454,12 +464,83 @@ impl Construction {
         out
     }
 
-    fn pieces_of(&self, drawn: &Drawn, laid: &Laid, slack: f64) -> Vec<(Vec2, Vec2)> {
-        let pairs = drawn.runs.iter().flat_map(|run| run.windows(2));
-        pairs
-            .filter(|pair| pair[0].distance(pair[1]) > slack)
-            .flat_map(|pair| between_creases(&laid.pattern, pair[0], pair[1], slack))
-            .collect()
+    /// What is drawn on the paper, out of `laid` as long as the drawing is the same.
+    fn on_sheet(&self, laid: &Laid) -> Rc<OnSheet> {
+        let mut known = laid.drawn.borrow_mut();
+        if let Some(known) = known.as_ref().filter(|known| known.of == *self) {
+            return known.clone();
+        }
+        known.insert(Rc::new(self.put_on(laid))).clone()
+    }
+
+    fn put_on(&self, laid: &Laid) -> OnSheet {
+        let slack = PARAMETER_TOLERANCE * laid.reach;
+        let sheet = self.paper_sheet().filter(|_| self.is_cut());
+        // What was on a part that is gone.
+        let gone = |p: Vec2| (sheet.as_ref()).is_some_and(|sheet| sheet.holds(p));
+        let index: HashMap<ObjectId, usize> = (self.objects.iter().enumerate())
+            .map(|(i, object)| (object.id, i))
+            .collect();
+        let bit = |(a, b): (Vec2, Vec2)| {
+            let middle = (a + b) * 0.5;
+            let on: On<[Spot; 2]> = (laid.faces_at(middle, slack).into_iter())
+                .filter_map(|face| Some((face, [laid.spot(face, a)?, laid.spot(face, b)?])))
+                .collect();
+            (!on.is_empty() || !gone(middle)).then_some(Bit { ends: [a, b], on })
+        };
+        let bits = |drawn: &Drawn| {
+            let pairs = drawn.runs.iter().flat_map(|run| run.windows(2));
+            pairs
+                .filter(|pair| pair[0].distance(pair[1]) > slack)
+                .flat_map(|pair| between_creases(&laid.pattern, pair[0], pair[1], slack))
+                .filter_map(bit)
+                .collect()
+        };
+        let strokes = (self.drawn_on_paper().iter())
+            .map(|drawn| (index[&drawn.object.id], drawn.way, bits(drawn)))
+            .collect();
+        let filled = |i: usize| {
+            matches!(
+                self.objects[i].kind,
+                ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
+            )
+        };
+        let outlines: HashMap<ObjectId, Vec<f64>> = self.paper_outlines().into_iter().collect();
+        let mut fills = Vec::new();
+        for i in (0..self.objects.len()).filter(|i| filled(*i)) {
+            let Some(run) = outlines.get(&self.objects[i].id) else {
+                continue;
+            };
+            let ring: Vec<Vec2> = run.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+            if !ring.iter().all(|p| p.is_valid()) {
+                continue;
+            }
+            for piece in &laid.pieces {
+                let part: Vec<Spot> = (part_on(&ring, piece.on).into_iter())
+                    .filter_map(|p| laid.spot(piece.face, p))
+                    .collect();
+                if part.len() > 2 {
+                    fills.push((i, piece.face, part));
+                }
+            }
+        }
+        let positions = self.positions();
+        let points = (self.objects.iter().enumerate())
+            .filter_map(|(i, object)| {
+                let p = *positions.get(&object.id)?;
+                let on: On<Spot> = (laid.faces_at(p, slack).into_iter())
+                    .filter_map(|face| Some((face, laid.spot(face, p)?)))
+                    .collect();
+                (!on.is_empty() || !gone(p)).then_some((i, p, on))
+            })
+            .collect();
+        OnSheet {
+            of: self.clone(),
+            strokes,
+            fills,
+            points,
+            other: laid.pattern.colours(laid.pattern.base()).0,
+        }
     }
 
     /// The folded sheet and what is on it as 3D items.
@@ -468,11 +549,14 @@ impl Construction {
             return Vec::new();
         };
         let slack = PARAMETER_TOLERANCE * sheet.reach();
-        let ranks = laid.ranks();
+        let (ranks, on_sheet) = (laid.ranks(), self.on_sheet(laid));
         let mut out = Vec::new();
-        let (other, _) = laid.pattern.colours(laid.pattern.base());
         for (face, ring) in laid.pattern.faces.iter().enumerate() {
-            let label = if other[face] { "paper other" } else { "paper" };
+            let label = if on_sheet.other[face] {
+                "paper other"
+            } else {
+                "paper"
+            };
             let up = laid.raised(face);
             let flat: Vec<Vec2> = ring.iter().map(|i| laid.pattern.corners[*i]).collect();
             let rings: Vec<Vec<Vec3>> = if is_convex(&flat) {
@@ -499,20 +583,17 @@ impl Construction {
             ring.iter().chain(ring.first()).map(|p| p.add(up)).collect()
         });
         out.push(Item::polyline(Some("edge".into()), edges.collect()));
-        let cut = self.is_cut();
-        let lay = |p: Vec2| match laid.top_at(&ranks, p, slack) {
-            Some(face) => Some(laid.lay(face, p).add(laid.raised(face))),
-            None if cut && sheet.holds(p) => None,
-            None => Some(Vec3::new(p.x, p.y, laid.lift)),
-        };
-        for drawn in self.drawn_on_paper().iter().filter(|d| !d.object.hidden) {
+        let beside = |p: Vec2| Vec3::new(p.x, p.y, laid.lift);
+        for (object, way, bits) in &on_sheet.strokes {
+            let object = &self.objects[*object];
+            if object.hidden {
+                continue;
+            }
             let mut runs: Vec<Vec<Vec3>> = Vec::new();
-            for (a, b) in self.pieces_of(drawn, laid, slack) {
-                let face = laid.top_at(&ranks, (a + b) * 0.5, slack);
-                let ends = match face {
-                    Some(face) => [a, b].map(|p| laid.lay(face, p).add(laid.raised(face))),
-                    None if lay((a + b) * 0.5).is_none() => continue,
-                    None => [a, b].map(|p| Vec3::new(p.x, p.y, laid.lift)),
+            for bit in bits {
+                let ends = match top(&bit.on, &ranks) {
+                    Some((face, spots)) => spots.map(|p| laid.at(p).add(laid.raised(face))),
+                    None => bit.ends.map(beside),
                 };
                 match runs.last_mut() {
                     Some(run) if run.last().is_some_and(|p| p.sub(ends[0]).length() <= slack) => {
@@ -522,12 +603,15 @@ impl Construction {
                 }
             }
             if !runs.is_empty() {
-                out.push(stroke_item(drawn, runs));
+                out.push(stroke_item(object, *way, runs));
             }
         }
-        let positions = self.positions();
-        for object in self.objects.iter().filter(|o| !o.hidden) {
-            if let Some(at) = positions.get(&object.id).and_then(|p| lay(*p)) {
+        for (object, p, on) in &on_sheet.points {
+            let object = &self.objects[*object];
+            if !object.hidden {
+                let at = top(on, &ranks).map_or(beside(*p), |(face, spot)| {
+                    laid.at(spot).add(laid.raised(face))
+                });
                 out.push(point_item(object, at));
             }
         }
@@ -553,10 +637,14 @@ impl Construction {
 }
 
 /// A stroke on the paper as a 3D item; a part that is folded for good is told by its label.
-pub(crate) fn stroke_item(drawn: &Drawn, runs: Vec<Vec<Vec3>>) -> Item {
-    let style = drawn.object.style.as_ref();
-    let mut item = Item::polyline(drawn.way.map(|way| way.name().to_string()), runs);
-    item.id = Some(drawn.object.id.0);
+pub(crate) fn stroke_item(
+    object: &GeometryObject,
+    way: Option<FoldWay>,
+    runs: Vec<Vec<Vec3>>,
+) -> Item {
+    let style = object.style.as_ref();
+    let mut item = Item::polyline(way.map(|way| way.name().to_string()), runs);
+    item.id = Some(object.id.0);
     item.color = style.and_then(|s| s.color.clone());
     item.opacity = style.and_then(|s| s.opacity).unwrap_or(1.0);
     item
@@ -619,9 +707,74 @@ mod tests {
         c
     }
 
-    fn laid(c: &Construction, share: f64) -> Laid {
+    fn laid(c: &Construction, share: f64) -> Rc<Laid> {
         let mut kept: Option<Simulation> = None;
         c.folded_all(&mut kept, share, false).unwrap()
+    }
+
+    #[test]
+    fn what_was_worked_out_goes_when_the_drawing_changes() {
+        let mut c = across(&[('x', -2.0, Valley), ('x', 1.0, Mountain)]);
+        let a = c.add_point(at(-3.0, 0.5)).unwrap();
+        let b = c.add_point(at(0.5, 2.5)).unwrap();
+        let e = c.add_point(at(3.0, -1.5)).unwrap();
+        let mut kept: Option<Simulation> = None;
+        let mut same = |c: &Construction| {
+            for (share, faces) in [(0.0, true), (0.4, false), (0.4, true), (1.0, false)] {
+                let known = c.folded_all(&mut kept, share, faces).unwrap();
+                let new = c.folded_all(&mut None, share, faces).unwrap();
+                assert_eq!(known.rings, new.rings);
+                let views = [&known, &new].map(|laid| format!("{:?}", c.laid_view(laid)));
+                assert_eq!(views[0], views[1]);
+                assert_eq!(c.laid_items(&known), c.laid_items(&new));
+            }
+        };
+        same(&c);
+        let s = c.add_segment(a, b).unwrap();
+        same(&c);
+        c.add_polygon(&[a, b, e]).unwrap();
+        same(&c);
+        c.move_point(b, at(-0.5, -2.5)).unwrap();
+        same(&c);
+        c.fold_line(s, Some(Mountain)).unwrap();
+        same(&c);
+        c.fold_line(s, None).unwrap();
+        same(&c);
+        c.remove_object(e).unwrap();
+        same(&c);
+    }
+
+    #[test]
+    fn strokes_that_are_not_shown_are_left_out_and_nothing_else() {
+        // The left side comes to lie along the crease at x = -1, in a lower layer.
+        let mut c = across(&[('x', -2.5, Valley), ('x', -1.0, Valley)]);
+        let a = c.add_point(at(-3.0, 0.5)).unwrap();
+        let b = c.add_point(at(3.0, 2.5)).unwrap();
+        c.add_segment(a, b).unwrap();
+        let creases: Vec<ObjectId> = (c.objects.iter())
+            .filter(|o| !o.folds.is_empty())
+            .map(|o| o.id)
+            .collect();
+        let ids = |view: &FoldedView| -> Vec<ObjectId> {
+            view.creases.iter().map(|(_, (id, ..))| *id).collect()
+        };
+        let rest = |view: &FoldedView| {
+            let seen: Vec<_> = view.strokes.iter().filter(|(_, under, _)| !under).collect();
+            format!("{seen:?} {:?} {:?}", view.points, view.faces)
+        };
+        for share in [0.0, 0.3, 0.6, 1.0] {
+            let laid = laid(&c, share);
+            let (all, one) = (
+                c.laid_view(&laid),
+                c.laid_view_without(&laid, &creases[..1]),
+            );
+            assert!(ids(&all).contains(&creases[0]) && ids(&all).contains(&creases[1]));
+            assert!(!ids(&one).contains(&creases[0]) && ids(&one).contains(&creases[1]));
+            assert_eq!(rest(&all), rest(&one));
+            let none = c.laid_view_without(&laid, &creases);
+            assert!(none.creases.is_empty());
+            assert_eq!(rest(&all), rest(&none));
+        }
     }
 
     fn length(run: &[f64]) -> f64 {

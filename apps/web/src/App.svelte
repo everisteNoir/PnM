@@ -1864,7 +1864,13 @@
     if (mode === '3d') space3d?.sync();
   }
   /** Where the points are seen: on folded paper that is not where they are on the sheet. */
-  const seenPlaces = (): PointPositions => (stack || paperShare > 0 ? readFolded(engine!.folded_view()).points : positions);
+  const seenPlaces = (): PointPositions => (stack || paperShare > 0 ? readFolded(engine!.folded_view(unseen())).points : positions);
+  /** The creases that folded paper hides, but for those that are pointed at or chosen. */
+  function unseen(): Uint32Array {
+    if (creaseP > 0) return new Uint32Array();
+    const lit = new Set([selectedId, hoverId, ...marqueeIds, ...timelineHighlight]);
+    return new Uint32Array(snapshot.objects.flatMap((o) => (isCrease(o) && !lit.has(o.id) ? o.id : [])));
+  }
   function putPoint(at: Vec2): number {
     const [sx, sy] = snapWorld(at.x, at.y, null), on = stack && (sheetAt({ x: sx, y: sy }) ?? sheetAt(at)), [x, y] = on ? [on.x, on.y] : [sx, sy], id = engine!.add_point(x, y);
     refresh();
@@ -3515,7 +3521,7 @@
   const NOWHERE = new Float64Array();
   /** The sheet of paper as it lies now, folded or opened out. */
   function paperNow(): PaperNow {
-    const layers = foldTool?.layered() ?? null, one = layers === null && !!foldTool?.folding(), all = layers !== null || (!one && (paperShare > 0 || isCut)), folded = one || all ? readFolded(engine!.folded_view()) : null;
+    const layers = foldTool?.layered() ?? null, one = layers === null && !!foldTool?.folding(), all = layers !== null || (!one && (paperShare > 0 || isCut)), folded = one || all ? readFolded(engine!.folded_view(unseen())) : null;
     placed = all ? folded!.points : null;
     return {
       faces: folded?.faces ?? [{ ring: engine!.paper_outline(), back: false, other: false, shade: 0 }], ink: paperInk(snapshot.geometry?.paper?.colours), folded, all, share: all ? layers ?? paperShare : foldTool?.share() ?? 0,

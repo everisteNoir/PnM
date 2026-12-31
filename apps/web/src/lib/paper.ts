@@ -80,7 +80,15 @@ export function readFolded(list: Float64Array): FoldedSheet {
 }
 /** Strokes in one list, with NaN between them. */
 export function joined(runs: readonly (Float64Array | undefined)[]): Float64Array {
-  return new Float64Array(runs.flatMap((run, i) => (run?.length ? [...(i ? [NaN, NaN] : []), ...run] : [])));
+  const out = new Float64Array(runs.reduce((sum, run, i) => sum + (run?.length ? run.length + (i ? 2 : 0) : 0), 0));
+  let at = 0;
+  runs.forEach((run, i) => {
+    if (!run?.length) return;
+    if (i) { out.fill(NaN, at, at + 2); at += 2; }
+    out.set(run, at);
+    at += run.length;
+  });
+  return out;
 }
 
 /** Between two inks given as `r,g,b`. */
@@ -96,6 +104,7 @@ interface Part { way: Way; ends: Float64Array }
 /** The lines that are folded on the flat sheet. A part that is marked another way dissolves from what it was to what it is. */
 export class Marks {
   private of: unknown;
+  private from: unknown;
   private folds = '';
   private at = -Infinity;
   private now = new Map<number, Part[]>();
@@ -105,7 +114,8 @@ export class Marks {
   moving(time: number): boolean { return time - this.at < MARK_MS; }
 
   read(engine: PnmEngine, objects: readonly GeometryObject[], positions: PointPositions, time: number): Map<number, WayRun[]> {
-    const folds = JSON.stringify(objects.flatMap((o) => (o.folds?.length || o.kind.type === 'repeat' ? [o.id, o.folds, o.hidden, o.kind.type === 'repeat' && o.kind.data] : [])));
+    const folds = this.from === objects ? this.folds : JSON.stringify(objects.flatMap((o) => (o.folds?.length || o.kind.type === 'repeat' ? [o.id, o.folds, o.hidden, o.kind.type === 'repeat' && o.kind.data] : [])));
+    this.from = objects;
     if (this.of !== positions || folds !== this.folds) {
       if (folds !== this.folds) { this.was = this.now; this.at = time; }
       this.of = positions;

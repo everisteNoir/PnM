@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::rc::Rc;
 
 use crate::origami::{no_longer, Crease, FoldCondition, Sheet};
 use crate::pattern::{FoldWay, FoldedPart, Pattern};
@@ -866,12 +867,13 @@ impl Construction {
         Some(Laid {
             raise: keys.iter().map(|key| level(*key) * thick).collect(),
             pieces,
-            pattern,
+            pattern: Rc::new(pattern),
             rings,
             order,
             lift,
             share: if at > 0.0 { share.max(part) } else { 0.0 },
             reach,
+            drawn: Rc::default(),
         })
     }
 }

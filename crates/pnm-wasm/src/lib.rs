@@ -17,6 +17,7 @@ use pnm_core::{
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -54,12 +55,14 @@ pub struct PnmEngine {
     /// How the sheet of paper is folded while it is shown so.
     folding: Option<Folding>,
     /// The same on folded paper, or when the paper is to stay folded.
-    turning: Option<Laid>,
+    turning: Option<Rc<Laid>>,
     /// How far everything that is marked on the sheet is folded, and what was worked out for it.
     folded: f64,
     /// Whether the faces between the creases are told apart, for their two colours.
     faces: bool,
     simulation: RefCell<Option<Simulation>>,
+    /// The paper that is kept folded as it was last asked for: of which drawing, and how far it was folded.
+    kept: RefCell<Option<(Construction, f64, Rc<Laid>)>>,
     /// The angle by which the 3D view turns the space of a spherical document.
     space_turn: f64,
     /// How far from the figure the 3D view shows the copies of a kaleidoscope.
@@ -114,6 +117,7 @@ impl PnmEngine {
             folded: 0.0,
             faces: false,
             simulation: RefCell::new(None),
+            kept: RefCell::new(None),
             space_turn: 0.0,
             front: f64::MAX,
             motion_base: None,
@@ -1186,7 +1190,7 @@ impl PnmEngine {
         });
         let goes = turned.is_some();
         if goes {
-            (self.folding, self.turning) = (None, turned);
+            (self.folding, self.turning) = (None, turned.map(Rc::new));
         }
         goes
     }
@@ -1213,13 +1217,14 @@ impl PnmEngine {
     /// corners round which it does not and the places where a crease ends inside the paper, all where they have come to. Empty when
     /// nothing is folded.
     pub fn pattern_state(&self) -> Vec<f64> {
-        let Some(pattern) = self.construction.pattern() else {
+        let laid = self.laid();
+        let known = self.simulation.borrow();
+        let Some(pattern) = self.construction.folded_pattern(known.as_ref()) else {
             return Vec::new();
         };
         let stiff: Vec<Vec2> = (pattern.stiff().iter())
             .map(|i| pattern.corners[*i])
             .collect();
-        let laid = self.laid();
         let seen = |p: &Vec2| laid.as_ref().and_then(|l| l.carried(*p)).unwrap_or(*p);
         let stiff: Vec<Vec2> = stiff.iter().map(seen).collect();
         let loose: Vec<Vec2> = pattern.loose.iter().map(seen).collect();
@@ -1336,10 +1341,11 @@ impl PnmEngine {
     /// The sheet as it is folded now, seen from above, as records `kind, id, under, n` with `n` numbers after them: 0 a part of
     /// the sheet, the last on top (`under` is 1 when its back is seen), first how much lighter or darker it is and whether it has the second of two colours; 1 a stroke with
     /// NaN between its runs, 2 a point, 3 an inside, first the number of the part it is on, 4 a mountain and 5 a valley, like
-    /// strokes. `under` of these is 1 when paper is over them.
-    pub fn folded_view(&self) -> Vec<f64> {
+    /// strokes. `under` of these is 1 when paper is over them. The strokes of `unseen` may be left out, for they are not shown.
+    pub fn folded_view(&self, unseen: Option<Vec<u32>>) -> Vec<f64> {
+        let unseen: Vec<ObjectId> = unseen.into_iter().flatten().map(oid).collect();
         let view = match self.laid() {
-            Some(laid) => self.construction.laid_view(&laid),
+            Some(laid) => self.construction.laid_view_without(&laid, &unseen),
             None => self.construction.folded_view(self.folding.as_ref()),
         };
         let mut out: Vec<f64> = Vec::new();
@@ -1406,7 +1412,7 @@ impl PnmEngine {
 
     /// The sheet with everything that is marked folded, as far as [`Self::set_folded`] says; `None` when it lies flat and its
     /// faces need not be told apart, or while a single fold is tried.
-    fn laid(&self) -> Option<Laid> {
+    fn laid(&self) -> Option<Rc<Laid>> {
         if self.turning.is_some() {
             return self.turning.clone();
         }
@@ -1414,14 +1420,23 @@ impl PnmEngine {
     }
 
     /// The same but for a single fold that is tried on it.
-    fn rested(&self) -> Option<Laid> {
+    fn rested(&self) -> Option<Rc<Laid>> {
         let whole = !self.faces && !self.construction.is_cut();
         if self.folded <= 0.0 && whole || !self.construction.is_origami() {
             return None;
         }
         let kept = self.construction.kept();
         if self.folded > 0.0 && !kept.is_empty() {
-            return self.construction.stacked(&kept, self.folded, None);
+            // The paper lies as it is while the pointer moves over it.
+            let mut last = self.kept.borrow_mut();
+            if let Some((of, share, laid)) = last.as_ref() {
+                if *share == self.folded && *of == self.construction {
+                    return Some(laid.clone());
+                }
+            }
+            let laid = Rc::new(self.construction.stacked(&kept, self.folded, None)?);
+            *last = Some((self.construction.clone(), self.folded, laid.clone()));
+            return Some(laid);
         }
         self.construction
             .folded_all(&mut self.simulation.borrow_mut(), self.folded, self.faces)

@@ -240,3 +240,21 @@ Window of 1900 × 930, 24 objects, Space, release builds, the UHD 620. The share
 | WebKit for Windows, K dragged | 79–81% | 79–81% |
 
 WebKit for Windows still says nothing about Safari: whatever is left out of the picture, it loses as many. An interaction test compares every kind of grid with its Canvas 2D fallback, at rest and halfway.
+
+## Folding paper (2026-12-31)
+
+A frame of the slider **Fold** worked out everything anew: the crease pattern, where its creases cut each stroke, and on which pieces of paper each part lies. All of that depends on the drawing alone. `Simulation` keeps it with the drawing it comes of, and `OnSheet` keeps the strokes, points and insides cut to the pieces; both go as soon as the drawing is no longer equal to that one. A frame is left with the shape for its share, the order of the layers and what they hide.
+
+- Two faces are only compared if their boxes meet, and a stroke only with the layers over it whose boxes it reaches.
+- Creases that folded paper does not show are named to `folded_view`, which leaves them out. They still hide what goes along them in a lower layer, or an edge would be seen there that was not before.
+
+The slider in Firefox, in a window, three runs of each version in turn; milliseconds of the main thread per frame:
+
+| | Before | After |
+|---|---|---|
+| Miura-ori, `folded_view` | 5.6–6.2 | 1.5–1.7 |
+| Miura-ori, all scripts | 8.7–9.7 | 5.7–6.3 |
+| Crane, `folded_view` | 3.9–4.1 | 1.0–1.2 |
+| Crane, all scripts | 7.1–7.3 | 5.0–5.5 |
+
+Frames lost vary too much from run to run on this machine to tell the versions apart in 2D (Miura-ori 5–12 % before and 3–11 % after, crane 1–3 % and 0–2 %). Both engines give the same numbers for the eight papers among the examples at 256 shares and settings, and the pictures in 2D are the same pixel by pixel.
