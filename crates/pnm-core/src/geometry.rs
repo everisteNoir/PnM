@@ -351,6 +351,18 @@ pub enum PolyhedronKind {
     Tetrahedron,
     /// The regular octahedron.
     Octahedron,
+    /// The regular dodecahedron, of twelve pentagons.
+    Dodecahedron,
+    /// The regular icosahedron, of twenty triangles.
+    Icosahedron,
+    /// Eight triangles and six squares, two of each round every corner.
+    Cuboctahedron,
+    /// The octahedron with its corners cut off: eight hexagons and six squares.
+    TruncatedOctahedron,
+    /// Four triangles on a square.
+    Pyramid,
+    /// Two triangles with squares between them.
+    Prism,
 }
 
 /// The solid of a polyhedral document.
@@ -358,7 +370,7 @@ pub enum PolyhedronKind {
 #[serde(deny_unknown_fields)]
 pub struct PolyhedronConfig {
     pub kind: PolyhedronKind,
-    /// The length, width and height of a box; the regular solids come in one size.
+    /// The length, width and height of a box; the other solids come in one size, with all their edges equal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<[f64; 3]>,
 }

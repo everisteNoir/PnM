@@ -103,6 +103,8 @@ No code of these projects is in PnM; their published methods are used, and they 
 
 | Project | License | Used for | Upstream |
 |---|---|---|---|
+| Origamio (Hannes Gao) | MIT | Folded paper as layers that each have a region and a motion, in `crates/pnm-core/src/stack.rs` | <https://github.com/hannesgao/Origamio> |
+| FOLD (Erik Demaine, Jason Ku, Robert Lang) | MIT | The file format that `crates/pnm-import/src/fold.rs` reads and writes | <https://github.com/edemaine/fold> |
 | Origami Simulator (Amanda Ghassaei, Erik Demaine, Neil Gershenfeld) | MIT | The bar-and-hinge model in `crates/pnm-core/src/simulate.rs` | <https://github.com/amandaghassaei/OrigamiSimulator> |
 
 ## Generated reports

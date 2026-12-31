@@ -475,6 +475,9 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::PaperMiddle
             | ObjectKind::PaperRim
             | ObjectKind::Fold { .. }
+            | ObjectKind::FoldLayer { .. }
+            | ObjectKind::Repeat { .. }
+            | ObjectKind::Cut { .. }
             | ObjectKind::Completion { .. }
             | ObjectKind::GraphArea(_)
             | ObjectKind::ConicMatrix { .. } => {

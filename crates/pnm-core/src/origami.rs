@@ -24,6 +24,7 @@ use crate::geometry::{
     Corners, GeometryConfig, GeometryFamily, PaperColours, PaperConfig, PaperKind,
 };
 use crate::meet::roots;
+use crate::stack::{Layer, Stack};
 use crate::{
     cross, curve_of, dot, unit, Blockers, Construction, Curve, Dash, Figure, GeometryError,
     GeometryObject, ObjectId, ObjectKind, Style, Vec2, PARAMETER_TOLERANCE,
@@ -101,6 +102,12 @@ impl Crease {
         Self::new(to - from, dot(to - from, (from + to) * 0.5))
     }
 
+    /// The crease through two places.
+    pub fn through(a: Vec2, b: Vec2) -> Option<Self> {
+        let normal = Vec2::new(a.y - b.y, b.x - a.x);
+        Self::new(normal, dot(normal, a))
+    }
+
     /// How far `p` is from the crease, positive on the side the normal points to.
     pub fn side(&self, p: Vec2) -> f64 {
         dot(self.normal, p) - self.offset
@@ -118,6 +125,14 @@ impl Crease {
 
     pub fn along(&self) -> Vec2 {
         Vec2::new(-self.normal.y, self.normal.x)
+    }
+
+    /// The same crease with its normal to the other side.
+    pub fn turned(&self) -> Self {
+        Self {
+            normal: self.normal * -1.0,
+            offset: -self.offset,
+        }
     }
 }
 
@@ -475,38 +490,51 @@ fn skipped(p: Vec2, line: Track, q: Vec2, other: Track, found: &[(f64, Crease)])
     }
 }
 
-/// The conditions with their objects where they are; `None` when one of them is nowhere.
+/// The conditions with their objects where they are, on the sheet or on the paper `on`; `None` when one of them is nowhere.
 fn tasks_of(
     index: &Figure,
     conditions: &[FoldCondition],
     positions: &HashMap<ObjectId, Vec2>,
+    on: Option<&FoldedPaper>,
 ) -> Option<Vec<Task>> {
     let curve = |id: &ObjectId| curve_of(index, *id, positions, false);
+    let place = |id: &ObjectId| {
+        let p = *positions.get(id)?;
+        on.map_or(Some(p), |on| on.stack.place(p))
+    };
     let track = |id: &ObjectId| match curve(id)? {
         Curve::Straight {
             origin, direction, ..
-        } => Some(Track {
-            at: origin,
-            along: unit(direction)?,
-        }),
+        } => {
+            let motion = match on {
+                Some(on) => Some(on.layer(*id, origin)?.motion),
+                None => None,
+            };
+            let at = |p: Vec2| motion.map_or(p, |m| m.go(p));
+            Some(Track {
+                at: at(origin),
+                along: unit(at(origin + direction) - at(origin))?,
+            })
+        }
         _ => None,
     };
     conditions
         .iter()
         .map(|condition| {
             Some(match condition {
-                FoldCondition::Through { point } => Task::Through(*positions.get(point)?),
+                FoldCondition::Through { point } => Task::Through(place(point)?),
                 FoldCondition::Onto { point, target } => {
-                    let from = *positions.get(point)?;
+                    let from = place(point)?;
                     if index.get(target)?.kind.is_point() {
-                        Task::Place(from, *positions.get(target)?)
+                        Task::Place(from, place(target)?)
                     } else {
                         match curve(target)? {
                             Curve::Straight { .. } => Task::ToLine(from, track(target)?),
-                            Curve::Circle { center, radius } => {
+                            Curve::Circle { center, radius } if on.is_none() => {
                                 Task::ToCircle(from, center, radius)
                             }
-                            Curve::Conic(_) => return None,
+                            // Folded paper has a circle in as many pieces as layers.
+                            _ => return None,
                         }
                     }
                 }
@@ -517,7 +545,47 @@ fn tasks_of(
         .collect()
 }
 
-/// The crease of the fold `id`, or `None` when there is no such fold now.
+/// Paper that is folded already. The conditions of the next fold hold between the places where things have come to.
+pub(crate) struct FoldedPaper<'a> {
+    pub stack: &'a Stack,
+    /// The layer in which each line is meant.
+    pub pieces: &'a [(ObjectId, u32)],
+}
+
+impl FoldedPaper<'_> {
+    /// The layer of a line that goes through `at` on the sheet.
+    fn layer(&self, line: ObjectId, at: Vec2) -> Option<&Layer> {
+        match self.pieces.iter().find(|(id, _)| *id == line) {
+            Some((_, key)) => self.stack.layer(*key),
+            None => self.stack.of(at),
+        }
+    }
+}
+
+/// The crease with its normal to the side of what is brought somewhere, so that it does not turn round while the figure
+/// is dragged.
+fn oriented(tasks: &[Task], crease: Crease) -> Crease {
+    let point = tasks.iter().find_map(|task| match task {
+        Task::Place(p, _) | Task::ToLine(p, _) | Task::ToCircle(p, ..) => Some(crease.side(*p)),
+        _ => None,
+    });
+    let line = tasks.iter().find_map(|task| match task {
+        Task::Align(line, _) | Task::Itself(line) => Some(dot(crease.normal, line.along)),
+        _ => None,
+    });
+    let ends = match tasks {
+        [Task::Through(p), Task::Through(q)] => Some(cross(*q - *p, crease.normal)),
+        _ => None,
+    };
+    if point.or(line).or(ends).is_some_and(|side| side < 0.0) {
+        crease.turned()
+    } else {
+        crease
+    }
+}
+
+/// The crease of the fold `id`, or `None` when there is no such fold now. On folded paper, or when the paper stays folded, it
+/// is where the paper lies then, and its normal goes to the side that [`oriented`] says.
 pub(crate) fn crease_of(
     index: &Figure,
     id: ObjectId,
@@ -526,14 +594,30 @@ pub(crate) fn crease_of(
     let ObjectKind::Fold {
         conditions,
         index: which,
+        folded,
     } = &index.get(&id)?.kind
     else {
         return None;
     };
-    folds(&tasks_of(index, conditions, positions)?)
-        .into_iter()
-        .find(|(i, _)| i == which)
-        .map(|(_, crease)| crease)
+    let before = match folded {
+        Some(folded) => Some(index.folded_on(&folded.on, positions)?),
+        None => None,
+    };
+    let paper = (before.as_ref().zip(folded.as_ref())).map(|(before, folded)| FoldedPaper {
+        stack: &before.stack,
+        pieces: &folded.pieces,
+    });
+    let tasks = tasks_of(index, conditions, positions, paper.as_ref())?;
+    let (_, crease) = folds(&tasks).into_iter().find(|(i, _)| i == which)?;
+    Some(if folded.is_some() {
+        oriented(&tasks, crease)
+    } else {
+        crease
+    })
+}
+
+pub(crate) fn no_longer() -> GeometryError {
+    GeometryError::Refused("the paper is not folded like that any more".into())
 }
 
 /// One of the folds that do what is asked.
@@ -1207,15 +1291,35 @@ impl Construction {
         &self,
         conditions: &[FoldCondition],
     ) -> Result<Vec<FoldChoice>, GeometryError> {
+        self.fold_choices_on(conditions, &[], &[])
+    }
+
+    /// The same on paper that the folds `on` have been kept in, with the layer in which each line is meant.
+    pub fn fold_choices_on(
+        &self,
+        conditions: &[FoldCondition],
+        on: &[ObjectId],
+        pieces: &[(ObjectId, u32)],
+    ) -> Result<Vec<FoldChoice>, GeometryError> {
         self.check_fold(conditions)?;
         let positions = self.positions();
         let index = Figure::of(self);
         let sheet = self.paper_sheet();
+        let before = (!on.is_empty())
+            .then(|| index.folded_on(on, &positions).ok_or_else(no_longer))
+            .transpose()?;
+        let paper = before.as_ref().map(|before| FoldedPaper {
+            stack: &before.stack,
+            pieces,
+        });
+        let place = |id: &ObjectId| {
+            let p = *positions.get(id)?;
+            (paper.as_ref()).map_or(Some(p), |paper| paper.stack.place(p))
+        };
         let mut out: Vec<FoldChoice> = Vec::new();
-        for (i, crease) in tasks_of(&index, conditions, &positions)
-            .map(|tasks| folds(&tasks))
-            .unwrap_or_default()
-        {
+        let tasks = tasks_of(&index, conditions, &positions, paper.as_ref()).unwrap_or_default();
+        for (i, crease) in folds(&tasks) {
+            let crease = oriented(&tasks, crease);
             let same = |c: &FoldChoice| {
                 let size = sheet.as_ref().map_or(1.0, Sheet::reach);
                 // A crease two folds have come together in is known only half as precisely as others.
@@ -1230,7 +1334,7 @@ impl Construction {
                 let FoldCondition::Onto { point, target } = condition else {
                     return true;
                 };
-                let Some(at) = positions.get(point).map(|p| crease.image(*p)) else {
+                let Some(at) = place(point).map(|p| crease.image(p)) else {
                     return false;
                 };
                 let within = match curve_of(&index, *target, &positions, false) {
@@ -1239,33 +1343,44 @@ impl Construction {
                         direction,
                         min,
                         max,
-                    }) => crate::in_range(
-                        dot(at - origin, direction) / dot(direction, direction),
-                        min,
-                        max,
-                    ),
+                    }) => {
+                        // Where it is on the sheet, and whether that is in the layer that was meant.
+                        let layer = paper.as_ref().and_then(|p| p.layer(*target, origin));
+                        let on = layer.map_or(at, |l| l.motion.back(at));
+                        let t = dot(on - origin, direction) / dot(direction, direction);
+                        crate::in_range(t, min, max)
+                            && (paper.as_ref().zip(layer)).is_none_or(|(p, l)| p.stack.holds(l, on))
+                    }
                     _ => true,
                 };
-                within && sheet.as_ref().is_none_or(|s| s.holds(at))
+                within
+                    && match (&paper, &sheet) {
+                        (Some(paper), _) => paper.stack.at(at).next().is_some(),
+                        (None, sheet) => sheet.as_ref().is_none_or(|s| s.holds(at)),
+                    }
             });
-            let cuts = sheet.as_ref().is_none_or(|s| s.is_cut_by(&crease));
+            let chord = match (&paper, &sheet) {
+                (Some(paper), _) => paper.stack.chord(&crease),
+                (None, Some(sheet)) if sheet.is_cut_by(&crease) => {
+                    sheet.chord(crease.foot(Vec2::ZERO), crease.along())
+                }
+                _ => None,
+            };
+            let cuts = chord.is_some() || sheet.is_none();
             let (foot, along) = (crease.foot(Vec2::ZERO), crease.along());
-            let chord = sheet.as_ref().filter(|_| cuts);
             out.push(FoldChoice {
                 index: i,
                 crease,
                 cuts,
                 lands,
-                ends: chord
-                    .and_then(|s| s.chord(foot, along))
-                    .map(|(low, high)| [foot + along * low, foot + along * high]),
+                ends: chord.map(|(low, high)| [foot + along * low, foot + along * high]),
                 images: conditions
                     .iter()
                     .filter_map(|c| match c {
-                        FoldCondition::Onto { point, .. } => positions.get(point),
+                        FoldCondition::Onto { point, .. } => place(point),
                         _ => None,
                     })
-                    .map(|p| crease.image(*p))
+                    .map(|p| crease.image(p))
                     .collect(),
             });
         }
@@ -1279,16 +1394,24 @@ impl Construction {
         before: Option<&FoldCondition>,
         grabbed: Vec2,
         to: Vec2,
+        on: &[ObjectId],
+        pieces: &[(ObjectId, u32)],
     ) -> Option<Crease> {
         const LOOKS: usize = 180;
         let Some(before) = before else {
             return Crease::between(grabbed, to);
         };
-        let tasks = tasks_of(
-            &Figure::of(self),
-            std::slice::from_ref(before),
-            &self.positions(),
-        )?;
+        let (index, positions) = (Figure::of(self), self.positions());
+        let folded = match on {
+            [] => None,
+            on => Some(index.folded_on(on, &positions)?),
+        };
+        let paper = folded.as_ref().map(|folded| FoldedPaper {
+            stack: &folded.stack,
+            pieces,
+        });
+        let before = std::slice::from_ref(before);
+        let tasks = tasks_of(&index, before, &positions, paper.as_ref())?;
         let task = tasks.first()?;
         if let Task::Itself(line) = task {
             let pull = line.along * dot(line.along, to - grabbed);
@@ -1335,17 +1458,23 @@ impl Construction {
                 "this crease does not go across the paper".into(),
             ));
         }
-        let id = self.push_object(ObjectKind::Fold { conditions, index })?;
-        // A crease on paper that was opened again: thin and dashed.
-        self.set_style(
-            id,
-            Some(Style {
-                dash: Dash::Dashed,
-                width: Some(1.4),
-                ..Style::default()
-            }),
-        )?;
+        let folded = None;
+        let id = self.push_object(ObjectKind::Fold {
+            conditions,
+            index,
+            folded,
+        })?;
+        self.set_style(id, Some(Self::crease_style()))?;
         Ok(id)
+    }
+
+    /// A crease on paper that was opened again: thin and dashed.
+    pub(crate) fn crease_style() -> Style {
+        Style {
+            dash: Dash::Dashed,
+            width: Some(1.4),
+            ..Style::default()
+        }
     }
 
     /// The crease of a fold that is there.
@@ -1763,11 +1892,11 @@ mod tests {
         let p = c.add_point(at(1.0, 0.0)).unwrap();
         let from = at(3.0, 1.0);
         let pulled = |before: Option<FoldCondition>, to| {
-            let crease = c.fold_toward(before.as_ref(), from, to).unwrap();
+            let crease = c.fold_toward(before.as_ref(), from, to, &[], &[]).unwrap();
             (crease, crease.image(from))
         };
         assert!(pulled(None, at(-2.0, 0.5)).1.distance(at(-2.0, 0.5)) < 1e-12);
-        assert!(c.fold_toward(None, from, from).is_none());
+        assert!(c.fold_toward(None, from, from, &[], &[]).is_none());
         // About a point of the crease the place goes round.
         let (crease, there) = pulled(Some(Through { point: p }), at(1.0, 9.0));
         assert!(crease.side(at(1.0, 0.0)).abs() < 1e-9);

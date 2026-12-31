@@ -18,6 +18,23 @@ All notable changes to PnM are documented here.
   slider **Fold** then folds all that is marked at once, in 2D with its layers and in 3D. **Vertex check** says whether the paper can lie flat round a point:
   every other angle makes 180° (Kawasaki), mountains and valleys differ by two (Maekawa), and what fails is red until one button puts it
   right. **Two colours** paints the faces so that none is like its neighbour. A presentation can fold the paper as one of its steps.
+- **Paper that stays folded, repeated and cut.** With **Keep folded** the next fold goes through all the layers, or as many as you say, over or under
+  the rest, and the slider opens it fold by fold; paper that would tear is not folded. **Repeat a cell of creases** fills the sheet with what is
+  marked in one cell, so that eight short creases make a Miura fold. **Cut** cuts the folded paper along a line, the smaller part falls off, and what
+  is left opens to a star. SVG, PDF, TikZ and PNG show the sheet as it was cut.
+- **Crease patterns as `.fold` files.** The menu opens and writes the format that other origami programs share, and says what could not be kept. A
+  pattern whose tips are turned inside out, as the neck and the tail of a crane, folds those after the rest, as hands do.
+- **Six examples of folding**: three folds that solve a cubic, an angle cut in three, thirds after Haga, four creases round a point, Miura-ori and a crane.
+- **More solids, and any of them opened to its net.** In flat space there are tools for the tetrahedron, octahedron, dodecahedron, icosahedron,
+  cuboctahedron and truncated octahedron on an edge of your own, and **Polyhedron on chosen points** makes the solid that four or more points
+  span; move a point and its faces follow. A solid with flat faces that is selected has a slider **Unfold**, which turns its faces about their edges until they lie
+  flat, none on another, and back; the right-click menu does it too. A cube or one of these solids stands on the plane of its points,
+  whichever way round they are chosen. The geometry **Polyhedra** has the surfaces of nine solids now instead of three.
+- **From the plane into space and back without a break.** The flat picture lies in the scene and tilts with it, and what is curved rises out of
+  it: the torus and the Möbius strip are rolled up from their rectangle, the globe grows out of the plane it is projected to, pottery, wormhole and
+  the hyperbolic surfaces bend up, a solid is folded from its net, and on the quadric of a Cayley–Klein plane each point parts into the two
+  opposite points it is there. Turning back halfway works as well, and what the graphics card needs is made ready beforehand, so the first
+  way into space no longer stops for up to half a second.
 - **Points by their coordinates.** `(1, 2)` or `P = (c - a, b)` in the formula bar makes a point whose coordinates are formulas: of sliders, and of what
   they name in the figure, as `(x(A), 0)`. Properties shows both formulas and takes others. It goes into and out of `.ggb` files.
 - **A presentation goes on step by step.** While presenting, → plays the next step and stops, ← goes back; Page Down and Page Up do the same,
@@ -205,6 +222,11 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **The geometry button is always there,** in 3D and in the curved planes too, and so is the list of all geometries behind it. From space the
+  figure is laid flat first and then takes on the geometry that is chosen.
+- **Pyramids and prisms are easier to make.** The base ends when its first corner is chosen again; then choose the apex, or click beside it, and it is
+  raised over the middle of the base and can be dragged up and down at once. In spherical space, where every click falls on one plane, this used to give a flat one.
+- **In a finite plane the points that a line or a circle is made of have a colour of their own,** and white is left to the points you place.
 - **One toolbar for every geometry.** It is the toolbar of the Euclidean plane with what has no meaning in a geometry taken out and what only
   that geometry has put in: at the end of a family, below a thin line, or, for black holes, in a family of its own at the end. A tool that two
   geometries share is in the same place in both. Each page of the guide starts with one line that says what is missing and what is new.
@@ -294,6 +316,9 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- In 3D the buttons **Done** and **Cancel** of a tool stand above the panel at the bottom instead of over it.
+- A folder in the list of geometries that is opened near the end of the list is brought into sight; its rows used to open below the edge, so that nothing
+  seemed to happen.
 - **The words under the sliders no longer run into each other.** A name stands under its number, not beside it: *0 Minkowski* used to touch
   *Anti-de Sitter +1*, and *0 Newtonian* touched *+1 rotation*.
 - **A phone held sideways has its own arrangement.** The panel of the geometry stands at the right and the figure is centred beside it; it used

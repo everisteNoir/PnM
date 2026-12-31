@@ -29,6 +29,8 @@
   /** What is said of the corner of creases whose check is selected. */
   export let corner: CornerCheck | undefined;
   export let flattenCorner: (point: number) => void;
+  export let repeatCell: (id: number, columns: number, rows: number) => void;
+  export let turnCut: (id: number) => void;
   export let selectedId: number | null;
   export let marqueeIds: number[];
   export let status: string;
@@ -223,7 +225,7 @@
                 {#each group.rows.slice(0, limit) as row (row.object.id)}
                   <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
                     onclick={() => { selectedId = row.object.id; redraw(); }} oncontextmenu={(e) => { e.preventDefault(); selectedId = row.object.id; marqueeIds = []; redraw(); openObjectMenu([row.object.id], e.clientX, e.clientY); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
-                    <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints)}>{objectSymbol(row.object)}</span>
+                    <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints, !!snapshot.geometry?.finite)}>{objectSymbol(row.object)}</span>
                     <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
                     <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
                     <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
@@ -336,6 +338,34 @@
         {:else}
           <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
         {/if}
+        {#if corner}
+          {@const point = selectedObject.kind.type === 'measure' ? selectedObject.kind.data.targets[0] : 0}
+          <div class="corner-card" class:wrong={!foldsFlat(corner.verdict) && corner.verdict !== 'border'} transition:slide={{ duration: 220 }}>
+            <strong>{VERDICTS[corner.verdict]}</strong>
+            {#if corner.rays.length > 1 && corner.verdict !== 'border'}
+              <dl>
+                <dt><MathText text="$\alpha_1 + \alpha_3 + \dots$" /></dt><dd>{corner.sums[0].toFixed(1)}°</dd>
+                <dt><MathText text="$\alpha_2 + \alpha_4 + \dots$" /></dt><dd>{corner.sums[1].toFixed(1)}°</dd>
+                <dt><MathText text="$M - V$" /></dt><dd>{corner.mountains} − {corner.valleys} = {String(corner.mountains - corner.valleys).replace('-', '−')}</dd>
+              </dl>
+            {/if}
+            {#if !foldsFlat(corner.verdict) && corner.verdict !== 'border' && corner.verdict !== 'nothing'}<button class="mini-toggle wide" onclick={() => flattenCorner(point)}>Make it fold flat</button>{/if}
+          </div>
+        {/if}
+        {#if selectedObject.kind.type === 'repeat'}
+          {@const { id, kind: { data: { columns, rows } } } = selectedObject}
+          <div class="corner-card" transition:slide={{ duration: 220 }}>
+            <strong>Repeats the creases inside its cell</strong>
+            <label class="slider-row"><span>Columns · {columns || 'fill'}</span><Slider min={0} max={16} value={columns} label="How many columns of the cell there are, 0 to fill the paper" said={columns ? String(columns) : 'fill the paper'} begin={() => engine?.begin_action()} put={(to) => repeatCell(id, to, rows)} /></label>
+            <label class="slider-row"><span>Rows · {rows || 'fill'}</span><Slider min={0} max={16} value={rows} label="How many rows of the cell there are, 0 to fill the paper" said={rows ? String(rows) : 'fill the paper'} begin={() => engine?.begin_action()} put={(to) => repeatCell(id, columns, to)} /></label>
+          </div>
+        {:else if selectedObject.kind.type === 'cut'}
+          {@const { id } = selectedObject}
+          <div class="corner-card" transition:slide={{ duration: 220 }}>
+            <strong>One side of this line is cut off</strong>
+            <button class="mini-toggle wide" onclick={() => turnCut(id)}>Keep the other part</button>
+          </div>
+        {/if}
         <div class="style-box">
           <div class="style-title">Style{#if styleTargets.length > 1} · {styleTargets.length} objects{/if}</div>
           <div class="dash-row" role="group" aria-label="Line style">
@@ -373,20 +403,6 @@
           </div>
           <button class="mini-toggle wide" onclick={() => applyStyle(null)}>Reset style</button>
         </div>
-        {#if corner}
-          {@const point = selectedObject.kind.type === 'measure' ? selectedObject.kind.data.targets[0] : 0}
-          <div class="corner-card" class:wrong={!foldsFlat(corner.verdict) && corner.verdict !== 'border'} transition:slide={{ duration: 220 }}>
-            <strong>{VERDICTS[corner.verdict]}</strong>
-            {#if corner.rays.length > 1 && corner.verdict !== 'border'}
-              <dl>
-                <dt><MathText text="$\alpha_1 + \alpha_3 + \dots$" /></dt><dd>{corner.sums[0].toFixed(1)}°</dd>
-                <dt><MathText text="$\alpha_2 + \alpha_4 + \dots$" /></dt><dd>{corner.sums[1].toFixed(1)}°</dd>
-                <dt><MathText text="$M - V$" /></dt><dd>{corner.mountains} − {corner.valleys} = {String(corner.mountains - corner.valleys).replace('-', '−')}</dd>
-              </dl>
-            {/if}
-            {#if !foldsFlat(corner.verdict) && corner.verdict !== 'border' && corner.verdict !== 'nothing'}<button class="mini-toggle wide" onclick={() => flattenCorner(point)}>Make it fold flat</button>{/if}
-          </div>
-        {/if}
         <div class="property-row detail-row dependency-row">
           <span>Built from</span>
           <span class="dependency-chips">

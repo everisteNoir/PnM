@@ -50,10 +50,10 @@ const KINDS: Record<Tone, string[]> = {
   fixed: [],
   glider: ['point_on', 'offset'],
   derived: ['point_at', 'midpoint', 'center', 'antipode', 'pole', 'intersection', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'infinity', 'mobius_image', 'curve_inversion', 'mobius_curve', 'line_plane', 'line_sphere', 'line_circle', 'plane_touch', 'angle', 'line_angle'],
-  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'fold', 'orthogonal', 'apollonius', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane', 'tilted_plane'],
+  built: ['perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line', 'fold', 'fold_layer', 'repeat', 'orthogonal', 'apollonius', 'perp_line', 'parallel_line', 'plane_plane', 'plane', 'perp_plane', 'parallel_plane', 'bisector_plane', 'tangent_plane', 'tilted_plane'],
   circle: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'steiner_chain', 'gasket', 'sphere', 'sphere_radius', 'plane_sphere', 'dandelin', 'cone_touch'],
   conic: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'conic_matrix', 'plane_cone'],
-  polygon: ['polygon', 'cube', 'pyramid', 'prism', 'cone', 'frustum', 'revolution'],
+  polygon: ['polygon', 'cube', 'pyramid', 'prism', 'hull', 'regular', 'cone', 'frustum', 'revolution'],
   curve: ['function', 'implicit'],
   trace: ['locus', 'envelope', 'flow'],
   light: ['hole', 'beam'],
@@ -81,9 +81,11 @@ export function fixedPoints(constraints: readonly { type: string; data: Record<s
   return new Set((constraints ?? []).filter((c) => c.type === 'fixed').map((c) => c.data.point));
 }
 
-/** The default colour of an object, or `undefined` for white. */
-export function toneOf(object: { id: number; kind: { type: string } }, fixed: ReadonlySet<number>): string | undefined {
-  return fixed.has(object.id) ? (isManim() ? MANIM_TONES : TONES).fixed : toneOfKind(object.kind.type);
+/** The default colour of an object, or `undefined` for white. In a `finite` plane a line is the points on it, and white is left
+ *  to those that were placed. */
+export function toneOf(object: { id: number; kind: { type: string } }, fixed: ReadonlySet<number>, finite = false): string | undefined {
+  const tones = isManim() ? MANIM_TONES : TONES;
+  return fixed.has(object.id) ? tones.fixed : toneOfKind(object.kind.type) ?? (finite && object.kind.type !== 'point' ? tones.trace : undefined);
 }
 
 /** The colour of a part of a line that is folded, 1 a mountain and 2 a valley: warm for what rises, cool for what sinks. */

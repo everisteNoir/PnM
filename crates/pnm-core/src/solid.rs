@@ -2,6 +2,8 @@
 //! object is derived from earlier ones (smaller ids), so moving a point moves everything built on it.
 //! [`Construction::solid_items`] turns the current state into drawable [`Item`]s for the 3D view.
 
+use crate::geometry::PolyhedronKind;
+use crate::net::{self, Net};
 use crate::round_cone::{tilted_normal, tilted_ring, Cone, Section};
 use crate::space::{circle_run, Item, ItemKind, Vec3};
 use crate::turned::{EdgeRun, Given, Turned};
@@ -107,6 +109,18 @@ pub enum SolidKind {
     },
     /// Cube with edge `a`-`b`, standing on the side of the plane `a b c` that `c` is on.
     Cube {
+        a: SolidId,
+        b: SolidId,
+        c: SolidId,
+    },
+    /// The convex solid spanned by points: the smallest one that holds all of them.
+    Hull {
+        points: Vec<SolidId>,
+    },
+    /// The solid with equal edges, one of them `a`-`b` in a face in the plane `a b c`, on the side of `c`; it stands on the
+    /// side of that plane a cube with these points does.
+    Regular {
+        shape: PolyhedronKind,
         a: SolidId,
         b: SolidId,
         c: SolidId,
@@ -350,6 +364,13 @@ pub struct Solid {
     /// How far that name was moved on the screen, along the line and away from it, in pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_offset: Option<[f64; 2]>,
+    /// How far a solid with flat faces is drawn opened to its net: 0 is the solid, 1 the net in the plane of its first face.
+    #[serde(default, skip_serializing_if = "is_closed")]
+    pub unfold: f64,
+}
+
+fn is_closed(unfold: &f64) -> bool {
+    *unfold == 0.0
 }
 
 impl Solid {
@@ -480,13 +501,15 @@ impl SolidKind {
             PerpLine { through, plane } | ParallelPlane { through, plane } => {
                 vec![(*through, p), (*plane, Cat::Plane)]
             }
-            Plane { a, b, c } | Circle { a, b, c } | Cube { a, b, c } => {
+            Plane { a, b, c } | Circle { a, b, c } | Cube { a, b, c } | Regular { a, b, c, .. } => {
                 vec![(*a, p), (*b, p), (*c, p)]
             }
             PerpPlane { through, a, b } => vec![(*through, p), (*a, p), (*b, p)],
             Sphere { center, through } => vec![(*center, p), (*through, p)],
             SphereRadius { center, .. } => vec![(*center, p)],
-            Polygon { vertices } => vertices.iter().map(|v| (*v, p)).collect(),
+            Polygon { vertices } | Hull { points: vertices } => {
+                vertices.iter().map(|v| (*v, p)).collect()
+            }
             Pyramid { base, apex } => base
                 .iter()
                 .chain(std::iter::once(apex))
@@ -554,11 +577,13 @@ impl SolidKind {
                 vec![through, line]
             }
             PerpLine { through, plane } | ParallelPlane { through, plane } => vec![through, plane],
-            Plane { a, b, c } | Circle { a, b, c } | Cube { a, b, c } => vec![a, b, c],
+            Plane { a, b, c } | Circle { a, b, c } | Cube { a, b, c } | Regular { a, b, c, .. } => {
+                vec![a, b, c]
+            }
             PerpPlane { through, a, b } => vec![through, a, b],
             Sphere { center, through } => vec![center, through],
             SphereRadius { center, .. } => vec![center],
-            Polygon { vertices } => vertices.iter_mut().collect(),
+            Polygon { vertices } | Hull { points: vertices } => vertices.iter_mut().collect(),
             Pyramid { base, apex } => base.iter_mut().chain(std::iter::once(apex)).collect(),
             Prism { base, top } => base.iter_mut().chain(std::iter::once(top)).collect(),
             LinePlane { line, plane } => vec![line, plane],
@@ -583,6 +608,18 @@ impl SolidKind {
         for id in ids {
             *id = f(*id);
         }
+    }
+
+    /// Whether it is a solid with flat faces.
+    pub(crate) fn is_polyhedron(&self) -> bool {
+        matches!(
+            self,
+            Self::Cube { .. }
+                | Self::Prism { .. }
+                | Self::Pyramid { .. }
+                | Self::Hull { .. }
+                | Self::Regular { .. }
+        )
     }
 
     /// Whether it is a cylinder, cone, frustum or solid of revolution.
@@ -715,6 +752,35 @@ fn vector_area(ring: &[Vec3]) -> (f64, Vec3) {
         sum.length() / 2.0,
         sum.normalized().unwrap_or(Vec3::new(0.0, 0.0, 1.0)),
     )
+}
+
+/// The convex solid that points span; `None` when they lie in one plane.
+fn spanned(points: &[Vec3]) -> Option<Value> {
+    let hull = net::hull(points)?;
+    let faces: Vec<Vec<Vec3>> = (hull.iter())
+        .map(|ring| ring.iter().map(|i| points[*i]).collect())
+        .collect();
+    let mut edges = Vec::new();
+    for ring in &hull {
+        // Every edge is a side of two faces, which go along it opposite ways.
+        for (i, a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            if *a < b {
+                edges.push(vec![points[*a], points[b]]);
+            }
+        }
+    }
+    let volume = (faces.iter())
+        .map(|ring| {
+            let (area, up) = vector_area(ring);
+            area * up.dot(ring[0].sub(points[0])) / 3.0
+        })
+        .sum();
+    Some(Value::Shape {
+        faces,
+        edges,
+        volume: Some(volume),
+    })
 }
 
 fn centroid(points: &[Vec3]) -> Vec3 {
@@ -1503,6 +1569,44 @@ fn evaluate(kind: &SolidKind, at: &HashMap<SolidId, Value>, given: &Given) -> Op
                 volume: Some(edge * edge * edge),
             }
         }
+        Hull { points } => {
+            let points: Vec<Vec3> = points.iter().map(point).collect::<Option<_>>()?;
+            spanned(&points)?
+        }
+        Regular { shape, a, b, c } => {
+            let (pa, pb, pc) = (point(a)?, point(b)?, point(c)?);
+            let along = pb.sub(pa);
+            let edge = along.length();
+            let up = along.cross(pc.sub(pa)).normalized()?;
+            let x = along.normalized()?;
+            let y = up.cross(x);
+            // The solid as it stands on its largest face, whose first side goes to the edge.
+            let corners = net::corners(*shape);
+            let faces = net::hull(&corners)?;
+            let base = faces
+                .iter()
+                .max_by_key(|ring| (ring.len(), std::cmp::Reverse(ring[0])))?;
+            // Seen from inside, the base goes round the other way.
+            let (from, to) = (corners[base[1]], corners[base[0]]);
+            let u = to.sub(from);
+            let ring: Vec<Vec3> = base.iter().map(|i| corners[*i]).collect();
+            let w = vector_area(&ring).1.scale(-1.0);
+            let v = w.cross(u);
+            let laid: Vec<Vec3> = (corners.iter())
+                .map(|p| {
+                    let p = p.sub(from).scale(edge);
+                    pa.add(x.scale(p.dot(u)))
+                        .add(y.scale(p.dot(v)))
+                        .add(up.scale(p.dot(w)))
+                })
+                .collect();
+            let first = faces.iter().position(|ring| ring == base)?;
+            let mut value = spanned(&laid)?;
+            if let Value::Shape { faces, .. } = &mut value {
+                faces.swap(0, first);
+            }
+            value
+        }
         BisectorPlane { a, b } => {
             let (pa, pb) = (point(a)?, point(b)?);
             let normal = pb.sub(pa).normalized()?;
@@ -1812,7 +1916,16 @@ pub fn validate(solids: &[Solid]) -> Result<(), GeometryError> {
             {
                 return bad("a base needs 3 to 64 points")
             }
+            SolidKind::Hull { points } if !(4..=net::MAX_HULL).contains(&points.len()) => {
+                return bad("a polyhedron needs 4 to 32 points")
+            }
+            SolidKind::Regular { shape, .. } if *shape == PolyhedronKind::Box => {
+                return bad("a box is no solid with equal edges")
+            }
             _ => {}
+        }
+        if !(0.0..=1.0).contains(&solid.unfold) || (solid.unfold > 0.0 && !kind.is_polyhedron()) {
+            return bad("only a solid with flat faces opens to a net");
         }
         if seen.contains_key(&solid.id) {
             return bad("duplicate id");
@@ -2081,6 +2194,7 @@ impl Construction {
             trace: false,
             name_shown: false,
             name_offset: None,
+            unfold: 0.0,
         });
         if self.is_hyperbolic() || self.is_sphere_space() {
             let checked = validate(&self.solids).and_then(|()| {
@@ -2120,6 +2234,15 @@ impl Construction {
         }
         self.fix_dials(&mut kind)?;
         self.check_sphere(&kind)?;
+        // Whichever way round its points were chosen, a solid stands on their plane and does not hang from it.
+        if let SolidKind::Cube { a, b, c } | SolidKind::Regular { a, b, c, .. } = &mut kind {
+            let solved = self.solved_solids();
+            if let [Some(p), Some(q), Some(r)] = [*a, *b, *c].map(|id| solved.point(id)) {
+                if q.sub(p).cross(r.sub(p)).z < 0.0 {
+                    std::mem::swap(a, b);
+                }
+            }
+        }
         if let SolidKind::Revolution { expression, .. } = &mut kind {
             *expression = expression.trim().to_string();
         }
@@ -2140,6 +2263,49 @@ impl Construction {
             GeometryError::DegenerateDefinition => GeometryError::Refused(missing.into()),
             other => other,
         })
+    }
+
+    /// A pyramid on these corners with its apex above the middle of them, or a prism as high; both are points to drag.
+    /// Returns the apex, or the first corner of the top, and the solid.
+    pub fn raise(
+        &mut self,
+        base: Vec<SolidId>,
+        prism: bool,
+    ) -> Result<[SolidId; 2], GeometryError> {
+        let solved = self.solved_solids();
+        let ring: Vec<Vec3> = (base.iter().map(|id| solved.point(*id)))
+            .collect::<Option<_>>()
+            .ok_or(GeometryError::DegenerateDefinition)?;
+        let top = if self.is_hyperbolic() {
+            crate::hsolid::above(&ring)
+        } else if self.is_sphere_space() {
+            crate::ssolid::above(&ring)
+        } else {
+            let (area, up) = vector_area(&ring);
+            let up = if up.z < 0.0 { up.scale(-1.0) } else { up };
+            let middle = centroid(&ring);
+            let far = ring.iter().map(|p| p.sub(middle).length()).sum::<f64>() / ring.len() as f64;
+            let from = if prism { ring[0] } else { middle };
+            (area > PARAMETER_TOLERANCE * far * far).then(|| from.add(up.scale(far * 1.4)))
+        };
+        let top = top.ok_or_else(|| {
+            GeometryError::Refused("the corners of a base may not lie on one line".into())
+        })?;
+        let was = (self.solids.len(), self.next_solid_id);
+        let top = self.add_solid_point(top)?;
+        let solid = self.add_solid(if prism {
+            SolidKind::Prism { base, top }
+        } else {
+            SolidKind::Pyramid { base, apex: top }
+        });
+        match solid {
+            Ok(solid) => Ok([top, solid]),
+            Err(error) => {
+                self.solids.truncate(was.0);
+                self.next_solid_id = was.1;
+                Err(error)
+            }
+        }
     }
 
     /// The spheres that touch both `plane` and `cone`, each with the circle along which it touches the cone and the point
@@ -2478,6 +2644,18 @@ impl Construction {
         Ok(())
     }
 
+    /// Opens a solid with flat faces to its net, from 0, the solid, to 1.
+    pub fn set_solid_unfold(&mut self, id: SolidId, share: f64) -> Result<(), GeometryError> {
+        let flat = !self.is_hyperbolic() && !self.is_sphere_space();
+        let solid = (self.solids.iter_mut())
+            .find(|s| s.id == id && flat && s.kind.is_polyhedron() && share.is_finite())
+            .ok_or_else(|| {
+                GeometryError::InvalidProject("only a solid with flat faces opens to a net".into())
+            })?;
+        solid.unfold = share.clamp(0.0, 1.0);
+        Ok(())
+    }
+
     pub fn set_solid_label(
         &mut self,
         id: SolidId,
@@ -2787,6 +2965,13 @@ impl Construction {
                     out.push(text);
                 }
                 Value::Shape { faces, edges, .. } => {
+                    let net = (solid.unfold > 0.0).then(|| Net::of(faces)).flatten();
+                    let open = net.map(|net| {
+                        let faces = net.at(solid.unfold);
+                        let edges = net.edges(&faces);
+                        (faces, edges)
+                    });
+                    let (faces, edges) = open.as_ref().map_or((faces, edges), |(f, e)| (f, e));
                     for face in faces {
                         out.push(item(
                             id,
@@ -3615,6 +3800,191 @@ mod tests {
                 by: None
             })
             .is_err());
+    }
+
+    #[test]
+    fn a_base_is_raised_to_a_pyramid_or_a_prism_in_every_space() {
+        let corners = [
+            v(0.3, 0.0, 0.0),
+            v(0.0, 0.3, 0.0),
+            v(-0.3, 0.0, 0.0),
+            v(0.0, -0.3, 0.0),
+        ];
+        let mut closed = Construction::new_spherical();
+        closed.geometry.space = true;
+        for mut c in [Construction::new(), Construction::new_hyperbolic(), closed] {
+            let base: Vec<SolidId> = corners.map(|p| c.add_solid_point(p).unwrap()).to_vec();
+            let [apex, solid] = c.raise(base.clone(), false).unwrap();
+            let at = c.solved_solids().point(apex).unwrap();
+            assert!(
+                at.x.abs() < 1e-9 && at.y.abs() < 1e-9 && at.z > 0.2,
+                "{at:?}"
+            );
+            let volume = c.solved_solids().measure(SolidQuantity::Volume, &[solid]);
+            assert!(volume.unwrap() > 0.0);
+            // Three points of a line are no base, and nothing is left of the try.
+            let line: Vec<SolidId> = [0.1, 0.2, 0.3]
+                .map(|x| c.add_solid_point(v(x, 0.0, 0.0)).unwrap())
+                .to_vec();
+            let was = c.clone();
+            assert!(c.raise(line, false).is_err());
+            assert_eq!(c, was);
+        }
+        let mut c = Construction::new();
+        let base: Vec<SolidId> = corners.map(|p| c.add_solid_point(p).unwrap()).to_vec();
+        let [top, _] = c.raise(base, true).unwrap();
+        let at = c.solid_point(top).unwrap();
+        assert!(at.sub(corners[0]).length() > 0.3 && (at.x - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_solid_that_points_span_has_faces_edges_and_a_volume_and_follows_them() {
+        let mut c = Construction::new();
+        let at = [
+            v(0.0, 0.0, 0.0),
+            v(3.0, 0.0, 0.0),
+            v(0.0, 3.0, 0.0),
+            v(0.0, 0.0, 3.0),
+            v(0.5, 0.5, 0.5),
+        ];
+        let points: Vec<SolidId> = at.map(|p| c.add_solid_point(p).unwrap()).to_vec();
+        let kind = SolidKind::Hull {
+            points: points.clone(),
+        };
+        let id = c.add_solid(kind).unwrap();
+        let shape = |c: &Construction| match solve(&c.solids, &c.given()).remove(&id) {
+            Some(Value::Shape {
+                faces,
+                edges,
+                volume,
+            }) => (faces.len(), edges.len(), volume.unwrap()),
+            _ => panic!("no solid"),
+        };
+        // The last point is inside.
+        let (faces, edges, volume) = shape(&c);
+        assert_eq!((faces, edges), (4, 6));
+        assert!((volume - 4.5).abs() < 1e-12);
+        // Outside of the slanted face it is a corner of three faces instead of that one.
+        c.move_solid_point(points[4], v(2.0, 2.0, 2.0)).unwrap();
+        let (faces, edges, volume) = shape(&c);
+        assert_eq!((faces, edges), (6, 9));
+        assert!((volume - 9.0).abs() < 1e-12, "{volume}");
+        assert!(c
+            .add_solid(SolidKind::Hull {
+                points: points[..3].to_vec()
+            })
+            .is_err());
+        assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
+    }
+
+    #[test]
+    fn solids_with_equal_edges_stand_on_the_edge_asked_for() {
+        let third = 2f64.sqrt() / 12.0;
+        for (shape, volume) in [
+            (PolyhedronKind::Tetrahedron, third),
+            (PolyhedronKind::Octahedron, 4.0 * third),
+            (
+                PolyhedronKind::Dodecahedron,
+                (15.0 + 7.0 * 5f64.sqrt()) / 4.0,
+            ),
+            (
+                PolyhedronKind::Icosahedron,
+                5.0 * (3.0 + 5f64.sqrt()) / 12.0,
+            ),
+            (PolyhedronKind::Cuboctahedron, 20.0 * third),
+            (PolyhedronKind::TruncatedOctahedron, 8.0 * 2f64.sqrt()),
+        ] {
+            let mut c = Construction::new();
+            let [a, b, d] = [v(1.0, 0.0, 0.5), v(1.0, 2.0, 0.5), v(-3.0, 1.0, 0.5)]
+                .map(|p| c.add_solid_point(p).unwrap());
+            let id = c
+                .add_solid(SolidKind::Regular { shape, a, b, c: d })
+                .unwrap();
+            let values = solve(&c.solids, &c.given());
+            let Some(Value::Shape {
+                faces,
+                volume: Some(found),
+                ..
+            }) = values.get(&id)
+            else {
+                panic!("{shape:?}");
+            };
+            assert!((found - 8.0 * volume).abs() < 1e-9, "{shape:?} {found}");
+            // The first face is in the plane, with the edge, on the side of the third point; all else is above.
+            let near = |p: Vec3, q: Vec3| p.sub(q).length() < 1e-9;
+            assert!(
+                faces[0].iter().any(|p| near(*p, v(1.0, 0.0, 0.5))),
+                "{shape:?}"
+            );
+            assert!(
+                faces[0].iter().any(|p| near(*p, v(1.0, 2.0, 0.5))),
+                "{shape:?}"
+            );
+            assert!(faces[0]
+                .iter()
+                .all(|p| (p.z - 0.5).abs() < 1e-9 && p.x < 1.0 + 1e-9));
+            assert!(
+                faces.iter().flatten().all(|p| p.z > 0.5 - 1e-9),
+                "{shape:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_solid_stands_on_the_plane_whichever_way_round_its_points_are_chosen() {
+        let shape = PolyhedronKind::Dodecahedron;
+        for ends in [[1.0, 3.0], [3.0, 1.0]] {
+            let mut c = Construction::new();
+            let [a, b, d] = [v(ends[0], 0.0, 0.0), v(ends[1], 0.0, 0.0), v(2.0, 1.0, 0.0)]
+                .map(|p| c.add_solid_point(p).unwrap());
+            for kind in [
+                SolidKind::Regular { shape, a, b, c: d },
+                SolidKind::Cube { a, b, c: d },
+            ] {
+                let id = c.add_solid(kind).unwrap();
+                let values = solve(&c.solids, &c.given());
+                let Some(Value::Shape { faces, .. }) = values.get(&id) else {
+                    panic!("no solid");
+                };
+                assert!(faces.iter().flatten().all(|p| p.z > -1e-9));
+            }
+        }
+    }
+
+    #[test]
+    fn a_solid_opens_to_its_net_and_nothing_else_changes() {
+        let mut c = Construction::new();
+        let [a, b, d] = [v(0.0, 0.0, 0.0), v(2.0, 0.0, 0.0), v(0.0, 2.0, 0.0)]
+            .map(|p| c.add_solid_point(p).unwrap());
+        let cube = c.add_solid(SolidKind::Cube { a, b, c: d }).unwrap();
+        let area = SolidKind::Measure {
+            quantity: SolidQuantity::Area,
+            targets: vec![cube],
+        };
+        let area = c.add_solid(area).unwrap();
+        let rings = |c: &Construction| -> Vec<Vec<Vec3>> {
+            c.solid_items(10.0)
+                .into_iter()
+                .filter_map(|item| match item.kind {
+                    ItemKind::Polygon { ring } if item.id == Some(cube) => Some(ring),
+                    _ => None,
+                })
+                .collect()
+        };
+        let closed = rings(&c);
+        c.set_solid_unfold(cube, 1.0).unwrap();
+        let open = rings(&c);
+        assert_eq!(open.len(), 6);
+        assert_eq!(open[0], closed[0]);
+        assert!(open.iter().flatten().all(|p| p.z.abs() < 1e-12));
+        assert_eq!(label_of(&c, area), "24");
+        let kept = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(kept, c);
+        c.set_solid_unfold(cube, 0.0).unwrap();
+        assert_eq!(rings(&c), closed);
+        assert!(!c.to_json().unwrap().contains("unfold"));
+        assert!(c.set_solid_unfold(a, 0.5).is_err());
+        assert!(c.set_solid_unfold(cube, f64::NAN).is_err());
     }
 }
 

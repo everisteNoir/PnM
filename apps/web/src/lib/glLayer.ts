@@ -756,6 +756,22 @@ export class CurveLayer implements PathSink {
     this.drawLone();
   }
 
+  /** Draws one thing of each kind on a small layer: the graphics card makes ready what it is told to run only when it first runs it. */
+  rehearse(): void {
+    const look: CurveStroke = { rgb: '255,255,255', core: 2, coreAlpha: 1, halo: 6, haloAlpha: .1 };
+    this.begin(128, 128, 1);
+    this.moveTo(9, 9); this.lineTo(90, 20);
+    this.stroke(look);
+    this.beginPath();
+    this.moveTo(9, 9); this.lineTo(90, 20); this.lineTo(20, 90); this.arc(60, 60, 20, 0, 2);
+    this.stroke(look);
+    this.glow(60, 60, 20, .5, look.rgb);
+    this.triangle([{ x: 9, y: 9 }, { x: 60, y: 9 }, { x: 9, y: 60 }], look.rgb, 1);
+    this.erase([9, 9, 60, 9, 60, 60], .5);
+    this.fadeEdges(64);
+    this.clear();
+  }
+
   /** Dissolves what reaches the borders, once everything is drawn, over `distance` CSS pixels. */
   fadeEdges(distance: number): void {
     const { gl, canvas: { width: w, height: h } } = this, d = Math.min(distance * this.dpr, w / 8, h / 8), band = Math.ceil(d);

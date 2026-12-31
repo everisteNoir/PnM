@@ -3,6 +3,7 @@
 
 use crate::fold::{Face, FoldedView, Seen, THICKNESS};
 use crate::pattern::{FoldWay, Pattern};
+use crate::repeat::uncovered;
 use crate::simulate::{shares, Laid};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{cross, Construction, GeometryObject, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE};
@@ -211,11 +212,21 @@ impl Laid {
 
     /// How far the face is raised so that layers which lie on each other can be told apart.
     fn raised(&self, face: usize) -> Vec3 {
-        let most = self.levels.iter().copied().max().unwrap_or(0).max(1) as f64;
-        let part = ((self.share - APART) / (1.0 - APART)).clamp(0.0, 1.0);
-        let layer = THICKNESS.min(STACK / most) * self.reach;
-        Vec3::new(0.0, 0.0, layer * part * self.levels[face] as f64)
+        Vec3::new(0.0, 0.0, self.raise[face])
     }
+}
+
+/// How thick a layer is drawn, as a share of the size of the sheet, when `most` others lie under the highest one.
+pub(crate) fn thickness(most: usize) -> f64 {
+    THICKNESS.min(STACK / most.max(1) as f64)
+}
+
+/// How far each face is raised that lies on so many others, on the way to `share`.
+pub(crate) fn raise(levels: &[usize], share: f64, reach: f64) -> Vec<f64> {
+    let most = levels.iter().copied().max().unwrap_or(0);
+    let part = ((share - APART) / (1.0 - APART)).clamp(0.0, 1.0);
+    let layer = thickness(most) * reach * part;
+    levels.iter().map(|level| layer * *level as f64).collect()
 }
 
 /// The area vector of a ring in space, along its normal.
@@ -245,6 +256,18 @@ impl Construction {
                     .collect(),
             });
         }
+        let mut edges: Vec<Drawn> = Vec::new();
+        for (id, ends) in self.cuts().edges {
+            match edges.last_mut().filter(|d| d.object.id == id) {
+                Some(cut) => cut.runs.push(ends.to_vec()),
+                None => edges.extend(self.get(id).map(|object| Drawn {
+                    object,
+                    way: None,
+                    runs: vec![ends.to_vec()],
+                })),
+            }
+        }
+        out.extend(edges);
         for (id, parts) in self.crease_parts() {
             let Some(object) = self.get(id) else {
                 continue;
@@ -265,7 +288,11 @@ impl Construction {
         object.kind.is_paper()
             || matches!(
                 object.kind,
-                ObjectKind::Fold { .. } | ObjectKind::Completion { .. }
+                ObjectKind::Fold { .. }
+                    | ObjectKind::FoldLayer { .. }
+                    | ObjectKind::Completion { .. }
+                    | ObjectKind::Repeat { .. }
+                    | ObjectKind::Cut { .. }
             )
             || !object.folds.is_empty()
     }
@@ -291,17 +318,30 @@ impl Construction {
                 shade: seen.map_or(0.0, |n| (n.dot(light) - light.z).clamp(-1.0, 1.0)),
             });
         }
+        let cut = self.is_cut();
+        // What was on a part that is gone.
+        let gone = |face: Option<usize>, p: Vec2| cut && face.is_none() && sheet.holds(p);
         let back = |face: Option<usize>| face.is_some_and(|f| out.faces[ranks[f]].back);
         let above = |face: Option<usize>| -> Vec<&Vec<Vec2>> {
             let from = face.map_or(0, |f| ranks[f] + 1);
             laid.order[from..].iter().map(|f| &rings[*f]).collect()
         };
-        let (mut strokes, mut creases) = (Vec::new(), Vec::new());
-        for drawn in self.drawn_on_paper() {
-            let mut runs = [Vec::new(), Vec::new()];
+        /// What is seen of a stroke in one go: which it is, how high its layer is, whether paper is over it, and its ends.
+        struct Part {
+            of: usize,
+            rank: usize,
+            under: usize,
+            ends: [Vec2; 2],
+        }
+        let mut parts: Vec<Part> = Vec::new();
+        let drawn_there = self.drawn_on_paper();
+        for (of, drawn) in drawn_there.iter().enumerate() {
             let shown_behind = Self::is_crease(drawn.object);
-            for (a, b) in self.pieces_of(&drawn, laid, slack) {
+            for (a, b) in self.pieces_of(drawn, laid, slack) {
                 let face = laid.top_at(&ranks, (a + b) * 0.5, slack);
+                if gone(face, (a + b) * 0.5) {
+                    continue;
+                }
                 let lay = |p: Vec2| {
                     face.map_or(p, |f| {
                         let p = laid.lay(f, p);
@@ -315,10 +355,31 @@ impl Construction {
                 let faint = usize::from(back(face) && !shown_behind);
                 for (from, to, layers) in hidden(ends, &above(face), slack) {
                     // Through more than one layer nothing is seen.
-                    if let Some(run) = runs.get_mut(layers + faint) {
+                    if layers + faint < 2 {
                         let at = |t: f64| ends[0] + (ends[1] - ends[0]) * t;
-                        lengthen(run, at(from), at(to), slack);
+                        parts.push(Part {
+                            of,
+                            rank: face.map_or(0, |f| ranks[f] + 1),
+                            under: layers + faint,
+                            ends: [at(from), at(to)],
+                        });
                     }
+                }
+            }
+        }
+        // Along the edge of the layers over it a stroke is hidden by theirs, or it would be seen between the dashes.
+        let mut over: Vec<(usize, [Vec2; 2])> = (parts.iter().filter(|p| p.under == 0))
+            .map(|p| (p.rank, p.ends))
+            .collect();
+        over.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
+        let mut parts = parts.into_iter().peekable();
+        let (mut strokes, mut creases) = (Vec::new(), Vec::new());
+        for (of, drawn) in drawn_there.iter().enumerate() {
+            let mut runs = [Vec::new(), Vec::new()];
+            while let Some(part) = parts.next_if(|part| part.of == of) {
+                let higher = (over.iter().take_while(|(rank, _)| *rank > part.rank)).map(|o| o.1);
+                for [a, b] in uncovered(part.ends, higher, slack) {
+                    lengthen(&mut runs[part.under], a, b, slack);
                 }
             }
             for (under, run) in runs.into_iter().enumerate().filter(|(_, r)| !r.is_empty()) {
@@ -358,18 +419,36 @@ impl Construction {
                 }
             }
         }
+        // The points nothing lies over, with how high their layers are.
+        let mut open: Vec<(usize, usize, Vec2)> = Vec::new();
         for (id, p) in self.positions() {
             let Some(object) = self.get(id) else {
                 continue;
             };
             let face = laid.top_at(&ranks, p, slack);
+            if gone(face, p) {
+                continue;
+            }
             let place = face.map_or(p, |f| {
                 let p = laid.lay(f, p);
                 Vec2::new(p.x, p.y)
             });
             let covered = above(face).iter().any(|ring| inside(ring, place, slack));
             let faint = back(face) && !Self::is_crease(object);
+            if !(covered || faint || object.hidden) {
+                open.push((out.points.len(), face.map_or(0, |f| ranks[f]), place));
+            }
             out.points.push((id, covered || faint, place));
+        }
+        // Of points that have come to lie on each other, as corners do, the highest is seen.
+        open.sort_by(|a, b| a.2.x.total_cmp(&b.2.x));
+        for (i, a) in open.iter().enumerate() {
+            let near = |b: &&(usize, usize, Vec2)| b.2.x - a.2.x <= slack;
+            for b in open[i + 1..].iter().take_while(near) {
+                if a.1 != b.1 && a.2.distance(b.2) <= slack {
+                    out.points[if a.1 < b.1 { a.0 } else { b.0 }].1 = true;
+                }
+            }
         }
         out.points.sort_by_key(|(id, ..)| *id);
         out
@@ -414,18 +493,21 @@ impl Construction {
                 },
             }));
         }
+        let cut = self.is_cut();
         let lay = |p: Vec2| match laid.top_at(&ranks, p, slack) {
-            Some(face) => laid.lay(face, p).add(laid.raised(face)),
-            None => Vec3::new(p.x, p.y, laid.lift),
+            Some(face) => Some(laid.lay(face, p).add(laid.raised(face))),
+            None if cut && sheet.holds(p) => None,
+            None => Some(Vec3::new(p.x, p.y, laid.lift)),
         };
         for drawn in self.drawn_on_paper().iter().filter(|d| !d.object.hidden) {
             let mut runs: Vec<Vec<Vec3>> = Vec::new();
             for (a, b) in self.pieces_of(drawn, laid, slack) {
                 let face = laid.top_at(&ranks, (a + b) * 0.5, slack);
-                let ends = [a, b].map(|p| match face {
-                    Some(face) => laid.lay(face, p).add(laid.raised(face)),
-                    None => lay(p),
-                });
+                let ends = match face {
+                    Some(face) => [a, b].map(|p| laid.lay(face, p).add(laid.raised(face))),
+                    None if lay((a + b) * 0.5).is_none() => continue,
+                    None => [a, b].map(|p| Vec3::new(p.x, p.y, laid.lift)),
+                };
                 match runs.last_mut() {
                     Some(run) if run.last().is_some_and(|p| p.sub(ends[0]).length() <= slack) => {
                         run.push(ends[1]);
@@ -439,21 +521,24 @@ impl Construction {
         }
         let positions = self.positions();
         for object in self.objects.iter().filter(|o| !o.hidden) {
-            if let Some(at) = positions.get(&object.id) {
-                out.push(point_item(object, lay(*at)));
+            if let Some(at) = positions.get(&object.id).and_then(|p| lay(*p)) {
+                out.push(point_item(object, at));
             }
         }
         out
     }
 
-    /// Every part of a line that is folded, on the sheet as it lies flat.
+    /// Every part of a line that is folded, on the sheet as it lies flat, as far as that has not been cut off.
     pub fn folded_parts(&self) -> Vec<(ObjectId, Option<FoldWay>, Vec<[Vec2; 2]>)> {
+        let cuts = self.cuts();
+        let slack = (self.paper_sheet()).map_or(0.0, |sheet| PARAMETER_TOLERANCE * sheet.reach());
         let parts = self.crease_parts().into_iter();
         parts
             .flat_map(|(id, parts)| {
                 [None, Some(FoldWay::Mountain), Some(FoldWay::Valley)].map(|way| {
                     let own = parts.iter().filter(|p| p.way == way);
-                    (id, way, own.map(|p| p.ends).collect::<Vec<_>>())
+                    let left = own.flat_map(|p| Self::left_of(&cuts, p.ends, slack));
+                    (id, way, left.collect::<Vec<_>>())
                 })
             })
             .filter(|(.., ends)| !ends.is_empty())
@@ -623,9 +708,10 @@ mod tests {
         c.fold_part(v, at(0.0, -1.0), Some(Valley)).unwrap();
         c.fold_part(h, at(1.0, 0.0), Some(Mountain)).unwrap();
         let shut = laid(&c, 1.0);
-        let mut levels = shut.levels.clone();
-        levels.sort_unstable();
-        assert_eq!(levels, [0, 1, 2, 3]);
+        let layer = thickness(3) * shut.reach;
+        let mut levels: Vec<f64> = shut.raise.iter().map(|up| (up / layer).round()).collect();
+        levels.sort_unstable_by(f64::total_cmp);
+        assert_eq!(levels, [0.0, 1.0, 2.0, 3.0]);
         let view = c.laid_view(&shut);
         for face in &view.faces {
             assert!((crate::norm::polygon_area(&face.ring) - 16.0).abs() < 1e-6);

@@ -52,6 +52,13 @@
           <p><MathText text={idea.body} /></p>
         </section>
       {/each}
+      {#if current.table}
+        {@const [head, ...rows] = current.table}
+        <table>
+          <thead><tr>{#each head as cell, i (i)}<th scope="col">{cell}</th>{/each}</tr></thead>
+          <tbody>{#each rows as [name, ...cells] (name)}<tr><th scope="row"><MathText text={name} /></th>{#each cells as cell, i (i)}<td class:yes={cell !== 'no'}>{cell}</td>{/each}</tr>{/each}</tbody>
+        </table>
+      {/if}
       <section class="guide-missing">
         <h4>What is not there</h4>
         <p><MathText text={current.missing} /></p>
@@ -84,6 +91,11 @@
   section { margin-top: 12px; }
   h4 { margin: 0 0 3px; color: var(--text); font-size: 12px; font-weight: 600; }
   section p { margin: 0; }
+  table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 11.5px; line-height: 1.4; }
+  th, td { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; }
+  thead th { border: 0; color: var(--subtle); font-size: 10.5px; }
+  tbody th { width: 34%; color: var(--text); }
+  td.yes { color: var(--text); }
   .guide-missing { padding-top: 12px; border-top: 1px solid var(--line); }
   .guide-code { margin: 14px 0 0; color: var(--subtle); font: 10.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
   /* A high panel leaves it too little there: it then reaches over that. */

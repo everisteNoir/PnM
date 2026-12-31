@@ -189,7 +189,7 @@ impl Construction {
                     return None;
                 };
                 self.get(path)
-                    .filter(|o| matches!(o.kind, ObjectKind::Fold { .. }))?;
+                    .filter(|o| matches!(o.kind, ObjectKind::Fold { folded: None, .. }))?;
                 let at = self.objects.iter().position(|o| o.id == mover)?;
                 let ObjectKind::PointOn {
                     curve, parameter, ..

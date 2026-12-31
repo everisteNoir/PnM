@@ -11,6 +11,7 @@ pub mod conic;
 pub mod constraints;
 mod coordinates;
 pub mod creases;
+pub mod cut;
 mod derivative;
 mod drawn;
 mod edit;
@@ -44,6 +45,7 @@ pub mod metadata;
 mod minkowski;
 mod named;
 mod nconstruct;
+mod net;
 pub mod norm;
 pub mod origami;
 pub mod pattern;
@@ -55,6 +57,8 @@ mod polyhedron;
 pub mod projective;
 mod quotient;
 mod region;
+pub mod repeat;
+mod rise;
 mod round_cone;
 mod scone;
 mod sconic;
@@ -66,6 +70,7 @@ pub mod space;
 mod sparse;
 pub mod spherical;
 mod ssolid;
+pub mod stack;
 pub mod style;
 mod surfaces;
 pub mod symmetry;
@@ -89,6 +94,7 @@ pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use nconstruct::Ruling;
 pub use ssolid::PLANE_FIGURE;
 pub use style::{Dash, Style, MAX_NAME_OFFSET, MAX_PARALLEL};
+pub use surfaces::Pose;
 
 use serde::{Deserialize, Serialize};
 use std::cell::{OnceCell, RefCell};
@@ -698,6 +704,33 @@ pub enum ObjectKind {
     Fold {
         conditions: Vec<origami::FoldCondition>,
         index: u8,
+        /// Only on paper that is folded already, or when it stays folded; the crease then ends with its layer. See [`stack`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folded: Option<Box<stack::Folded>>,
+    },
+    /// The crease that a fold through several layers leaves in the one with the number `layer`.
+    FoldLayer {
+        fold: ObjectId,
+        layer: u32,
+    },
+    /// What is folded in the parallelogram with these corners, the first beside the two others, again in every cell of so many
+    /// columns and rows; 0 is as many as the paper takes. See [`repeat`].
+    Repeat {
+        corners: [ObjectId; 3],
+        #[serde(default)]
+        columns: u16,
+        #[serde(default)]
+        rows: u16,
+    },
+    /// A straight cut through the paper as the folds `on` have left it, along the line through two points. What is on its left
+    /// is gone, or with `other` what is on its right. See [`cut`].
+    Cut {
+        from: ObjectId,
+        to: ObjectId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        on: Vec<ObjectId>,
+        #[serde(default)]
+        other: bool,
     },
     /// The crease from `point` that lets the paper fold flat there with the other creases that leave it, in the gap `gap`
     /// between them; see [`pattern`]. Each crease is a line through the point and whether it is the part of it that goes
@@ -741,7 +774,16 @@ impl ObjectKind {
             | Self::PaperEdge { .. }
             | Self::PaperMiddle
             | Self::PaperRim => Vec::new(),
-            Self::Fold { conditions, .. } => conditions.iter().flat_map(|c| c.objects()).collect(),
+            Self::Fold {
+                conditions, folded, ..
+            } => {
+                let on = folded.iter().flat_map(|f| f.on.iter().copied());
+                let named = conditions.iter().flat_map(|c| c.objects());
+                named.chain(on).collect()
+            }
+            Self::FoldLayer { fold, .. } => vec![*fold],
+            Self::Repeat { corners, .. } => corners.to_vec(),
+            Self::Cut { from, to, on, .. } => [*from, *to].iter().chain(on).copied().collect(),
             Self::Completion { point, creases, .. } => [*point]
                 .into_iter()
                 .chain(creases.iter().map(|c| c.0))
@@ -888,6 +930,7 @@ impl ObjectKind {
                 | Self::NullLine { .. }
                 | Self::PaperEdge { .. }
                 | Self::Fold { .. }
+                | Self::FoldLayer { .. }
                 | Self::Completion { .. }
         )
     }
@@ -4055,7 +4098,9 @@ impl Construction {
                     // What these are made of is checked with the geometry, and with the formulas.
                     (ObjectKind::Measure { .. } | ObjectKind::GraphArea(_), _) => {}
                     // What a fold brings together is checked with its conditions.
-                    (ObjectKind::Fold { .. }, _) => {}
+                    (ObjectKind::Fold { .. } | ObjectKind::FoldLayer { .. }, _) => {}
+                    // So are the folds that lie under a cut.
+                    (ObjectKind::Cut { .. }, slot) if slot > 1 => {}
                     (ObjectKind::Completion { .. }, slot) if slot > 0 => {
                         if !kind.is_straight() {
                             return Err(GeometryError::ExpectedStraight(dependency));
@@ -4093,10 +4138,20 @@ impl Construction {
                         ));
                     }
                 }
-                ObjectKind::Fold { conditions, .. } => {
+                ObjectKind::Fold {
+                    conditions, folded, ..
+                } => {
                     self.require_plane()?;
                     self.check_fold(conditions)?;
+                    if let Some(folded) = folded {
+                        self.check_folded(folded, conditions)?;
+                    }
                 }
+                ObjectKind::FoldLayer { fold, layer } => {
+                    self.check_fold_layer(*fold, *layer)?;
+                }
+                ObjectKind::Repeat { columns, rows, .. } => self.check_repeat(*columns, *rows)?,
+                ObjectKind::Cut { on, .. } => self.check_cut(on)?,
                 ObjectKind::Line { .. }
                 | ObjectKind::Beam { .. }
                 | ObjectKind::Segment { .. }
@@ -4545,6 +4600,7 @@ impl Construction {
                         | ObjectKind::Circle { .. }
                         | ObjectKind::PerpendicularBisector { .. }
                         | ObjectKind::Fold { .. }
+                        | ObjectKind::FoldLayer { .. }
                         | ObjectKind::Completion { .. }
                         | ObjectKind::AngleBisector { .. }
                         | ObjectKind::CircleThroughThree { .. }
@@ -4860,6 +4916,8 @@ struct Figure<'a> {
     lines: RefCell<HashMap<ObjectId, Option<region::Linear>>>,
     folds: OnceCell<Vec<ObjectId>>,
     creases: RefCell<Vec<Option<origami::Crease>>>,
+    /// The folded paper after each fold that is made on such paper or stays folded.
+    stacks: RefCell<HashMap<ObjectId, Option<std::rc::Rc<stack::After>>>>,
 }
 
 impl<'a> Figure<'a> {
@@ -4871,6 +4929,7 @@ impl<'a> Figure<'a> {
             lines: RefCell::default(),
             folds: OnceCell::new(),
             creases: RefCell::default(),
+            stacks: RefCell::default(),
         }
     }
 
@@ -5025,6 +5084,16 @@ impl<'a> Figure<'a> {
     }
 }
 
+/// A crease from one end to the other.
+fn crease_in([from, to]: [Vec2; 2]) -> Option<Curve> {
+    Some(Curve::Straight {
+        origin: from,
+        direction: to - from,
+        min: 0.0,
+        max: 1.0,
+    })
+}
+
 fn curve_of(
     index: &Figure,
     id: ObjectId,
@@ -5063,6 +5132,11 @@ fn curve_of(
             let (center, radius) = index.document.paper_rim()?;
             Some(Curve::Circle { center, radius })
         }
+        ObjectKind::Fold {
+            folded: Some(folded),
+            ..
+        } => crease_in(index.mark(id, folded.layer, positions)?),
+        ObjectKind::FoldLayer { fold, layer } => crease_in(index.mark(*fold, *layer, positions)?),
         ObjectKind::Fold { .. } => {
             let crease = index.crease(id, positions)?;
             Some(Curve::Straight {
@@ -5323,10 +5397,12 @@ fn straight_direction(
                 let (start, end) = index.document.paper_side(*side)?;
                 return rotate(end - start, quarter_turns);
             }
-            ObjectKind::Fold { .. } => {
+            ObjectKind::Fold { folded: None, .. } => {
                 return rotate(index.crease(id, positions)?.along(), quarter_turns);
             }
-            ObjectKind::Completion { .. } => {
+            ObjectKind::Fold { .. }
+            | ObjectKind::FoldLayer { .. }
+            | ObjectKind::Completion { .. } => {
                 let Some(Curve::Straight { direction, .. }) = curve_of(index, id, positions, mink)
                 else {
                     return None;

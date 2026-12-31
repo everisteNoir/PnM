@@ -54,7 +54,7 @@ enum Curve {
 
 /// The integers mod a prime.
 #[derive(Debug, Clone, Copy)]
-struct Residues(i64);
+pub(crate) struct Residues(i64);
 
 impl Residues {
     /// The residue of `n` from 0 to `p - 1`.
@@ -253,7 +253,7 @@ impl Residues {
     }
 
     /// The square as a torus.
-    fn glue(self) -> Glue {
+    pub(crate) fn glue(self) -> Glue {
         Glue {
             width: self.0 as f64,
             height: self.0 as f64,
@@ -342,7 +342,7 @@ impl Construction {
         }
     }
 
-    fn residues(&self) -> Residues {
+    pub(crate) fn residues(&self) -> Residues {
         Residues(self.geometry.finite.map_or(DEFAULT_MODULUS, |f| f.p))
     }
 
@@ -602,14 +602,16 @@ impl Construction {
     }
 
     /// The plane on a torus in space as 3D items: its points, the closed lines `x = c` and `y = c` through them, and the
-    /// figure. The points of a line, circle or conic are point items with its number.
-    pub fn finite_items(&self) -> Vec<Item> {
+    /// figure, all of it `rise` of the way from the flat picture. The points of a line, circle or conic are point items with
+    /// its number.
+    pub fn finite_items(&self, rise: f64) -> Vec<Item> {
         let (residues, figure) = (self.residues(), self.finite_figure());
         let glue = residues.glue();
+        let place = |p: Vec2| glue.risen(p, rise);
         let lay = |a: Vec2, b: Vec2| -> Vec<Vec3> {
             let steps = (a.distance(b) / glue.width * ROUND).ceil().max(1.0);
-            let place = |i: i32| glue.embed(a + (b - a) * (f64::from(i) / steps));
-            (0..=steps as i32).map(place).collect()
+            let at = |i: i32| place(a + (b - a) * (f64::from(i) / steps));
+            (0..=steps as i32).map(at).collect()
         };
         let (half, side) = (residues.half(), glue.width / 2.0);
         let across = (-half..=half).flat_map(|c| {
@@ -624,7 +626,7 @@ impl Construction {
         grid.opacity = GRID_LINES;
         let mut out = vec![grid];
         out.extend(residues.places().map(|at| {
-            let mut point = Item::point(None, glue.embed(vec2(at)));
+            let mut point = Item::point(None, place(vec2(at)));
             point.color = Some(GRID_COLOR.into());
             point.opacity = GRID_POINTS;
             point
@@ -637,7 +639,7 @@ impl Construction {
         let (texts, live) = (self.text_positions(), self.live_texts());
         for object in self.objects.iter().filter(|o| !o.hidden) {
             let written = |label: String, at: Vec2| {
-                let position = glue.embed(at);
+                let position = place(at);
                 Item {
                     label: Some(label),
                     kind: ItemKind::Label { position },
@@ -652,11 +654,11 @@ impl Construction {
                     items.push(Item::polyline(None, runs));
                 }
                 let on = residues.on(*curve).into_iter();
-                items.extend(on.map(|at| Item::point(None, glue.embed(vec2(at)))));
+                items.extend(on.map(|at| Item::point(None, place(vec2(at)))));
             } else if let Some(at) = figure.points.get(&object.id) {
                 let label = object.label.clone();
                 let label = label.unwrap_or_else(|| format!("P{}", object.id.0));
-                items.push(Item::point(Some(label), glue.embed(vec2(*at))));
+                items.push(Item::point(Some(label), place(vec2(*at))));
             } else if let Some((value, at)) = numbers.get(&object.id) {
                 let text = format!("{} = {value}", Quantity::Quadrance.symbol());
                 items.push(written(text, *at));
@@ -1209,7 +1211,7 @@ mod tests {
             assert!(!to_pdf(&c, &options).unwrap().is_empty());
             assert!(!to_tikz(&c, &options).unwrap().is_empty());
 
-            let items = c.finite_items();
+            let items = c.finite_items(1.0);
             let points = |i: &&Item| matches!(i.kind, ItemKind::Point { .. });
             let marks = many.iter().sum::<usize>() + 5;
             assert_eq!(items.iter().filter(points).count(), marks);

@@ -86,6 +86,8 @@ pub struct Lift {
     /// The surface arrived at.
     to: Surface,
     settled: bool,
+    /// Whether it comes from the flat picture of the plane, so that nothing of the ball is there.
+    plain: bool,
 }
 
 /// The stretch of the route from `from` to `to`, `share` of it done, when the two are neighbours.
@@ -156,6 +158,15 @@ impl Lift {
             u,
             to,
             settled,
+            plain: false,
+        }
+    }
+
+    /// The plane on its way out of its flat picture, `fraction` of it done.
+    pub fn rising(to: Surface, fraction: f64) -> Self {
+        Self {
+            plain: fraction < 1.0,
+            ..Self::between(Surface::Disk, to, fraction)
         }
     }
 
@@ -649,6 +660,17 @@ impl Lift {
             ..Scenery::default()
         };
         match self.way {
+            Way::Dome if self.plain => Scenery {
+                carried_up: (3.0 * u).min(1.0),
+                edge: 0.8,
+                ..shown
+            },
+            Way::Close if self.plain => Scenery {
+                carried_low: (u / CLOSING).min((1.0 - u) / (1.0 - CLOSING)),
+                graticule: 1.0,
+                edge: 0.8,
+                ..shown
+            },
             Way::Dome => Scenery {
                 shell_up: 1.0,
                 shell_low: (1.0 - u / 0.7).max(0.0),
@@ -756,6 +778,7 @@ impl Lift {
         let u = self.u;
         // How solid each part is: the halves of the ball's sphere, the plane lifted, and the strip of the horn.
         let (up, low, sheet, horn) = match self.way {
+            Way::Dome if self.plain => (0.0, 0.0, SHEET_SKIN * (2.0 * u).min(1.0), 0.0),
             Way::Dome => (
                 BALL_SKIN + (SHEET_SKIN - BALL_SKIN) * u,
                 BALL_SKIN * (1.0 - u / 0.7).max(0.0),
@@ -766,7 +789,8 @@ impl Lift {
             Way::Close if u < CLOSING => (0.0, 0.0, BOWL_SKIN, 0.0),
             Way::Close => {
                 let w = (u - CLOSING) / (1.0 - CLOSING);
-                (BALL_SKIN * w, BALL_SKIN * w, BOWL_SKIN * (1.0 - w), 0.0)
+                let ball = if self.plain { 0.0 } else { BALL_SKIN * w };
+                (ball, ball, BOWL_SKIN * (1.0 - w), 0.0)
             }
             Way::Roll => (
                 0.0,
@@ -1034,8 +1058,8 @@ impl Construction {
                     label: None,
                     hidden: false,
                     color: object.style.as_ref().and_then(|s| s.color.clone()),
-                    // As strong as on the flat disk of the ball view while that is coming or going.
-                    opacity: 0.35 - 0.19 * scene.words,
+                    // Nearly as strong as on the flat disk of the ball view while that is coming or going.
+                    opacity: 0.29 - 0.13 * scene.words,
                     detail: 0,
                     kind: ItemKind::Polygon { ring },
                 };
@@ -1098,6 +1122,37 @@ impl Construction {
 mod tests {
     use super::*;
     use crate::measure::Quantity;
+
+    #[test]
+    fn a_plane_that_rises_from_its_flat_picture_brings_nothing_of_the_ball() {
+        let mut c = Construction::new_hyperbolic();
+        for p in [(0.1, 0.2), (0.4, -0.1), (-0.3, 0.0)] {
+            c.add_point(Vec2::new(p.0, p.1)).unwrap();
+        }
+        c.add_solid_point(Vec3::new(0.1, 0.2, 0.3)).unwrap();
+        for to in [
+            Surface::Hemisphere,
+            Surface::Hyperboloid,
+            Surface::Pseudosphere,
+        ] {
+            for share in [0.0, 0.2, 0.4, 0.6, 0.9] {
+                let lift = Lift::rising(to, share);
+                assert!(!lift.is_flat());
+                let items = c.hyperbolic_surface_items(lift);
+                assert!(items
+                    .iter()
+                    .all(|item| item.id.is_none_or(|id| id < FADING_SOLIDS)));
+                // The figure is where the flat picture has it, and all of it is on the surface.
+                for item in items.iter().filter(|item| item.id.is_some()) {
+                    if let (ItemKind::Point { position }, true) = (&item.kind, share == 0.0) {
+                        assert!(position.z.abs() < 1e-9, "{to:?} {position:?}");
+                    }
+                }
+            }
+            // It arrives as the surface itself.
+            assert_eq!(Lift::rising(to, 1.0), Lift::between(to, to, 1.0));
+        }
+    }
 
     #[test]
     fn the_skin_lies_on_the_surface_shown() {

@@ -1,4 +1,4 @@
-import { blended, foldsFlat, WAY_DASH, type CornerCheck, type FoldedSheet, type PaperFace, type WayRun } from './paper';
+import { joined, blended, foldsFlat, WAY_DASH, type CornerCheck, type FoldedSheet, type PaperFace, type WayRun } from './paper';
 import { BESIDE_SANS, laidText, paint, type Laid } from './formula';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CREST, CREST_END, CurveLayer, FRONT_PX, type CurveStroke, type Dot, type PathSink } from './glLayer';
@@ -516,8 +516,8 @@ export function hitTestCurve(
       if (lengthSquared === 0) continue;
       const t = Math.min(straight.max, Math.max(straight.min, ((x - pa.x) * dx + (y - pa.y) * dy) / lengthSquared));
       distance = Math.hypot(x - (pa.x + dx * t), y - (pa.y + dy * t));
-    } else if (hyperbolicShapes?.has(object.id)) {
-      const run = hyperbolicShapes.get(object.id)!;
+    } else if (hyperbolicShapes?.has(object.id) || object.kind.type === 'repeat') {
+      const run = hyperbolicShapes?.get(object.id) ?? joined((paper?.creases.get(object.id) ?? []).map((part) => part.run));
       // A polygon's outline closes on itself.
       // A glued polygon comes as rings that each end where they began.
       const closed = !glued && (object.kind.type === 'polygon' || object.kind.type === 'sector') && run.length >= 4;
@@ -653,7 +653,7 @@ function toned(object: GeometryObject, emphasised = false): ObjectStyle | undefi
   // The ways of a flow are drawn thin.
   if (object.kind.type === 'flow') object = { ...object, style: { ...object.style, width: object.style?.width ?? 1.1 } };
   if (object.style?.color || emphasised) return object.style;
-  const color = toneOf(object, pinned);
+  const color = toneOf(object, pinned, !!finite);
   return color ? { ...object.style, color } : object.style;
 }
 
@@ -2981,8 +2981,8 @@ function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: Geom
   const name = object.label ?? `P${object.id}`;
   const [right, down, shown] = namePlace(object);
   if (shown <= .003) return;
-  // The name comes with the growing dot.
-  context.globalAlpha = dot.alpha * grow * shown;
+  // The name comes with the growing dot, and goes when paper is over it: another point may have come to the same place.
+  context.globalAlpha = dot.alpha * grow * shown * Math.max(0, ((covers.get(object.id) ?? 1) - .2) / .8);
   const { out, px } = nameSpot(), x = dot.x + out + right, y = dot.y - out + down;
   if (isManim()) drawTexName(context, name, x, y, px);
   else context.fillText(name, x, y);
@@ -3100,7 +3100,7 @@ function traceCurve(
     const t0 = Math.max(straight.min, span[0]);
     const t1 = Math.min(straight.max, span[1]);
     if (t0 > t1) return;
-    if (object.kind.type === 'fold') {
+    if (object.kind.type === 'fold' || object.kind.type === 'fold_layer') {
       // A crease goes out from its middle, and so do its dashes: those of two creases in one place lie on each other.
       const mid = (straight.min + straight.max) / 2, half = (straight.max - straight.min) / 2 * progress;
       for (const t of [mid - half, mid + half]) {

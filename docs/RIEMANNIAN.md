@@ -6,7 +6,7 @@ Every other geometry of PnM is the same in every place. A **Riemannian** plane n
 - **Wormhole**: two planes joined by a neck.
 - **Pottery**: a surface turned on a potter's wheel, its outline shaped by hand.
 - **Cosmic strings**: the flat plane with the tips of cones in it.
-- **Polyhedra**: the surface of a box, a tetrahedron or an octahedron, cut open and laid flat.
+- **Polyhedra**: the surface of a box, a prism, a pyramid or one of six solids with equal corners, cut open and laid flat.
 - **Torus**, flat or round, **Möbius strip** and **Klein bottle**: a rectangle whose sides are glued.
 
 The wormhole, the pottery, the solids, the torus and the strip can also be seen and built on in 3D.
@@ -96,11 +96,11 @@ The **3D** button shows the surface as glass, with a net of its own lines, the f
 
 ## Polyhedra
 
-The plane is the **net** of a box, whose three edges are chosen from 0.5 to 6, or of a regular tetrahedron or octahedron. Its lengths and angles are those of the surface. Dashed edges are folds. Along the others the net is cut, and pointing at one of them lights up the edge it is glued to, with arrows that lie on one another when the solid is closed.
+The plane is the **net** of a box, whose three edges are chosen from 0.5 to 6, or of a solid whose edges are all alike: a prism of two triangles and three squares, a pyramid of a square and four triangles, a regular tetrahedron, octahedron, dodecahedron or icosahedron, a cuboctahedron or a truncated octahedron. Its lengths and angles are those of the surface. Dashed edges are folds. Along the others the net is cut, and pointing at one of them lights up the edge it is glued to, with arrows that lie on one another when the solid is closed.
 
 - **A line goes straight on over every edge**: where the net ends it goes on from the edge that is glued there. It is followed as on the glued rectangles, and ends when it hits a corner, where no way is straighter than another.
 - **A segment is the shortest way of all.** Straight ways through every row of faces are tried, and the shortest is kept, so it may cross faces that one would not expect; when two are equally short, it is always the same one. The example *The spider and the fly* is a riddle by Henry Dudeney of 1903.
-- **All curvature is in the corners.** At a corner of a box 90° of the full turn are missing, at one of the tetrahedron 180°, at one of the octahedron 120°, and it adds up to 720° on each of them (Descartes). A triangle has 180° and what is missing at the corners inside it.
+- **All curvature is in the corners.** At a corner of a box 90° of the full turn are missing, at one of the tetrahedron 180°, at one of the octahedron 120°, at one of the icosahedron 60°, at one of the dodecahedron 36°, and it adds up to 720° on each solid (Descartes). A triangle has 180° and what is missing at the corners inside it.
 - **A circle** is every place at that distance, so it has corners where two ways round a corner of the solid are equally long.
 - **In 3D the net folds up from the ground to the solid**, with the figure on it: the first face is the bottom, and the others rise round it; the **Fold** slider lays it flat again. No length changes on the way. Tools work on the solid as on the net, at every fold.
 

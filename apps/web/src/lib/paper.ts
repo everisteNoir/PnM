@@ -101,7 +101,7 @@ export class Marks {
   moving(time: number): boolean { return time - this.at < MARK_MS; }
 
   read(engine: PnmEngine, objects: readonly GeometryObject[], positions: PointPositions, time: number): Map<number, WayRun[]> {
-    const folds = JSON.stringify(objects.flatMap((o) => (o.folds?.length ? [o.id, o.folds] : [])));
+    const folds = JSON.stringify(objects.flatMap((o) => (o.folds?.length || o.kind.type === 'repeat' ? [o.id, o.folds, o.hidden, o.kind.type === 'repeat' && o.kind.data] : [])));
     if (this.of !== positions || folds !== this.folds) {
       if (folds !== this.folds) { this.was = this.now; this.at = time; }
       this.of = positions;

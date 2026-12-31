@@ -1,16 +1,22 @@
 <script lang="ts">
   import { eased, glide, unfold } from './lib/motion';
   import { objectTitle } from './lib/objects';
-  import { toneOfKind } from './lib/palette';
+  import { toneOfKind, wayColor } from './lib/palette';
+  import { WAY_DASH } from './lib/paper';
   import type { SpaceItem } from './lib/viewer3d';
-  import { isPointObject, isStraight, type Construction, type Crease, type FoldChoice, type FoldCondition, type FoldReasons, type PnmEngine, type PointPositions, type Vec2 } from './lib/types';
+  import { isPointObject, isStraight, type Construction, type Crease, type FoldChoice, type FoldCondition, type FoldReasons, type KeptPaper, type PnmEngine, type PointPositions, type Vec2 } from './lib/types';
 
   // One tool for all seven axioms: what the crease has to do is said by tapping and dragging, and the engine finds every fold
-  // that does it. While something is dragged the paper is folded under the hand.
+  // that does it. While something is dragged the paper is folded under the hand. It is opened again afterwards or stays folded, and
+  // then the next fold goes through its layers: every place here is one of the paper as it lies.
 
   export let engine: PnmEngine | null;
   export let snapshot: Construction;
+  /** Where the points are on the paper as it lies. */
   export let positions: PointPositions;
+  /** The paper that lies folded, and whether it lies open. */
+  export let kept: KeptPaper | null;
+  export let flat: boolean;
   export let active: boolean;
   export let status: string;
   /** Where the bar stands when the panel at the bottom is open. */
@@ -23,6 +29,8 @@
   export let beside: (at: Vec2) => boolean;
   /** Makes a point at a place. */
   export let place: (at: Vec2) => number;
+  /** Says how far the paper is folded that stays so. */
+  export let carried: (share: number) => void;
   /** Tells of the creases that were made. */
   export let made: (ids: number[]) => void;
   export let kick: () => void;
@@ -51,19 +59,31 @@
   /** How brightly each of the folds to choose from is drawn. */
   let light: number[] = [];
 
-  /** The paper on its way over (`goal` 1) or back; `by` is what folds it, and `then` whether it opens again by itself. */
-  interface Turning { crease: Crease; aim: Crease; toward: number[]; t: number; goal: 0 | 1; rest: number; by: unknown; then: boolean }
+  /** How the paper stays folded: 0 not at all, 1 with the part that turns beneath the rest, 2 over it; and how many layers turn, 0 for all. */
+  type How = { way: 0 | 1 | 2; layers: number };
+  let how: How = { way: 0, layers: 0 }, side: 1 | 2 = 2;
+  /** Where each line of the conditions was pointed at: on folded paper it may be seen in several layers. */
+  const spots = new Map<number, Vec2>();
+
+  /** The paper on its way over (`goal` 1) or back; `by` is what folds it, and `then` whether it opens again by itself. It goes on from
+   *  `folds` kept folds, and is one more of them itself when it `stays`. */
+  interface Turning extends How { crease: Crease; aim: Crease; toward: number[]; t: number; goal: 0 | 1; rest: number; by: unknown; then: boolean; folds: number; stays: boolean }
   let paper: Turning | null = null;
   let next: Turning | null = null;
   export const folding = (): boolean => paper !== null;
   /** How far it is folded, 0..1. */
   export const share = (): number => (paper ? eased(paper.t) : 0);
+  /** The same of paper that has layers, or will have; `null` otherwise. */
+  export const layered = (): number | null => (!paper || !(paper.folds || paper.way) ? null : paper.folds ? 1 : share());
+  /** Whether it is on its way to stay folded: nothing else is done with it meanwhile. */
+  export const staying = (): boolean => !!paper?.stays;
   /** Whether something was said of the crease already. */
   export const pending = (): boolean => conditions.length > 0;
 
   $: usable = choices.filter((c) => c.cuts);
   $: said = conditions.length && (choices.length || axiom !== null || complete(conditions)) ? `${axiom === null ? 'Fold' : `O${axiom}`} · ${count(usable.length)}` : '';
   $: if (!active) clear();
+  $: if (how.layers >= (kept?.deep ?? 1)) how.layers = 0;
   // What a condition speaks of may have been deleted.
   $: if (conditions.some((c) => Object.values(c).some((v) => typeof v === 'number' && !snapshot.objects.some((o) => o.id === v)))) clear();
   const count = (n: number) => (n === 0 ? 'no fold' : n === 1 ? '1 fold' : `${n} folds`);
@@ -98,8 +118,10 @@
     return first && !whole(c) && !(first.type === 'itself' && c.type === 'itself') ? [first, c] : [c];
   }
   function ask(list: FoldCondition[]): { axiom: number | null; folds: FoldChoice[] } {
-    return complete(list) ? JSON.parse(engine!.fold_choices(list)) : { axiom: null, folds: [] };
+    return complete(list) ? JSON.parse(engine!.fold_choices(list, placesOf(list))) : { axiom: null, folds: [] };
   }
+  /** Where the lines of some conditions were pointed at, `[id, x, y, ...]`. */
+  const placesOf = (list: FoldCondition[]): number[] => list.flatMap((c) => ('line' in c ? [c.line] : []).concat('target' in c ? [c.target] : [])).flatMap((id) => { const at = spots.get(id); return at ? [id, at.x, at.y] : []; });
 
   /** What a held thing can be brought onto at a place. */
   function targetAt(at: Vec2, h: Held): number | null {
@@ -115,6 +137,7 @@
   /** Takes a press on the paper; false beside it, where the canvas is moved instead. */
   export function down(at: Vec2, finger: boolean): boolean {
     if (!engine) return false;
+    if (staying()) return true;
     const known = tried;
     hover(at, finger);
     const { point, curve } = probe(at, finger), line = curve === null ? undefined : object(curve);
@@ -156,6 +179,7 @@
   export function release(): void { if (held) { held = null; open(); } }
 
   export function clear(): void {
+    spots.clear();
     held = cursor = grabbed = landed = null;
     last = null;
     conditions = [];
@@ -170,11 +194,20 @@
     reasons = [];
     swept = [];
     paper = next = null;
-    engine?.set_folding([], [], 0);
+    engine?.set_folding([], [], 0, 0, 0, 0);
+  }
+
+  /** Folds the paper once more along the crease of the last kept fold (`over`), or opens that one: it came or went by itself. */
+  export function carry({ crease, way, layers, folds: { length } }: KeptPaper, over: boolean): void {
+    const [nx, ny, d] = crease;
+    next = null;
+    paper = { crease, aim: crease, toward: [nx * (d + 1), ny * (d + 1)], t: over ? 0 : 1, goal: over ? 1 : 0, rest: 0, by: null, then: false, way, layers, folds: length - 1, stays: over };
+    send(paper);
+    kick();
   }
 
   export function hover(at: Vec2 | null, finger = false): void {
-    if (held?.moved || usable.length < 2) return;
+    if (held?.moved || usable.length < 2 || staying()) return;
     let best: number | null = null, near = reach(finger ? 24 : 14);
     if (at) usable.forEach(({ crease: [nx, ny, d], ends }, i) => {
       const away = Math.abs(nx * at.x + ny * at.y - d);
@@ -197,6 +230,7 @@
     }
     // Beside the folds to choose from, a click has only missed them.
     if (h.id === null && usable.length > 1) return;
+    if (h.line && h.id !== null) spots.set(h.id, h.at);
     if (h.id === null) add({ type: 'through', point: place(h.at) });
     else add(h.line ? { type: 'itself', line: h.id } : { type: 'through', point: h.id });
   }
@@ -211,6 +245,8 @@
       return;
     }
     const id = h.id ?? place(h.at);
+    if (h.line) spots.set(id, h.at);
+    if (target !== null) spots.set(target, landed!);
     add(landing({ ...h, id }, target ?? place(cursor!)));
   }
 
@@ -232,7 +268,10 @@
     ({ axiom, folds: choices } = ask(conditions));
     const found = choices.filter((c) => c.cuts);
     light = found.map(() => 0);
-    if (found.length === 1) { take(found); return; }
+    if (found.length === 1) {
+      try { take(found); } catch (error) { conditions = []; choices = []; axiom = null; throw error; }
+      return;
+    }
     open();
     const [first] = conditions, name = axiom === null ? 'Fold' : `O${axiom}`;
     if (found.length) status = `${name} · ${count(found.length)} · point at one to try it, click it to make it`;
@@ -243,13 +282,13 @@
       : 'A point onto a line · now tap a point or a line, or drag a second point onto a line';
   }
 
-  /** Makes the creases, the paper folded along the last one and opened again. */
+  /** Makes the creases, the paper folded along the last one and opened again, unless it stays folded. */
   function take(list: FoldChoice[]): void {
-    const of = conditions, name = axiom === null ? 'Fold' : `O${axiom}`;
-    const ids = list.map(({ index }) => engine!.add_fold(of, index)), [one] = list;
-    if (list.length === 1) show(one.crease, one, true); else open();
-    last = list.length === 1 ? ids[0] : null;
-    status = `${name} · ${of.map((c) => words(c, snapshot)).join(', ')}`;
+    const of = conditions, name = axiom === null ? 'Fold' : `O${axiom}`, stays = how.way > 0, anew = stays && !kept && snapshot.objects.some((o) => o.folds?.length);
+    const ids = list.flatMap(({ index }) => [...engine!.add_fold(of, index, placesOf(of), sideOf(of), how.way, how.layers)]), [one] = list;
+    if (list.length === 1) show(one.crease, one, !stays, sideOf(of), stays); else open();
+    last = list.length === 1 && !stays && !kept ? ids[0] : null;
+    status = `${name} · ${of.map((c) => words(c, snapshot)).join(', ')}${stays ? ` · it stays folded${anew ? ', and what was folded before is only creased now' : ''}` : ''}`;
     conditions = [];
     choices = [];
     axiom = tried = null;
@@ -283,11 +322,11 @@
   const SWEEP_MS = 1500, REASON_MS = 260;
   const keyOf = (list: FoldCondition[]) => list.map((c) => Object.values(c).join(' ')).sort().join();
   $: chosen = [selectedId, active ? last : null].map((id) => snapshot.objects.find((o) => o.id === id)).find((o) => o?.kind.type === 'fold');
-  $: explain(why, conditions, tried, chosen, positions, engine);
-  $: sweep(snapshot, positions, engine);
+  $: explain(why && flat, conditions, tried, chosen, positions, engine);
+  $: sweep(snapshot, positions, engine, flat);
 
   function explain(..._of: unknown[]): void {
-    const list = !why ? [] : conditions.length ? conditions : chosen?.kind.type === 'fold' ? chosen.kind.data.conditions : [];
+    const list = !why || !flat ? [] : conditions.length ? conditions : chosen?.kind.type === 'fold' && !chosen.kind.data.folded?.on ? chosen.kind.data.conditions : [];
     const crease = conditions.length ? (tried !== null ? usable[tried]?.crease : held?.moved ? paper?.crease : undefined) : chosen && engine?.crease(chosen.id);
     const key = keyOf(list), found: FoldReasons | null = key && engine ? JSON.parse(engine.fold_reasons(list, crease ?? [])) : null;
     for (const shown of reasons) if (shown.key !== key) shown.goal = 0;
@@ -300,8 +339,8 @@
     if (reasons.length) { waiting = lines(); kick(); }
   }
   function sweep(..._of: unknown[]): void {
-    const flat = snapshot.objects.some((o) => o.kind.type === 'envelope') && engine ? engine.swept_creases() : new Float64Array(), now = new Map<number, Float64Array>();
-    for (let i = 0; i < flat.length; i += 2 + 4 * flat[i + 1]) now.set(flat[i], flat.slice(i + 2, i + 2 + 4 * flat[i + 1]));
+    const all = flat && snapshot.objects.some((o) => o.kind.type === 'envelope') && engine ? engine.swept_creases() : new Float64Array(), now = new Map<number, Float64Array>();
+    for (let i = 0; i < all.length; i += 2 + 4 * all[i + 1]) now.set(all[i], all.slice(i + 2, i + 2 + 4 * all[i + 1]));
     for (const family of swept) { const creases = now.get(family.id); family.goal = creases ? 1 : 0; if (creases) family.creases = creases; now.delete(family.id); }
     for (const [id, creases] of now) swept.push({ id, creases, light: 0, goal: 1 });
     if (swept.length) { waiting = lines(); kick(); }
@@ -324,25 +363,28 @@
     const onto = list.filter((c) => c.type === 'onto').pop(), at = onto?.type === 'onto' ? positions.get(onto.point) : list.some((c) => c.type === 'align') ? grabbed : null;
     return at ? [at.x, at.y] : [];
   }
-  function show(crease: Crease, by: unknown, then: boolean, toward = sideOf(conditions)): void {
-    const to: Turning = { crease, aim: crease, toward, t: 0, goal: 1, rest: then ? REST_MS : 0, by, then };
+  function show(crease: Crease, by: unknown, then: boolean, toward = sideOf(conditions), stays = false): void {
+    const to: Turning = { ...how, crease, aim: crease, toward, t: 0, goal: 1, rest: then ? REST_MS : 0, by, then, folds: kept?.folds.length ?? 0, stays };
     if (!paper) { paper = to; next = null; return; }
     // The fold that is there already is finished along the crease asked for; another one opens first.
     const [a, b] = [paper.crease, crease], alike = a[0] * b[0] + a[1] * b[1], off = Math.abs(a[2] - Math.sign(alike) * b[2]);
-    if (Math.abs(alike) > .985 && off < reach(40)) { next = null; paper = { ...paper, aim: crease, goal: 1, rest: to.rest, by, then }; }
+    if (Math.abs(alike) > .985 && off < reach(40)) { next = null; paper = { ...paper, ...how, aim: crease, goal: 1, rest: to.rest, by, then, stays }; }
     else { paper.goal = 0; paper.then = false; next = to; }
   }
   function open(): void {
-    next = null;
+    if (staying()) return;
+    if (!next?.stays) next = null;
     if (paper) { paper.goal = 0; paper.then = false; paper.by = null; }
     kick();
   }
 
   /** The crease while something is dragged: the fold that brings it to what is under the pointer, or as near to the pointer as can be. */
   function follow(h: Held, at: Vec2): void {
-    const target = targetAt(at, h), free = engine!.fold_toward(h.line ? null : before(), h.at.x, h.at.y, at.x, at.y);
+    const target = targetAt(at, h), free = engine!.fold_toward(h.line ? null : before(), h.at.x, h.at.y, at.x, at.y, placesOf(conditions));
     let crease: Crease | null = free.length ? [free[0], free[1], free[2]] : null;
     if (target !== null && h.id !== null) {
+      if (h.line) spots.set(h.id, h.at);
+      spots.set(target, at);
       const found = ask(joined(landing({ ...h, id: h.id }, target))).folds.filter((c) => c.cuts);
       const off = ({ crease: [nx, ny, d], images }: FoldChoice) => (images.length ? Math.hypot(images[images.length - 2] - at.x, images[images.length - 1] - at.y)
         : crease ? Math.min(Math.hypot(nx - crease[0], ny - crease[1], d - crease[2]), Math.hypot(nx + crease[0], ny + crease[1], d + crease[2])) : 0);
@@ -351,9 +393,10 @@
     if (paper && paper.by !== h) return; // the fold before is still opening
     if (!crease) { if (paper) paper.goal = 0; return; }
     if (paper) { paper.aim = crease; paper.goal = 1; }
-    else paper = { crease, aim: crease, toward: [h.at.x, h.at.y], t: 0, goal: 1, rest: 0, by: h, then: false };
+    else paper = { ...how, crease, aim: crease, toward: [h.at.x, h.at.y], t: 0, goal: 1, rest: 0, by: h, then: false, folds: kept?.folds.length ?? 0, stays: false };
   }
 
+  const send = (p: Turning): boolean => engine!.set_folding(p.crease, p.toward, eased(p.t), p.way, p.layers, p.folds);
   /** One frame of whatever moves. Returns whether the paper has changed, and whether anything else is still on its way. */
   export function step(dt: number): { paper: boolean; busy: boolean } {
     let busy = false;
@@ -368,7 +411,7 @@
     if (!engine) return { paper: false, busy };
     if (held?.moved && cursor) follow(held, cursor);
     if (!paper) return { paper: false, busy };
-    const p = paper;
+    const p = paper, from = p.crease;
     if (p.t >= 1 && p.goal === 1 && p.then && (p.rest -= dt) <= 0) { p.goal = 0; p.then = false; }
     const speed = p.goal ? OVER_MS : next || held?.moved ? HURRY_MS : BACK_MS;
     p.t = p.goal ? Math.min(1, p.t + dt / speed) : Math.max(0, p.t - dt / speed);
@@ -377,18 +420,23 @@
     const [x, y, d] = p.crease.map((v, i) => v + (way * p.aim[i] - v) * part), size = Math.hypot(x, y) || 1;
     const settled = Math.hypot(x - way * p.aim[0], y - way * p.aim[1], d - way * p.aim[2]) < 1e-4;
     p.crease = settled ? p.aim : [x / size, y / size, d / size];
-    if (p.t <= 0 && p.goal === 0) {
+    const over = p.stays && p.t >= 1 && settled;
+    if (p.stays) carried(over ? 1 : (p.folds + eased(p.t)) / (p.folds + 1));
+    if (over || (p.t <= 0 && p.goal === 0)) {
       paper = next;
       next = null;
-      engine.set_folding([], [], 0);
+      if (paper) send(paper); else engine.set_folding([], [], 0, 0, 0, 0);
       return { paper: true, busy: busy || paper !== null };
     }
-    engine.set_folding(p.crease, p.toward, eased(p.t));
+    // Where layers would tear, the paper stays along the crease it could be folded at.
+    if (!send(p) && p.folds) { p.crease = from; send(p); }
     return { paper: true, busy: busy || !settled || p.then || p.t !== p.goal };
   }
 
   // --- The folds to choose from ---
   const ACCENT = '#8fd8ff';
+  /** What is seen of a fold stands over the paper as it lies. */
+  $: high = (kept?.high ?? 0) + .01;
   const runOf = (flat: ArrayLike<number>, z = .01) => Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[2 * i], y: flat[2 * i + 1], z }));
   function lines(): SpaceItem[] {
     const ink = toneOfKind('envelope') ?? ACCENT, line = (runs: { x: number; y: number; z: number }[][], opacity: number, dashed = false, color = ink): SpaceItem => ({ color, opacity, dashed, kind: { type: 'polyline', data: { runs } } });
@@ -405,9 +453,9 @@
   const chords = (f: Swept): number[][] => { const n = f.creases.length / 4, there = f.goal ? Math.ceil(n * f.light) : n; return Array.from({ length: there }, (_, i) => [...f.creases.subarray(4 * i, 4 * i + 4)]); };
   function waitingLines(): SpaceItem[] {
     if (usable.length < 2) return [];
-    return usable.flatMap(({ ends }, i) => (ends ? [{ color: ACCENT, opacity: .35 + .65 * (light[i] ?? 0), dashed: true, kind: { type: 'polyline' as const, data: { runs: [[{ x: ends[0], y: ends[1], z: .01 }, { x: ends[2], y: ends[3], z: .01 }]] } } }] : []));
+    return usable.flatMap(({ ends }, i) => (ends ? [{ color: ACCENT, opacity: .35 + .65 * (light[i] ?? 0), dashed: true, kind: { type: 'polyline' as const, data: { runs: [runOf(ends, high)] } } }] : []));
   }
-  $: if (usable) waiting = lines();
+  $: if (usable && high) waiting = lines();
 
   export function draw(context: CanvasRenderingContext2D, screen: (at: Vec2) => Vec2, accent: string, plain: boolean): void {
     context.save();
@@ -482,13 +530,20 @@
   }
 </script>
 
-{#if active && conditions.length}
+{#if active}
   <div class="finish-chip fold-bar glass" role="group" aria-label="What the fold has to do" style:bottom={foot} transition:glide={{ y: 0, duration: 200 }}>
     {#each conditions as condition, i (JSON.stringify(condition))}
       <button class="fold-chip" aria-label="Remove: {words(condition, snapshot)}" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => remove(i)}><span>{words(condition, snapshot)}</span><i aria-hidden="true">×</i></button>
     {/each}
     {#if said}<b class="fold-said" transition:unfold={{ gap: 6, duration: 220 }}>{said}</b>{/if}
-    {#if conditions.length === 1 && conditions[0].type === 'onto' && !whole(conditions[0])}<button class="fold-all" data-tip="All the folds that do this, and the curve they touch" transition:unfold={{ gap: 6, duration: 220 }} onclick={trace}>Trace</button>{/if}
-    {#if usable.length > 1}<button class="fold-all" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => { take(usable); kick(); }}>Take all</button>{/if}
+    {#if conditions.length === 1 && conditions[0].type === 'onto' && !whole(conditions[0]) && flat}<button class="fold-all" data-tip="All the folds that do this, and the curve they touch" transition:unfold={{ gap: 6, duration: 220 }} onclick={trace}>Trace</button>{/if}
+    {#if usable.length > 1 && !how.way}<button class="fold-all" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => { take(usable); kick(); }}>Take all</button>{/if}
+    <button class="fold-chip fold-keep" class:on={how.way > 0} aria-pressed={how.way > 0} data-tip="The paper stays folded, and the next fold goes through its layers" onclick={() => { how.way = how.way ? 0 : side; }}><span>Keep folded</span></button>
+    {#if how.way}
+      <button class="fold-chip fold-keep" aria-label="The part that turns goes {side === 2 ? 'over' : 'under'} the rest" data-tip={side === 2 ? 'A valley: what turns goes over the rest' : 'A mountain: what turns goes under the rest'} transition:unfold={{ gap: 6, duration: 220 }} onclick={() => { how.way = side = side === 2 ? 1 : 2; }}>
+        <svg class="way-line" viewBox="0 0 30 8" aria-hidden="true"><line x1="2" y1="4" x2="28" y2="4" stroke={wayColor(side)} stroke-dasharray={WAY_DASH[side] === 'dashed' ? '6 4' : '7 3.500 .1 3.500'} /></svg><span>{side === 2 ? 'Over' : 'Under'}</span>
+      </button>
+      {#if kept && kept.deep > 1}<button class="fold-chip fold-keep" data-tip="How many layers are folded, counted from the side they turn to" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => { how.layers = (how.layers + 1) % kept!.deep; }}><span>{how.layers ? `${how.layers} layer${how.layers > 1 ? 's' : ''}` : 'All layers'}</span></button>{/if}
+    {/if}
   </div>
 {/if}

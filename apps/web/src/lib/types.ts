@@ -135,8 +135,10 @@ export interface FunctionObject { id: number; label?: string; hidden?: boolean; 
 export type SumRule = 'left' | 'right' | 'middle' | 'lower' | 'upper' | 'trapezoid' | 'point';
 /** The region between a graph and the axis Ox, or the graph of `other`, with its integral, its area or a sum. */
 export interface GraphAreaObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'graph_area'; data: { function: number; other?: number; from: string; to: string; area?: boolean; sum?: { rule: SumRule; parts: string; at?: string }; refs?: [string, number][] } }; }
-/** What only a sheet of paper has: its corners, sides, middle and rim, and the creases it is folded along. */
-export interface PaperObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'paper_corner' | 'paper_edge'; data: { index: number } } | { type: 'paper_middle' | 'paper_rim'; data?: undefined } | { type: 'fold'; data: { conditions: FoldCondition[]; index: number } }; }
+/** What only a sheet of paper has: its corners, sides, middle and rim, the creases it is folded along, a cell of creases that is repeated and a cut. */
+export interface PaperObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'paper_corner' | 'paper_edge'; data: { index: number } } | { type: 'paper_middle' | 'paper_rim'; data?: undefined } | { type: 'fold'; data: { conditions: FoldCondition[]; index: number; /** On folded paper, or when the paper stays folded. */ folded?: { on?: number[]; layer: number; keep?: unknown } } } | { type: 'fold_layer'; data: { fold: number; layer: number } } | { type: 'repeat'; data: { corners: [number, number, number]; /** 0 for as many as the paper takes. */ columns: number; rows: number } } | { type: 'cut'; data: { from: number; to: number; on?: number[]; other: boolean } }; }
+/** Paper that is kept folded: its folds, the crease and the way of the last one, how many layers lie on each other and how high, and `[id, x, y, ...]` for where the points are. */
+export interface KeptPaper { folds: number[]; crease: Crease; way: 1 | 2; layers: number; deep: number; high: number; points: number[] }
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 /** A part of a line that is folded for good, between the lines `from` and `to` that cross it (`null` for its end). */
@@ -192,7 +194,7 @@ const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'tex
 /** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
 export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
 
-const STRAIGHT_KINDS = new Set(['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'null_line', 'paper_edge', 'fold']);
+const STRAIGHT_KINDS = new Set(['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'null_line', 'paper_edge', 'fold', 'fold_layer']);
 /** A line, a segment or a ray, on whose middle marks can stand (`is_straight` in the engine), and an angle, which has marks of its own. */
 export const isStraight = (object: GeometryObject): boolean => STRAIGHT_KINDS.has(object.kind.type);
 export const isAngle = (object: GeometryObject): boolean => object.kind.type === 'angle' || object.kind.type === 'line_angle';
@@ -214,7 +216,7 @@ export type FlowKind = 'turn' | 'spiral' | 'stretch';
 /** The domain of a Hilbert geometry; `polygon` is one shaped by hand. */
 export type DomainKind = 'triangle' | 'square' | 'hexagon' | 'disk' | 'polygon';
 
-export type PolyhedronKind = 'box' | 'tetrahedron' | 'octahedron';
+export type PolyhedronKind = 'box' | 'prism' | 'pyramid' | 'tetrahedron' | 'octahedron' | 'dodecahedron' | 'icosahedron' | 'cuboctahedron' | 'truncated_octahedron';
 
 export type PaperKind = 'square' | 'rectangle' | 'triangle' | 'right_triangle' | 'pentagon' | 'hexagon' | 'octagon' | 'circle' | 'drawn';
 export type PaperColours = 'blue' | 'red' | 'green' | 'gold' | 'violet' | 'white';
@@ -272,10 +274,10 @@ export type Tool =
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
-  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'lands' | 'mark' | 'vertex_check'
+  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'lands' | 'mark' | 'vertex_check' | 'repeat' | 'cut'
   | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
-  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'pyramid' | 'prism' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
+  | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'tetrahedron' | 'octahedron' | 'dodecahedron' | 'icosahedron' | 'cuboctahedron' | 'truncated_octahedron' | 'pyramid' | 'prism' | 'hull' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
 
 /** What an import produced and what it could not represent. */
 export interface ImportReport {
@@ -384,6 +386,8 @@ export interface PnmEngine {
   add_solid(kindJson: string): number;
   add_dandelin(plane: number, cone: number): number;
   add_solid_point(x: number, y: number, z: number): number;
+  /** A pyramid on these corners, or a prism, as high as they are far apart: its apex, or the first corner of its top, and the solid. */
+  raise_solid(base: Uint32Array | number[], prism: boolean): Uint32Array;
   move_solid_point(id: number, x: number, y: number, z: number): void;
   add_solid_point_on(object: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): number;
   slide_solid_point(id: number, ex: number, ey: number, ez: number, dx: number, dy: number, dz: number): void;
@@ -391,6 +395,8 @@ export interface PnmEngine {
   duplicate_solids(ids: Uint32Array, dx: number, dy: number, dz: number): Uint32Array;
   delete_solid(id: number): Uint32Array;
   set_solid_hidden(id: number, hidden: boolean): void;
+  /** Opens a solid with flat faces to its net, from 0, the solid, to 1. */
+  set_solid_unfold(id: number, share: number): void;
   set_solid_label(id: number, label: string): void;
   show_solid_names(ids: Uint32Array, shown: boolean): void;
   move_solid_name(id: number, offset: Float64Array): void;
@@ -493,6 +499,7 @@ export interface PnmEngine {
   set_layer_state(layer: number, hidden: boolean, locked: boolean): void;
   duplicate(ids: Uint32Array, dx: number, dy: number): Uint32Array;
   export_geogebra(): string;
+  export_fold(): string;
   set_hidden(id: number, hidden: boolean): void;
   set_style(ids: number[] | Uint32Array, styleJson: string): void;
   set_label(id: number, label?: string): void;
@@ -529,6 +536,7 @@ export interface PnmEngine {
   remove_constraint(index: number): void;
   solve_constraints(): string;
   import_geogebra(xml: string, fileName?: string): string;
+  import_fold(text: string, fileName?: string): string;
   parents_of(id: number): Uint32Array;
   children_of(id: number): Uint32Array;
   descendants_of(id: number): Uint32Array;
@@ -590,6 +598,10 @@ export interface PnmEngine {
   set_box_size(length: number, width: number, height: number): void;
   /** Folds the solid of the 3D view, from its net (0) to closed (1); it belongs to the view. */
   set_fold(fold: number): void;
+  /** Shows a curved plane on its way from its flat picture (0) to the surface in space (1). */
+  set_rise(rise: number): void;
+  /** How the flat picture lies in space at the start of that way: `[units of the plane in one of space, 1 when it stands upright, x, y of the place in the middle]`, or empty. */
+  flat_in_space(): Float64Array;
   /** The net of the solid; nothing in another geometry. */
   polyhedron_net(): PolyhedronNet | undefined;
   /** The place on the net nearest `(x, y)`, and how far `(x, y)` is from the net; empty in another geometry. */
@@ -605,7 +617,7 @@ export interface PnmEngine {
   /** The place of the sheet nearest `(x, y)`; empty in another geometry. */
   paper_place(x: number, y: number): Float64Array;
   /** The JSON of `{ axiom, folds }`: every fold that does what the conditions say, and the axiom that they are, if one. */
-  fold_choices(conditions: FoldCondition[]): string;
+  fold_choices(conditions: FoldCondition[], places: ArrayLike<number>): string;
   /** The JSON of `FoldReasons`: what shows why the folds that do what the conditions say are where they are, and where a crease touches it. */
   fold_reasons(conditions: FoldCondition[], crease: ArrayLike<number>): string;
   /** The creases of the families whose envelopes are shown: `id, n` and then `n` creases `ax, ay, bx, by`, and so on. */
@@ -613,12 +625,29 @@ export interface PnmEngine {
   /** Folds a point onto a line or a circle near `(x, y)` and lets that place run along it: makes the moving point, its crease and the envelope, in this order. */
   add_fold_trace(point: number, target: number, x: number, y: number): number;
   /** The crease that takes the place `(px, py)` as near to `(x, y)` as the condition given before allows; empty when there is none. */
-  fold_toward(before: FoldCondition | null, px: number, py: number, x: number, y: number): Float64Array;
+  fold_toward(before: FoldCondition | null, px: number, py: number, x: number, y: number, places: ArrayLike<number>): Float64Array;
   /** The crease `[nx, ny, d]` of a fold in the document; empty while there is none. */
   crease(id: number): Float64Array;
-  add_fold(conditions: FoldCondition[], index: number): number;
-  /** Shows the sheet folded, `share` of the way, with the side of the place `toward` turning (empty for the smaller one); an empty crease opens it. */
-  set_folding(crease: ArrayLike<number>, toward: ArrayLike<number>, share: number): boolean;
+  /** Makes a crease, and the same one in the other layers of folded paper. With a `way` (1 beneath the rest, 2 over it) the paper stays folded, `layers` of it or all (0). `places` are `[id, x, y, ...]`, where each line of the conditions was pointed at. */
+  add_fold(conditions: FoldCondition[], index: number, places: ArrayLike<number>, toward: ArrayLike<number>, way: number, layers: number): Uint32Array;
+  /** Repeats what is folded in the parallelogram with these corners, the first beside the two others, over the paper. */
+  add_repeat(at: number, along: number, up: number): number;
+  /** How many columns and rows a repeated cell has, 0 for as many as the paper takes; one drag of a slider (see `begin_action`) is one undo step. */
+  set_repeat(id: number, columns: number, rows: number): void;
+  /** The corners of the cell that an object repeats, `[x, y, ...]`; empty while it has none. */
+  repeated_cell(id: number): Float64Array;
+  /** Cuts the paper as it lies through all its layers, from one place to another (`[ax, ay, bx, by]`), each at a point or getting one, and takes the smaller part away. */
+  add_cut(ends: ArrayLike<number>, from?: number, to?: number): number;
+  /** Keeps what a cut took away, and takes the rest away. */
+  turn_cut(id: number): void;
+  /** What such a cut would take away: `[ax, ay, bx, by, n, x, y, ..., n, ...]`, from where to where it goes and the outline of each part with `n` numbers; empty when it misses the paper. */
+  cut_off(ax: number, ay: number, bx: number, by: number): Float64Array;
+  /** The JSON of `KeptPaper`, or `null`. */
+  kept_paper(): string;
+  /** The place of the paper as it lies kept folded that a ray in space meets, or with `table` that of the plane it lies on. */
+  kept_under(ray: ArrayLike<number>, table: boolean): Float64Array;
+  /** Shows the sheet folded, `share` of the way, with the side of the place `toward` turning (empty for the smaller one); an empty crease opens it. `folds` is how many of the kept folds lie under it. False where the paper would tear: it stays as it was. */
+  set_folding(crease: ArrayLike<number>, toward: ArrayLike<number>, share: number, way: number, layers: number, folds: number): boolean;
   /** The sheet as it is folded now, seen from above (see `readFolded`). */
   folded_view(): Float64Array;
   /** Folds everything that is marked `share` of the way; whether anything is. */

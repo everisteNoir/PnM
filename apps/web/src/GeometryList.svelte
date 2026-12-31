@@ -15,13 +15,11 @@
 
   /** The one the document is in, if it is not in one of the nine planes. */
   export let current: EntryId | null;
-  /** In space only the geometries that can be shown there or come from it: those of Riemann. */
-  export let inSpace: boolean;
   export let choose: (next: EntryId) => void;
 
   let list: HTMLDivElement;
   let open = new Set(readOpen());
-  $: folders = FOLDERS.filter((folder) => !inSpace || folder.id === 'riemann').map((folder) => ({
+  $: folders = FOLDERS.map((folder) => ({
     ...folder,
     // Its lines and triangles are much like the hyperbolic ones, so the saddle is offered only to a drawing that is on it already.
     parts: folder.parts.map((part) => ({ ...part, rows: part.rows.filter((row) => row.id !== 'saddle' || current === 'saddle') })),
@@ -36,6 +34,19 @@
     // One that is open for the geometry in use alone is not kept so.
     const kept = readOpen().filter((other) => other !== id);
     try { window.localStorage.setItem(KEY, JSON.stringify(open.has(id) ? [...kept, id] : kept)); } catch { /* Storage may be unavailable. */ }
+  }
+
+  /** Brings the rows of a folder into sight as it opens: all of them, or as many as fit below its head. */
+  function follow(event: Event): void {
+    const rows = event.currentTarget as HTMLElement, top = rows.offsetTop - (rows.previousElementSibling as HTMLElement).offsetHeight;
+    let opening = true;
+    rows.addEventListener('introend', () => (opening = false), { once: true });
+    const step = () => {
+      if (!rows.isConnected || !open.has(rows.id.slice(4))) return;
+      list.scrollTop = Math.max(list.scrollTop, Math.min(top, rows.offsetTop + rows.offsetHeight - list.clientHeight));
+      if (opening) requestAnimationFrame(step);
+    };
+    step();
   }
 
   /** The light on the row in use goes to the one that is chosen, while the list closes. */
@@ -71,7 +82,7 @@
   {#each folders as folder, f (folder.id)}
     <button class="geo-head" aria-expanded={open.has(folder.id)} aria-controls="geo-{folder.id}" onclick={() => toggle(folder.id)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.500 7.500 6 4 9.500" /></svg><b>{folder.name}</b><small>{folder.says}</small></button>
     {#if open.has(folder.id)}
-      <div id="geo-{folder.id}" class="geo-rows" transition:slide={{ duration: 280 }}>
+      <div id="geo-{folder.id}" class="geo-rows" transition:slide={{ duration: 280 }} onintrostart={follow}>
         {#each folder.parts as part, p (part.name)}
           {#if folder.parts.length > 1}<p class="geo-part">{part.name}</p>{/if}
           {#each part.rows as row, i (row.id)}

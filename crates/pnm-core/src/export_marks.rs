@@ -3,7 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use crate::export::{Scene, ScenePath, SceneText};
+use crate::export::{pdf_writable, Scene, ScenePath, SceneText};
 use crate::geometry::GeometryFamily;
 use crate::marks::angle_mark;
 use crate::measure::Quantity;
@@ -14,6 +14,10 @@ use crate::{Construction, ObjectId, ObjectKind, Style, Vec2};
 const WIDTH_PX: f64 = 1200.0;
 const ANGLE_RADIUS_PX: f64 = 34.0;
 const ANGLE_LABEL_PX: f64 = 58.0;
+/// How far from a corner what is said of it begins.
+const CORNER_LABEL_PX: f64 = 14.0;
+/// The least room between it and the creases beside it.
+const CREASE_GAP_PX: f64 = 4.0;
 const ARROW_PX: f64 = 10.0;
 /// How far below a dimension line its number is centred.
 const BELOW_PX: f64 = 15.0;
@@ -26,6 +30,8 @@ const NAME_PX: f64 = 16.0;
 /// How thick the marks of a line are at most.
 const MARK_PX: f64 = 1.8;
 const LETTER_PX: f64 = 9.0;
+/// The same in the PDF, whose letters are the largest beside its figure.
+const PDF_LETTER_PX: f64 = 12.0;
 /// Positions this far out are points at infinity of the projective chart: nothing is written there.
 const FAR: f64 = 1.0e7;
 
@@ -36,7 +42,6 @@ pub(crate) fn with_texts(
     mut min: Vec2,
     mut max: Vec2,
 ) -> (Vec2, Vec2) {
-    const LETTER: f64 = 12.0;
     let live = construction.live_texts();
     let texts: Vec<(Vec2, f64, f64)> = construction
         .text_positions()
@@ -54,7 +59,7 @@ pub(crate) fn with_texts(
             };
             let wide = plain.lines().map(|l| l.chars().count()).max()?;
             let (w, h) = (
-                2.0 * TEXT_INSET_PX + LETTER * wide as f64,
+                2.0 * TEXT_INSET_PX + PDF_LETTER_PX * wide as f64,
                 TEXT_LINE_PX * (plain.lines().count() + 1) as f64,
             );
             Some((at, (w / WIDTH_PX).min(0.5), (h / WIDTH_PX).min(0.5)))
@@ -303,7 +308,8 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             continue;
         }
         let Some(dimension) = measured.dimension else {
-            scene.texts.push(SceneText {
+            let text_scale = object.style.as_ref().map_or(1.0, Style::text_scale);
+            let mut text = SceneText {
                 of: None,
                 tex: None,
                 name: false,
@@ -327,8 +333,34 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                         }
                     )
                 },
-                scale: object.style.as_ref().map_or(1.0, Style::text_scale),
-            });
+                scale: text_scale,
+            };
+            // What is said of a corner stands beside it, in its widest angle.
+            if let ObjectKind::Measure {
+                quantity: Quantity::Corner,
+                targets,
+            } = &object.kind
+            {
+                let fan = targets.first().and_then(|id| construction.fan_at(*id));
+                let (half, middle) =
+                    (fan.and_then(|fan| fan.roomiest())).unwrap_or((PI, -FRAC_PI_2));
+                // As large as it is in the PDF, where the Greek letters are spelt out.
+                let letters = pdf_writable(&text.text, None).chars().count() as f64;
+                let wide = 0.5 * text_scale * PDF_LETTER_PX * letters;
+                let tall = 0.5 * text_scale * PDF_LETTER_PX / LETTER_PX * TEXT_LINE_PX;
+                // How far the box of the words goes from its middle towards a direction.
+                let towards = |angle: f64| angle.cos().abs() * wide + angle.sin().abs() * tall;
+                let mut reach = CORNER_LABEL_PX + towards(middle);
+                if half < FRAC_PI_2 {
+                    // Clear of the creases on both sides.
+                    for side in [middle - half - FRAC_PI_2, middle + half + FRAC_PI_2] {
+                        reach = reach.max((CREASE_GAP_PX + towards(side)) / half.sin());
+                    }
+                }
+                text.position = measured.anchor
+                    + Vec2::new(middle.cos(), middle.sin()) * (reach / pixels_per_unit);
+            }
+            scene.texts.push(text);
             continue;
         };
         let style = thin(&object.style, 0.6);
@@ -431,6 +463,47 @@ fn complex(value: Vec2) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_said_of_a_corner_stands_beside_it_and_can_be_written() {
+        let mut c = Construction::new_origami();
+        let middle = c.add_point(Vec2::ZERO).unwrap();
+        for end in [
+            Vec2::new(2.0, 0.0),
+            Vec2::new(0.0, 2.0),
+            Vec2::new(-2.0, 0.0),
+        ] {
+            let end = c.add_point(end).unwrap();
+            c.add_segment(middle, end).unwrap();
+        }
+        c.add_measure(Quantity::Corner, vec![middle]).unwrap();
+        let scene = build_scene(&c).unwrap();
+        let said = scene
+            .texts
+            .iter()
+            .find(|t| t.text.starts_with('α'))
+            .unwrap();
+        // The widest angle is the lower half.
+        assert!(said.position.x.abs() < 1e-9 && said.position.y < 0.0);
+        // In a narrower one it stands farther out, clear of the creases.
+        let near = said.position.length();
+        for end in [Vec2::new(1.5, -2.0), Vec2::new(-1.5, -2.0)] {
+            let end = c.add_point(end).unwrap();
+            c.add_segment(middle, end).unwrap();
+        }
+        let scene = build_scene(&c).unwrap();
+        let said = scene
+            .texts
+            .iter()
+            .find(|t| t.text.starts_with('α'))
+            .unwrap();
+        assert!(said.position.length() > 1.2 * near, "{:?}", said.position);
+        let options = crate::export::ExportOptions::default();
+        let tikz = crate::export::to_tikz(&c, &options).unwrap();
+        assert!(tikz.contains("$\\alpha$$_1$+$\\alpha$$_3$"), "{tikz}");
+        let pdf = crate::export::to_pdf(&c, &options).unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains("alpha1+alpha3"));
+    }
 
     #[test]
     fn a_picture_has_room_for_its_texts() {

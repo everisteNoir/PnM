@@ -1622,7 +1622,7 @@ const DIMENSION_OFFSET: f64 = 0.18;
 /// The coefficients of `X², Y², W²` in the quadric of the plane, `k1 k2 X² + k1 Y² + W² = 1`, and which of the
 /// three is shown upright: the one whose sign is not that of the other two (the axis of a hyperboloid), or
 /// the one that is zero (that of a cylinder); `W` when all three agree.
-fn quadric_axes(plane: Signature) -> ([f64; 3], usize) {
+pub(crate) fn quadric_axes(plane: Signature) -> ([f64; 3], usize) {
     let c = [plane.k1 * plane.k2, plane.k1, 1.0];
     let sign = |x: f64| {
         if x > 0.0 {
@@ -1998,7 +1998,7 @@ impl Solution {
 
 impl Construction {
     /// The plane whose quadric the 3D view shows: that of a Cayley–Klein document, or the one spacetime is.
-    fn quadric_plane(&self) -> Option<Signature> {
+    pub(crate) fn quadric_plane(&self) -> Option<Signature> {
         if self.is_minkowski() {
             Signature::new(0.0, -1.0)
         } else {

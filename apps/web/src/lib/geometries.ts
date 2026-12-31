@@ -366,8 +366,14 @@ export const OUTLINES: { id: string; name: string }[] = [
 /** The solids whose surface can be the plane, and what is said of each. */
 export const SOLIDS: { kind: PolyhedronKind; name: string; says: string }[] = [
   { kind: 'box', name: 'Box', says: 'A box: at each of its eight corners a quarter of the full turn is missing' },
+  { kind: 'prism', name: 'Prism', says: 'A prism of two triangles and three squares: at each of its six corners a third of the full turn is missing' },
+  { kind: 'pyramid', name: 'Pyramid', says: 'A pyramid of a square and four triangles: a third of the full turn is missing at its apex, and 150° at each corner of its base' },
   { kind: 'tetrahedron', name: 'Tetrahedron', says: 'The regular tetrahedron: at each corner half of the full turn is missing, and a line never crosses itself' },
   { kind: 'octahedron', name: 'Octahedron', says: 'The regular octahedron: at each of its six corners a third of the full turn is missing' },
+  { kind: 'dodecahedron', name: 'Dodecahedron', says: 'The regular dodecahedron: at each of its twenty corners a tenth of the full turn is missing, and a line can leave a corner and come back to it past no other' },
+  { kind: 'icosahedron', name: 'Icosahedron', says: 'The regular icosahedron: at each of its twelve corners a sixth of the full turn is missing' },
+  { kind: 'cuboctahedron', name: 'Cuboctahedron', says: 'A cube with its corners cut off as far as the middles of its edges: at each of the twelve corners a sixth of the full turn is missing' },
+  { kind: 'truncated_octahedron', name: 'Truncated octahedron', says: 'An octahedron without its tips, with which space can be filled: at each of its 24 corners a twelfth of the full turn is missing' },
 ];
 /** The primes a finite plane can have. */
 export const PRIMES = [3, 5, 7, 11, 13, 17, 19, 23];
@@ -401,7 +407,7 @@ export const traitsOf = (id: string | undefined, place?: PlaceKind | null): Trai
  */
 /** The room of solids belongs to the flat space, and to the hyperbolic one, which the dock looks after itself. */
 const ROOM = [
-  'plane', 'perp_plane', 'parallel_plane', 'tangent_line', 'cube', 'prism', 'pyramid', 'cylinder', 'solid_cone', 'frustum', 'revolution',
+  'plane', 'perp_plane', 'parallel_plane', 'tangent_line', 'cube', 'tetrahedron', 'octahedron', 'dodecahedron', 'icosahedron', 'cuboctahedron', 'truncated_octahedron', 'prism', 'pyramid', 'hull', 'cylinder', 'solid_cone', 'frustum', 'revolution',
   'cone', 'tilted_plane', 'dandelin', 'measure_volume',
 ];
 /** A formula is written in the coordinates of the flat plane, and so is a family of lines swept by one. */
@@ -494,7 +500,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
   measure_quadrance: ['finite'],
-  fold: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'],
+  fold: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'], repeat: ['origami'], cut: ['origami'],
 };
 /** Whether a tool is one the Euclidean plane does not have. */
 export const isExtra = (tool: string): boolean => tool in ONLY_IN;

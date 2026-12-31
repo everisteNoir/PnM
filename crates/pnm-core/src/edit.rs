@@ -30,13 +30,25 @@ impl ObjectKind {
             | Self::PaperEdge { .. }
             | Self::PaperMiddle
             | Self::PaperRim => {}
-            Self::Fold { conditions, .. } => {
+            Self::Fold {
+                conditions, folded, ..
+            } => {
+                if let Some(folded) = folded {
+                    folded.on.iter_mut().for_each(|id| *id = new(*id));
+                    folded.pieces.iter_mut().for_each(|p| p.0 = new(p.0));
+                }
                 for condition in conditions {
                     condition
                         .objects_mut()
                         .into_iter()
                         .for_each(|id| *id = new(*id));
                 }
+            }
+            Self::FoldLayer { fold, .. } => *fold = new(*fold),
+            Self::Repeat { corners, .. } => corners.iter_mut().for_each(|id| *id = new(*id)),
+            Self::Cut { from, to, on, .. } => {
+                (*from, *to) = (new(*from), new(*to));
+                on.iter_mut().for_each(|id| *id = new(*id));
             }
             Self::Completion { point, creases, .. } => {
                 *point = new(*point);

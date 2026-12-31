@@ -73,6 +73,9 @@ export function objectTitle(object: GeometryObject): string {
     case 'paper_middle': return 'Middle of the paper';
     case 'paper_rim': return 'Rim of the paper';
     case 'fold': return `Fold ${object.id}`;
+    case 'fold_layer': return `Crease ${object.id}`;
+    case 'repeat': return `Repeated cell ${object.id}`;
+    case 'cut': return `Cut ${object.id}`;
     case 'hole': return `${strings ? 'Cosmic string' : 'Black hole'} ${object.id}`;
     case 'beam': return `Light fan ${object.id}`;
     case 'infinity': return 'The point at infinity';
@@ -113,7 +116,9 @@ export function objectSymbol(object: GeometryObject): string {
     case 'segment': case 'paper_edge': return '⎯';
     case 'paper_corner': return '⌞';
     case 'paper_middle': return '◦';
-    case 'fold': return '┄';
+    case 'fold': case 'fold_layer': return '┄';
+    case 'repeat': return '⊞';
+    case 'cut': return '✂';
     case 'ray': return '↗';
     case 'perpendicular': return '⊥';
     case 'parallel': return '∥';
@@ -196,6 +201,9 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
     case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
     case 'paper_corner': case 'paper_edge': case 'paper_middle': case 'paper_rim': return 'Part of the sheet';
+    case 'fold_layer': return `Fold #${object.kind.data.fold} in another layer`;
+    case 'repeat': return `The creases between ${object.kind.data.corners.map((id) => `P${id}`).join(' ')}, over and over`;
+    case 'cut': return `Through P${object.kind.data.from} and P${object.kind.data.to}${object.kind.data.on?.length ? ` · ${object.kind.data.on.length === 1 ? '1 fold' : `${object.kind.data.on.length} folds`} deep` : ''}`;
     case 'fold': return object.kind.data.conditions.map((c) => (c.type === 'through' ? `through #${c.point}` : c.type === 'onto' ? `#${c.point} onto #${c.target}` : c.type === 'align' ? `#${c.line} onto #${c.target}` : `#${c.line} onto itself`)).join(' · ');
     case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
     case 'hole': return `At P${object.kind.data.center} · ${strings ? `${degreesOf(object.kind.data.mass)} missing` : `mass ${+object.kind.data.mass.toFixed(3)}`}`;

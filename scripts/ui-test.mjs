@@ -342,6 +342,17 @@ const sheet = async (page) => {
     },
   };
 };
+/** The parts of the paper as they are seen from above: how large each is, and whether its back is up. */
+const faces = (page) => page.evaluate(`(() => { const all = eng.folded_view(), out = []; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0) { const ring = [...all.slice(i + 6, i + 4 + all[i + 3])]; let area = 0; for (let k = 0; k < ring.length; k += 2) { const n = (k + 2) % ring.length; area += (ring[k] * ring[n + 1] - ring[n] * ring[k + 1]) / 2; } out.push({ area: Math.abs(area), back: all[i + 2] === 1 }); } return out; })()`);
+/** Folds a sheet to a quarter, the corner C staying where it is, and leaves it so. */
+const quarter = async (page, paper) => {
+  await page.press('.fold-bar button', 'Keep folded');
+  for (const [from, to, count] of [[[-4, -4], [-4, 4], 1], [[-4, 4], [4, 4], 2]]) {
+    await paper.fold(1, () => paper.drag(from, to));
+    await page.until(`JSON.parse(eng.kept_paper())?.folds.length === ${count} && document.querySelector('.paper-fold b')?.textContent === '1.00'`, `the paper to stay folded ${count} times`);
+    await still(page);
+  }
+};
 /** Types a formula and enters it. */
 const plotted = async (page, text) => {
   if (!await page.evaluate(`!!document.querySelector('input[aria-label="Function formula"]')`)) await pick(page, 'Point, line or slider');
@@ -2711,6 +2722,124 @@ const TESTS = [
     await page.press('.paper-fold button', 'folded');
     await page.until(`!!document.querySelector('.fold-note.wrong')`, 'the paper that does not fold flat');
   })],
+  ['keeps the paper folded, folds all its layers, and opens it fold by fold', (page) => watched(page, async () => {
+    const paper = await sheet(page), count = async () => (await faces(page)).map(({ area }) => +area.toFixed(6)).join();
+    await quarter(page, paper);
+    expect(await count() === '16,16,16,16', `the quarter has the layers ${await count()}`);
+    // The second fold went through two layers: over it is a valley in one, and a mountain in the other.
+    const ways = () => page.evaluate(`(() => { const all = eng.folded_parts(), long = [0, 0, 0]; for (let i = 0; i < all.length;) { const way = all[i + 1], end = i + 3 + all[i + 2]; for (i += 3; i < end; i += 4) long[way] += Math.hypot(all[i + 2] - all[i], all[i + 3] - all[i + 1]); } return long.map((l) => +l.toFixed(6)).join(); })()`);
+    expect(await ways() === '0,4,12', `not folded, mountains, valleys: ${await ways()}`);
+    await page.key('z', 'ctrl');
+    await page.until(`JSON.parse(eng.kept_paper())?.folds.length === 1`, 'the second fold to be undone');
+    await still(page);
+    expect(await count() === '32,32', `after undoing: ${await count()}`);
+    await page.key('y', 'ctrl');
+    await still(page);
+    expect(await count() === '16,16,16,16', `after doing it again: ${await count()}`);
+    // Half open the first fold is there and the second one is not.
+    const [x, y] = await page.evaluate(`(() => { const b = [...document.querySelectorAll('.paper-fold input[type="range"]')].at(-1).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+    await page.click(x, y);
+    await page.until(`document.querySelector('.paper-fold b').textContent === '0.50'`, 'the slider in the middle');
+    await still(page);
+    const seen = (await faces(page)).reduce((sum, { area }) => sum + area, 0);
+    expect(Math.abs(seen - 64) < 1e-6, `the paper has shrunk to ${seen}`);
+    await page.press('.paper-fold button', 'flat');
+    await still(page);
+    // Only the topmost layer is folded with "1 layer".
+    await page.press('.paper-fold button', 'folded');
+    await still(page);
+    await page.press('.fold-bar button', 'All layers');
+    await paper.fold(1, () => paper.drag([4, 4], [2, 2]));
+    await still(page);
+    const parts = (await faces(page)).map(({ area }) => area).sort((a, b) => a - b);
+    expect(parts.length === 5 && Math.abs(parts[0] - 2) < .1 && Math.abs(parts[0] + parts[1] - 16) < 1e-6, `one layer was to be folded: ${parts}`);
+  })],
+  ['repeats a cell of creases over the paper, as often as it is asked to', (page) => watched(page, async () => {
+    const paper = await sheet(page), { fold, tap } = paper;
+    await fold(1, () => paper.drag([-4, -4], [-4, 4]));
+    await page.key('n');
+    await tap(2, 0);
+    await still(page);
+    for (const text of ['(0, -1)', '(1, -1)', '(0, 1)']) await plotted(page, text);
+    await page.evaluate('document.activeElement.blur()');
+    await page.key('w');
+    for (const place of [[0, -1], [1, -1], [0, 1]]) await tap(...place);
+    // Creases at the heights -2, 0 and 2, and those on the edge of the paper fold nothing.
+    const heights = () => page.evaluate(`(() => { const all = eng.folded_parts(), out = new Set(); for (let i = 0; i < all.length;) { const end = i + 3 + all[i + 2]; for (i += 3; i < end; i += 4) out.add(+all[i + 1].toFixed(1)); } return [...out].filter((y) => Math.abs(y) < 3.9).sort((a, b) => a - b).join(); })()`);
+    expect(await heights() === '-2,0,2', `creases at ${await heights()}`);
+    await page.press('.paper-fold button', 'folded');
+    await still(page);
+    expect((await faces(page)).length === 4, `${(await faces(page)).length} faces`);
+    await page.press('.paper-fold button', 'flat');
+    await still(page);
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`document.querySelector('.corner-card')?.textContent.includes('Rows')`, 'the card of the cell');
+    const rows = (n) => page.evaluate(`(() => { const s = document.querySelectorAll('.corner-card input[type="range"]')[1]; s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); for (const v of [2, ${n}]) { s.value = v; s.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+    await rows(1);
+    expect(await heights() === '0', `one row: ${await heights()}`);
+    // The whole drag is one step.
+    await page.key('z', 'ctrl');
+    expect(await heights() === '-2,0,2', `undone: ${await heights()}`);
+  })],
+  ['cuts the folded paper once, and opens it with a hole of four sides', (page) => watched(page, async () => {
+    const paper = await sheet(page), whole = async () => (await faces(page)).reduce((sum, { area }) => sum + area, 0);
+    await quarter(page, paper);
+    await page.key('b');
+    expect((await faces(page)).length === 4, 'the scissors have opened the paper');
+    await paper.drag([-.5, 3], [3, -.5]);
+    await page.until(`eng.snapshot().objects.some((o) => o.kind.type === 'cut')`, 'the cut');
+    await still(page);
+    expect(Math.abs(await whole() - 51.5) < .4, `${await whole()} of the paper is left`);
+    await page.press('.paper-fold button', 'flat');
+    await still(page);
+    const gone = () => page.evaluate(`[[.3, .3], [-1, .8], [2, 2], [-3, -1]].map(([x, y]) => eng.paper_beneath(x, y).length).join()`);
+    expect(Math.abs(await whole() - 51.5) < .4 && await gone() === '0,0,2,2', `open it has ${await whole()}, and at four places ${await gone()}`);
+    await page.key('z', 'ctrl');
+    await still(page);
+    expect(await page.evaluate(`!eng.snapshot().objects.some((o) => o.kind.type === 'cut') && eng.paper_beneath(.3, .3).length === 2`), 'the cut and its points are one step');
+  })],
+  ['opens the examples of folding, turns the neck of a crane up, and takes it through a .fold file', (page) => watched(page, async () => {
+    const example = async (title, view) => {
+      await start(page);
+      await page.press('button[aria-label="Menu"]');
+      await page.press('[role="menuitem"]', 'Examples');
+      await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
+      await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)})).scrollIntoView({ block: 'center' })`);
+      await page.press('[role="menuitem"]', title);
+      await page.until(`!!document.querySelector('.papers') && !!document.querySelector('button[aria-label="Switch to ${view === '2D' ? '3D' : '2D'}"]')`, `${title} in ${view}`);
+    };
+    for (const [title, folds] of [['Three folds that solve a cubic', 3], ['An angle cut in three', 1], ['Thirds from one fold', 1]]) {
+      await example(title, '2D');
+      expect(await page.evaluate(`eng.snapshot().objects.filter((o) => o.kind.type === 'fold' && eng.crease(o.id).length).length`) === folds, `${title} has not ${folds} creases`);
+    }
+    const said = await page.evaluate(`JSON.stringify(eng.live_texts())`);
+    expect(said.includes('0.6667'), `Haga's thirds: ${said}`);
+    for (const [title, view, faces] of [['Folded flat round a point', '2D', 4], ['Miura-ori', '3D', 72], ['Crane', '3D', 52]]) {
+      await example(title, view);
+      const [state, count] = await page.evaluate(`(() => { const all = eng.two_colours(); let n = 0; for (let i = 0; i < all.length; i += 2 + all[i + 1]) n++; return [eng.pattern_state()[0], n]; })()`);
+      expect(state === 1 && count === faces, `${title}: flat ${state}, ${count} faces`);
+    }
+    // While it folds in space nothing the graphics card has drawn is copied back onto the canvas, which some browsers are slow at.
+    await page.evaluate(`(() => { window.copied = 0; const draw = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (of, ...rest) { if (this.canvas.classList.contains('space3d') && of.width === this.canvas.width && of.height === this.canvas.height) copied++; return draw.call(this, of, ...rest); }; })()`);
+    await page.press('.paper-fold button', 'folded');
+    await page.until(`document.querySelector('.paper-fold input').value === '1'`, 'the crane to be folded');
+    await page.evaluate(`new Promise((done) => { let n = 0; const next = () => (++n < 60 ? requestAnimationFrame(next) : done()); next(); })`);
+    expect(await page.evaluate('copied') === 0, `${await page.evaluate('copied')} copies of a layer while the crane folds`);
+    // The crane folded all but a little: its head and its tail are up beside the wings, not down at the tips of its legs.
+    const span = (share) => page.evaluate(`(() => { eng.set_folded(${share}); const all = eng.folded_view(), at = {}; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 2) at[all[i + 1]] = [all[i + 4], all[i + 5]]; return Math.hypot(at[2][0] - at[4][0], at[2][1] - at[4][1]); })()`);
+    const [nearly, shut] = [await span(.99), await span(1)];
+    expect(shut > 3 && Math.abs(nearly - shut) < .3, `head and tail are ${nearly} apart just before the end, and ${shut} at it`);
+    await page.evaluate('eng.set_folded(0)');
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (/json/.test(blob.type)) void blob.text().then((text) => saved.push(text)); return make(blob); }; })()`);
+    await page.press('button[aria-label="Menu"]');
+    await page.press('[role="menuitem"]', 'Export crease pattern');
+    await page.until('saved.length === 1', 'the .fold file');
+    const file = JSON.parse(await page.evaluate('saved[0]')), ways = (way) => file.edges_assignment.filter((a) => a === way).length;
+    expect(file.frame_classes[0] === 'creasePattern' && ways('M') + ways('V') === 89 && file.faces_vertices.length === 52, `the file has ${ways('M')} mountains, ${ways('V')} valleys and ${file.faces_vertices.length} faces`);
+    await page.evaluate(`(() => { const data = new DataTransfer(); data.items.add(new File([saved[0]], 'bird.fold')); document.querySelector('.canvas-wrap, main').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); })()`);
+    await page.until(`document.querySelector('.report')?.textContent.includes('FOLD import')`, 'the report of the import');
+    expect(await page.evaluate(`document.querySelector('.file-name').textContent.trim() === 'bird' && eng.pattern_state()[0] === 1 && eng.snapshot().geometry.paper.kind === 'square'`), 'the crane is not what it was');
+  })],
   ['folds the paper in a presentation', (page) => watched(page, async () => {
     const paper = await sheet(page), { fold, tap } = paper;
     await fold(1, () => paper.drag([-4, -4], [4, -4]));
@@ -2969,6 +3098,8 @@ const TESTS = [
     await sleep(1200);
     await page.drag([640, 330], [720, 400]);
     await page.until(`(JSON.parse(localStorage.getItem('pnm-autosave')).geometry.motion?.ball?.[0] ?? 1) < .999`, 'the ball to turn');
+    // The drawing may have been kept while the ball was still turning.
+    await page.until(`(async () => { const kept = () => localStorage.getItem('pnm-autosave'), was = kept(); await new Promise((done) => setTimeout(done, 600)); return was === kept(); })()`, 'the ball to be kept as it lies');
     expect(JSON.stringify(await page.objects()) === before, 'turning the ball changed the figure itself');
     const turned = await ball();
     // Beside the ball the view goes round it instead.
@@ -3388,8 +3519,13 @@ const TESTS = [
       window.refuse = true;
       HTMLCanvasElement.prototype.getContext = function (kind, options) {
         if (kind !== 'webgl2') return real.call(this, kind, options);
-        return window.refuse ? null : (window.layer = real.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false }));
+        const made = window.refuse ? null : real.call(this, kind, { ...options, failIfMajorPerformanceCaveat: false });
+        if (made) layers.push(made);
+        return made;
       };
+      // The view of space gets layers of its own ready, which are not on the page before it is.
+      window.layers = [];
+      Object.defineProperty(window, 'layer', { get: () => layers.findLast((l) => l.canvas.isConnected) });
     }` });
     try {
       for (const theme of ['space', 'manim']) {
@@ -3415,7 +3551,7 @@ const TESTS = [
         };
         await near('drawn by WebGL');
         await page.evaluate(`{ window.first = window.layer; window.layer.getExtension('WEBGL_lose_context').loseContext(); }`);
-        await page.until('window.layer !== window.first', 'a new layer');
+        await page.until('window.layer && window.layer !== window.first', 'a new layer');
         await sleep(200);
         await near('after the layer was lost');
       }
@@ -4313,10 +4449,11 @@ const TESTS = [
     // Back on the flat plane all are there again.
     smooth(await during(async () => { await page.press('.bend-marks button', 'flat'); await bent(page); }), 0, 'the bar at the bottom');
     expect(await axes(), 'the axes did not come back');
-    // The geometry is chosen in the plane only.
-    smooth(await during(async () => { await page.press('button[aria-label="Switch to 3D"]'); await page.until(`!document.querySelector('.curv-toggle')`, 'the geometry button to go'); }), 1, 'the bar at the top');
+    // The geometry can be chosen from every view.
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!document.querySelector('button[aria-label="Switch to 2D"]')`, 'the 3D view');
+    expect(await page.evaluate(`!!document.querySelector('.curv-toggle')`), 'the geometry button is not there in 3D');
     await page.press('button[aria-label="Switch to 2D"]');
-    await page.until(`!!document.querySelector('.curv-toggle')`, 'the geometry button');
   }],
   ['keeps the grid on the screen and the figure in its place while one model turns into another', async (page) => {
     await start(page);
@@ -4437,7 +4574,7 @@ const TESTS = [
       return found;
     })()`));
     const flat = await families();
-    expect(flat.Solids?.[0] === 'Cube' && flat.Solids.some((name) => name.startsWith('Sphere')) && !flat.Solids.some((name) => name.includes('lane')), `the solids are ${flat.Solids}`);
+    expect(flat.Polyhedra?.[0] === 'Cube' && flat.Polyhedra.length === 10 && flat['Round solids']?.some((name) => name.startsWith('Sphere')), `the solids are ${flat.Polyhedra} and ${flat['Round solids']}`);
     expect(flat.Planes?.length === 5 && flat.Planes.every((name) => name.includes('lane')), `the planes are ${flat.Planes}`);
     expect(!flat.Circle.some((name) => name.startsWith('Sphere')) && flat['Cone and its sections']?.length === 3, JSON.stringify(flat));
     await page.press('button[aria-label="Switch to 2D"]');
@@ -4450,7 +4587,7 @@ const TESTS = [
     await page.press(cube);
     await page.until(`document.querySelector('button.view-toggle')?.textContent === '3D space' && document.querySelector('${cube}')?.getAttribute('aria-pressed') === 'true'`, 'the space with the cube in hand');
     const ball = await families();
-    expect(ball.Planes?.length === 4 && ball.Solids?.length === 4 && !ball['Cone and its sections'], JSON.stringify(ball));
+    expect(ball.Planes?.length === 4 && ball.Polyhedra?.length === 2 && ball['Round solids']?.length === 2 && !ball['Cone and its sections'], JSON.stringify(ball));
     for (const [x, y] of [[600, 440], [690, 440], [650, 380]]) await page.click(x, y);
     await page.until(`(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').solids ?? []).at(-1)?.kind.type === 'cube'`, 'a cube of hyperbolic space');
     // The ball is glass: it is lighter inside than the sky beside it, on both sides of the middle.
@@ -5282,9 +5419,11 @@ const TESTS = [
       const real = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (kind, options) {
         const context = real.call(this, kind, kind === 'webgl2' ? { ...options, failIfMajorPerformanceCaveat: false } : options);
-        if (kind === 'webgl2' && context) window.layer = this;
+        if (kind === 'webgl2' && context) layers.push(this);
         return context;
       };
+      window.layers = [];
+      Object.defineProperty(window, 'layer', { get: () => layers.findLast((canvas) => canvas.isConnected) });
     }` });
     try {
       const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
@@ -5423,8 +5562,13 @@ const TESTS = [
     await page.until(`((g) => g.surface?.kind === 'wormhole')(${geometry})`, 'the wormhole in space');
     expect(await page.evaluate(`document.querySelector('button.mode-toggle').textContent.includes('3D')`), 'the choice left the 3D view');
     await list();
-    expect((await folders()) === all.split(' | ')[0], `in space the list is ${await folders()}`);
-    await page.key('Escape');
+    await openFolders(page);
+    expect((await folders()) === all, `in space the list is ${await folders()}`);
+    // One that is no surface of Riemann's is taken on in the plane: the figure is laid flat first.
+    await page.evaluate(`document.querySelector('[data-geometry="hexagonal"]').scrollIntoView({ block: 'center' })`);
+    await page.press('[data-geometry="hexagonal"]');
+    await page.until(`((g) => g.${leads.hexagonal})(${geometry})`, 'the hexagonal plane chosen from space');
+    expect(!(await page.evaluate(`!!document.querySelector('.mode-3d')`)), 'the hexagonal plane is not shown flat');
   }],
   ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
     // Shown as on a desktop, where the system's bars take room.
@@ -5636,6 +5780,117 @@ const TESTS = [
       expect(light > 5000, `${what}: the drawing is empty (${light})`);
       expect(off < .1, `${what}: ${(off * 100).toFixed(1)}% of the light is another`);
     });
+  }],
+  ['tilts the plane into space and back without a jump, also when it is called back halfway', async (page) => {
+    await start(page);
+    /** What each frame of a change of view has: how much there is of either picture, and where two places of the flat one lie. */
+    const watch = () => page.evaluate(`(() => {
+      const flat = document.querySelector('.figure'), deep = document.querySelector('.figure3d'), seen = window.seen = [];
+      const at = (m, x, y) => { const p = m.transformPoint(new DOMPoint(x, y)); return [p.x / p.w, p.y / p.w]; };
+      const look = () => {
+        if (window.seen !== seen) return;
+        if (flat.style.transform) { const m = new DOMMatrix(flat.style.transform); seen.push({ flat: flat.style.opacity ** 2, deep: deep.style.opacity ** 2, at: [...at(m, innerWidth / 2, innerHeight / 2), ...at(m, innerWidth / 2 + 120, innerHeight / 2)] }); }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    })()`);
+    const passed = async (what) => {
+      await page.until(`window.seen.length > 8 && !document.querySelector('.figure').style.transform`, `${what} to arrive`);
+      const seen = await page.evaluate('(() => { const seen = window.seen; window.seen = null; return seen; })()');
+      const step = (of) => Math.max(...seen.map((f, i) => (i ? of(f, seen[i - 1]) : 0)));
+      expect(seen.every((f) => Math.abs(f.flat + f.deep - 1) < .01), `${what}: the pictures do not take over from each other`);
+      // A slow frame carries it on by 48 ms at most, which is .3 of the shortest fade.
+      expect(step((a, b) => Math.abs(a.flat - b.flat)) < .35, `${what}: a picture comes or goes at once`);
+      expect(step((a, b) => Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) + Math.hypot(a.at[2] - b.at[2], a.at[3] - b.at[3])) < 160, `${what}: the plane jumps`);
+      // Where the flat view is left or reached, the picture lies as it does there.
+      const end = seen.map((f) => Math.hypot(f.at[0] - innerWidth / 2, f.at[1] - innerHeight / 2) + Math.hypot(f.at[2] - innerWidth / 2 - 120, f.at[3] - innerHeight / 2));
+      expect(end[0] < 40 || end.at(-1) < 40, `${what}: it is ${end[0].toFixed()} and ${end.at(-1).toFixed()} pixels off at its ends`);
+    };
+    const { innerWidth, innerHeight } = await page.evaluate('({ innerWidth, innerHeight })');
+    for (const name of ['the Euclidean plane', 'hyperbolic', 'positive', 'Torus', 'Polyhedra', 'Pottery']) {
+      if (/^[hp]/.test(name)) { await page.press('.bend-marks button', name); await bent(page); }
+      else if (name[0] !== 't') { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await bent(page); }
+      for (const to of ['3D', '2D']) {
+        await watch();
+        await page.press(`button[aria-label="Switch to ${to}"]`);
+        await passed(`${name} on its way to ${to}`);
+      }
+    }
+    // Called back on its way, it turns round where it is.
+    await watch();
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until('window.seen.length > 4', 'the way into space');
+    await page.press('button[aria-label="Switch to 2D"]');
+    await passed('called back');
+    expect(await page.evaluate(`document.querySelector('button.mode-toggle').textContent.includes('2D')`), 'it did not come back to the plane');
+    // A touch on the plane ends the way at once, and the tool works where it is put.
+    await page.key('p');
+    const before = await page.evaluate(`(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').objects ?? []).length`);
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!document.querySelector('.figure').style.transform`, 'the 3D view');
+    await page.press('button[aria-label="Switch to 2D"]');
+    await page.key('p');
+    await page.click(620, 330);
+    await page.until(`(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').objects ?? []).length > ${before}`, 'a point put on the plane while it comes back');
+    expect(!(await page.evaluate(`document.querySelector('.figure').style.transform`)), 'the plane still lies aslant');
+  }],
+  ['raises a pyramid from its base, and opens a tetrahedron to its net', async (page) => {
+    await start(page);
+    const solids = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? '{}').solids ?? [])`, bar = (text) => `[...document.querySelectorAll('.finish-chip.in-space button')].some((b) => b.textContent === '${text}')`;
+    /** Takes a tool of space by its name, from the family it is in. */
+    const take = async (family, name) => {
+      await page.evaluate(`(async () => {
+        for (const group of document.querySelectorAll('.tool-group.multi')) {
+          const button = group.querySelector('.dock-button');
+          button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          while (!group.querySelector('.flyout')) await new Promise(requestAnimationFrame);
+          if (group.querySelector('.flyout').getAttribute('aria-label') === '${family}') { [...group.querySelectorAll('.flyout-item')].find((e) => e.querySelector('span').textContent.startsWith('${name}')).click(); return; }
+          button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        }
+        throw new Error('no family ${family}');
+      })()`);
+    };
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!document.querySelector('.dock-button[aria-label="Cube"]') && !document.querySelector('.figure').style.transform`, 'the solids of space');
+    // The base ends at its first corner, and the top stands over its middle.
+    await take('Polyhedra', 'Pyramid');
+    for (const [x, y] of [[560, 430], [720, 430], [650, 520], [560, 430]]) await page.click(x, y);
+    await page.until(bar('Raise it'), 'the base to be closed');
+    await page.press('.finish-chip.in-space button', 'Raise it');
+    await page.until(`${solids}.some((o) => o.kind.type === 'pyramid')`, 'the pyramid');
+    await page.key('Escape');
+    await page.key('z', 'ctrl');
+    await page.until(`!${solids}.some((o) => o.kind.type === 'pyramid')`, 'the pyramid to be taken back');
+    await take('Polyhedra', 'Tetrahedron');
+    // An edge, and the side its base lies on.
+    for (const [x, y] of [[560, 470], [700, 470], [640, 560]]) await page.click(x, y);
+    await page.until(`${solids}.some((o) => o.kind.type === 'regular' && o.kind.data.shape === 'tetrahedron')`, 'the tetrahedron');
+    await page.key('Escape');
+    await still3d(page);
+    // Chosen, it can be opened: its faces turn to the net and stay there, and one step takes that back.
+    await page.press('button[aria-label="Select"], .dock-button[aria-label^="Select"]');
+    await page.click(590, 500);
+    await page.until(`!!document.querySelector('.unfold-bar')`, 'the slider of the net');
+    const opened = `${solids}.find((o) => o.kind.type === 'regular')?.unfold ?? 0`;
+    await page.press('.unfold-bar .bend-marks button', 'net');
+    await page.until(`${opened} === 1`, 'the tetrahedron to lie open');
+    await page.key('z', 'ctrl');
+    await page.until(`${opened} === 0`, 'the tetrahedron to be closed again');
+  }],
+  ['gives the points a line is made of in a finite plane another colour than those that were placed', async (page) => {
+    await start(page);
+    await choose(page, 'Finite');
+    await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
+    await bent(page);
+    await page.key('l');
+    await page.click(560, 330);
+    await page.click(700, 420);
+    await page.untilDraft((list) => list.some((o) => o.kind.type === 'line'), 'a line of the finite plane');
+    const colours = () => page.evaluate(`Object.fromEntries([...document.querySelectorAll('.object-dot')].map((dot) => [dot.closest('.object-row').querySelector('.object-label').textContent, getComputedStyle(dot).color]))`);
+    if (!(await page.evaluate(`!!document.querySelector('.object-dot')`))) await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`document.querySelectorAll('.object-dot').length >= 3`, 'the list of objects');
+    const seen = await colours(), kinds = new Set(Object.values(seen));
+    expect(kinds.size === 2, `the colours are ${JSON.stringify(seen)}`);
   }],
 ];
 

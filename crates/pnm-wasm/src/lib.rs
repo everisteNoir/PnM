@@ -9,6 +9,7 @@ use pnm_core::pattern::FoldWay;
 use pnm_core::places::Drawn;
 use pnm_core::simulate::{Laid, Simulation};
 use pnm_core::space::{Item, ItemKind, Space};
+use pnm_core::stack::Keep;
 use pnm_core::symmetry::{Deck, SymmetryConfig};
 use pnm_core::{
     Construction, GeometryError, History, ObjectId, ObjectKind, Ruling, StraightGeometry, Vec2,
@@ -45,10 +46,14 @@ pub struct PnmEngine {
     unit: f64,
     /// How far the wormhole of the 3D view is twisted, from the catenoid (0) to the helicoid (1).
     twist: f64,
+    /// How far a curved plane has risen from its flat picture, 0, to the surface in space, 1.
+    rise: f64,
     /// How far the solid of the 3D view is folded, from its net (0) to closed (1).
     fold: f64,
     /// How the sheet of paper is folded while it is shown so.
     folding: Option<Folding>,
+    /// The same on folded paper, or when the paper is to stay folded.
+    turning: Option<Laid>,
     /// How far everything that is marked on the sheet is folded, and what was worked out for it.
     folded: f64,
     /// Whether the faces between the creases are told apart, for their two colours.
@@ -101,8 +106,10 @@ impl PnmEngine {
             round: Vec::new(),
             unit: 1.0,
             twist: 0.0,
+            rise: 1.0,
             fold: 1.0,
             folding: None,
+            turning: None,
             folded: 0.0,
             faces: false,
             simulation: RefCell::new(None),
@@ -126,7 +133,7 @@ impl PnmEngine {
     pub fn load_json(&mut self, source: &str) -> Result<(), JsValue> {
         let loaded = Construction::from_json(source).map_err(js_error)?;
         self.construction = loaded.opened().map_err(js_error)?;
-        self.folding = None;
+        (self.folding, self.turning) = (None, None);
         self.folded = 0.0;
         self.history.clear();
         self.solid_undo.clear();
@@ -438,7 +445,7 @@ impl PnmEngine {
             }
         };
         self.construction = fresh.opened().map_err(js_error)?;
-        self.folding = None;
+        (self.folding, self.turning) = (None, None);
         self.folded = 0.0;
         self.history.clear();
         self.solid_undo.clear();
@@ -720,8 +727,8 @@ impl PnmEngine {
     }
 
     /// Takes the plane to the surface of a solid, drawn as its net: `"box"` with its length, width and height (or none, for
-    /// the usual ones), `"tetrahedron"` or `"octahedron"`; also from one solid to another. Reports what stands in the way as
-    /// [`Self::switch_plane`] does.
+    /// the usual ones), or a solid with equal edges such as `"tetrahedron"` or `"truncated_octahedron"`; also from one solid to
+    /// another. Reports what stands in the way as [`Self::switch_plane`] does.
     pub fn enter_polyhedron(
         &mut self,
         kind: &str,
@@ -732,6 +739,12 @@ impl PnmEngine {
             "box" => PolyhedronKind::Box,
             "tetrahedron" => PolyhedronKind::Tetrahedron,
             "octahedron" => PolyhedronKind::Octahedron,
+            "dodecahedron" => PolyhedronKind::Dodecahedron,
+            "icosahedron" => PolyhedronKind::Icosahedron,
+            "cuboctahedron" => PolyhedronKind::Cuboctahedron,
+            "truncated_octahedron" => PolyhedronKind::TruncatedOctahedron,
+            "pyramid" => PolyhedronKind::Pyramid,
+            "prism" => PolyhedronKind::Prism,
             _ => return Err(JsValue::from_str("unknown polyhedron")),
         });
         if !size.is_empty() {
@@ -809,7 +822,7 @@ impl PnmEngine {
             }
         }
         self.end_turn();
-        self.folding = None;
+        (self.folding, self.turning) = (None, None);
         let solids = self.construction.solids.clone();
         let report = self
             .history
@@ -826,7 +839,7 @@ impl PnmEngine {
     /// with some of them changed; one drag is one undo step.
     pub fn set_paper(&mut self, paper: JsValue) -> Result<(), JsValue> {
         let paper = serde_wasm_bindgen::from_value(paper).map_err(js_error)?;
-        self.folding = None;
+        (self.folding, self.turning) = (None, None);
         self.history
             .set_paper(&mut self.construction, paper)
             .map_err(js_error)
@@ -847,11 +860,14 @@ impl PnmEngine {
     /// Every fold that does what the conditions say, as the JSON of `{ axiom, folds }`: the number of the Huzita–Justin axiom, if they
     /// are one, and each crease with its number, its normal and offset, whether it goes across the paper and whether what is
     /// brought somewhere lands on the paper.
-    pub fn fold_choices(&self, conditions: JsValue) -> Result<String, JsValue> {
+    ///
+    /// On paper that is kept folded, `places` says where each line of the conditions was pointed at, `[id, x, y, ...]`.
+    pub fn fold_choices(&self, conditions: JsValue, places: &[f64]) -> Result<String, JsValue> {
         let conditions = fold_conditions(conditions)?;
+        let (on, pieces) = self.fold_on(places);
         let choices = self
             .construction
-            .fold_choices(&conditions)
+            .fold_choices_on(&conditions, &on, &pieces)
             .map_err(js_error)?;
         let folds: Vec<_> = choices
             .iter()
@@ -923,12 +939,15 @@ impl PnmEngine {
         py: f64,
         x: f64,
         y: f64,
+        places: &[f64],
     ) -> Result<Vec<f64>, JsValue> {
         let before: Option<FoldCondition> =
             serde_wasm_bindgen::from_value(before).map_err(js_error)?;
-        let crease =
-            self.construction
-                .fold_toward(before.as_ref(), Vec2::new(px, py), Vec2::new(x, y));
+        let (on, pieces) = self.fold_on(places);
+        let (from, to) = (Vec2::new(px, py), Vec2::new(x, y));
+        let crease = self
+            .construction
+            .fold_toward(before.as_ref(), from, to, &on, &pieces);
         Ok(crease.map_or_else(Vec::new, |c| vec![c.normal.x, c.normal.y, c.offset]))
     }
 
@@ -939,36 +958,184 @@ impl PnmEngine {
             .map_or_else(Vec::new, |c| vec![c.normal.x, c.normal.y, c.offset])
     }
 
-    /// Makes the crease with the number `index` among those [`Self::fold_choices`] gives.
-    pub fn add_fold(&mut self, conditions: JsValue, index: u8) -> Result<u32, JsValue> {
+    /// Makes the crease with the number `index` among those [`Self::fold_choices`] gives. Returns it, and then the same
+    /// crease in other layers of folded paper. With a `way` the paper stays folded, the part that `toward` is on (`[x, y]`, or
+    /// empty for the smaller one) having gone beneath the rest (1) or over it (2), `layers` of it or all (0).
+    pub fn add_fold(
+        &mut self,
+        conditions: JsValue,
+        index: u8,
+        places: &[f64],
+        toward: &[f64],
+        way: u8,
+        layers: u8,
+    ) -> Result<Vec<u32>, JsValue> {
         let conditions = fold_conditions(conditions)?;
-        self.create(|c| c.add_fold(conditions, index))
+        let (on, pieces) = self.fold_on(places);
+        let keep = keep_of(way, layers);
+        if on.is_empty() && keep.is_none() {
+            return Ok(vec![self.create(|c| c.add_fold(conditions, index))?]);
+        }
+        let toward = place_of(toward);
+        let made = self
+            .history
+            .record_folded(&mut self.construction, |c| {
+                c.add_folded(conditions, index, on, pieces, keep, toward)
+            })
+            .map_err(js_error)?;
+        Ok(made.into_iter().map(|id| id.0).collect())
     }
 
-    /// Shows the sheet folded about the crease `[nx, ny, d]`, `share` of the way over, with the side of the place `toward`
-    /// (`[x, y]`, or empty for the smaller side) turning; no crease opens it again. It belongs to the view and not to the
-    /// document. Returns whether the crease goes across the paper.
-    pub fn set_folding(&mut self, crease: &[f64], toward: &[f64], share: f64) -> bool {
-        self.folding = match *crease {
-            [x, y, offset] => {
-                let normal = Vec2::new(x, y);
-                let toward = match *toward {
-                    [x, y] => Some(Vec2::new(x, y)),
-                    _ => None,
-                };
-                self.construction
-                    .folding(Crease { normal, offset }, toward, share)
-            }
-            _ => None,
+    /// Repeats what is folded in the parallelogram with these corners, the first beside the two others, over the paper.
+    pub fn add_repeat(&mut self, at: u32, along: u32, up: u32) -> Result<u32, JsValue> {
+        self.create(|c| c.add_repeat([at, along, up].map(oid)))
+    }
+
+    /// How many columns and rows a repeated cell has, 0 for as many as the paper takes.
+    pub fn set_repeat(&mut self, id: u32, columns: u16, rows: u16) -> Result<(), JsValue> {
+        self.history
+            .record_slid(&mut self.construction, oid(id), |c| {
+                c.set_repeat(oid(id), columns, rows)
+            })
+            .map_err(js_error)
+    }
+
+    /// The corners of the cell that an object repeats, as `[x, y, ...]`; empty while it has none.
+    pub fn repeated_cell(&self, id: u32) -> Vec<f64> {
+        let cell = self.construction.repeated_cell(oid(id));
+        cell.map_or_else(Vec::new, |corners| flat(&corners))
+    }
+
+    /// Cuts the paper as it lies, through all its layers, along the line through two places `[ax, ay, bx, by]`, and takes the
+    /// smaller part away. Each place is that of a point, or gets one.
+    pub fn add_cut(
+        &mut self,
+        ends: &[f64],
+        from: Option<u32>,
+        to: Option<u32>,
+    ) -> Result<u32, JsValue> {
+        let &[ax, ay, bx, by] = ends else {
+            return Err(JsValue::from_str("a cut has two ends"));
         };
-        self.folding.is_some()
+        let on = self.fold_on(&[]).0;
+        let ends = [
+            (from.map(oid), Vec2::new(ax, ay)),
+            (to.map(oid), Vec2::new(bx, by)),
+        ];
+        self.history
+            .record_many(&mut self.construction, |c| c.cut_between(ends, on))
+            .map(|id| id.0)
+            .map_err(js_error)
+    }
+
+    /// Keeps what a cut took away, and takes the rest away.
+    pub fn turn_cut(&mut self, id: u32) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| c.turn_cut(oid(id)))
+            .map_err(js_error)
+    }
+
+    /// What a cut through two places of the paper as it lies would take away: `[ax, ay, bx, by, n, x, y, ..., n, ...]`, from
+    /// where to where it goes over the paper, and the outline of each part with `n` numbers; empty when it misses the paper.
+    pub fn cut_off(&self, ax: f64, ay: f64, bx: f64, by: f64) -> Vec<f64> {
+        let on = self.fold_on(&[]).0;
+        let (a, b) = (Vec2::new(ax, ay), Vec2::new(bx, by));
+        let Some(off) = self.construction.cut_off(&on, a, b) else {
+            return Vec::new();
+        };
+        let mut out = flat(&off.ends);
+        for ring in &off.rings {
+            out.push(2.0 * ring.len() as f64);
+            out.extend(flat(ring));
+        }
+        out
+    }
+
+    /// The paper that is kept folded, as the JSON of `{ folds, crease, way, layers, deep, high, points }`: its folds with the oldest
+    /// first, how the last one was made, how many layers lie on each other and how high, and `[id, x, y, ...]`, where the
+    /// points have come to. `null` when it is not, or when something else on it is folded.
+    pub fn kept_paper(&self) -> String {
+        let kept = self.construction.kept_paper().map(|kept| {
+            let Crease { normal, offset } = kept.last;
+            let points = kept.points.iter();
+            serde_json::json!({
+                "folds": kept.folds.iter().map(|id| id.0).collect::<Vec<_>>(),
+                "crease": [normal.x, normal.y, offset],
+                "way": way_number(Some(kept.keep.way)),
+                "layers": kept.keep.layers.unwrap_or(0),
+                "deep": kept.deep,
+                "high": kept.high,
+                "points": points.flat_map(|(id, p)| [f64::from(id.0), p.x, p.y]).collect::<Vec<_>>(),
+            })
+        });
+        serde_json::json!(kept).to_string()
+    }
+
+    /// The place under a ray in space on the paper as it lies kept folded: what of it is met first, or with `table` the plane it
+    /// lies on, also beside it.
+    pub fn kept_under(&self, ray: &[f64], table: bool) -> Vec<f64> {
+        let [ox, oy, oz, dx, dy, dz] = *ray else {
+            return Vec::new();
+        };
+        let origin = pnm_core::space::Vec3::new(ox, oy, oz);
+        let direction = pnm_core::space::Vec3::new(dx, dy, dz);
+        let on = (self.rested().filter(|_| !table)).and_then(|laid| {
+            let place = laid.met(origin, direction)?;
+            laid.carried(place)
+        });
+        on.or_else(|| Construction::table_under(origin, direction))
+            .map_or_else(Vec::new, |p| vec![p.x, p.y])
+    }
+
+    /// Shows the sheet folded along a crease `[nx, ny, d]` of the paper as it lies, `share` of the way round; an empty crease opens it.
+    /// The part that `toward` is on turns, or the smaller one when it is empty. `way` and `layers` say how it stays folded, as in
+    /// [`Self::add_fold`], and `folds` how many of the kept folds lie under this one. Returns whether the paper can go
+    /// there; where it would tear it stays as it was shown last.
+    pub fn set_folding(
+        &mut self,
+        crease: &[f64],
+        toward: &[f64],
+        share: f64,
+        way: u8,
+        layers: u8,
+        folds: usize,
+    ) -> bool {
+        let [x, y, offset] = *crease else {
+            (self.folding, self.turning) = (None, None);
+            return false;
+        };
+        let crease = Crease {
+            normal: Vec2::new(x, y),
+            offset,
+        };
+        let (toward, keep) = (place_of(toward), keep_of(way, layers));
+        if folds == 0 && keep.is_none() && !self.construction.is_cut() {
+            self.turning = None;
+            self.folding = self.construction.folding(crease, toward, share);
+            return self.folding.is_some();
+        }
+        let on = if folds > 0 {
+            self.construction.kept()
+        } else {
+            Vec::new()
+        };
+        let turned = on.get(..folds).and_then(|on| {
+            let crease = self.construction.turning(on, crease, toward)?;
+            let next = (crease, keep.unwrap_or(Keep::THROUGH), share);
+            self.construction.stacked(on, 1.0, Some(next))
+        });
+        let goes = turned.is_some();
+        if goes {
+            (self.folding, self.turning) = (None, turned);
+        }
+        goes
     }
 
     /// Folds everything that is marked on the sheet `share` of the way, 0 to 1. It belongs to the view and not to the document.
     /// Returns whether anything is marked.
     pub fn set_folded(&mut self, share: f64) -> bool {
         self.folded = share.clamp(0.0, 1.0);
-        self.construction.pattern().is_some()
+        self.construction.is_folded()
     }
 
     /// Works out a little of how the paper folds ahead of time; whether there is more to do.
@@ -1099,7 +1266,8 @@ impl PnmEngine {
     /// The place of the sheet seen at `(x, y)` while it is folded; empty beside it. Flat, it is the place itself.
     pub fn paper_beneath(&self, x: f64, y: f64) -> Vec<f64> {
         let p = Vec2::new(x, y);
-        match self.laid().filter(|laid| laid.share > 0.0) {
+        let cut = self.construction.is_cut();
+        match self.rested().filter(|laid| cut || laid.share > 0.0) {
             None => vec![x, y],
             Some(laid) => laid.beneath(p).map_or_else(Vec::new, |p| vec![p.x, p.y]),
         }
@@ -1156,12 +1324,44 @@ impl PnmEngine {
         out
     }
 
+    /// The kept folds that the next one is made on, when the paper lies folded, and for each place `[id, x, y, ...]` of a line on it
+    /// the layer in which that line is meant.
+    fn fold_on(&self, places: &[f64]) -> (Vec<ObjectId>, Vec<(ObjectId, u32)>) {
+        if self.folded < 1.0 {
+            return (Vec::new(), Vec::new());
+        }
+        let on = self.construction.kept();
+        let pieces = places.as_chunks::<3>().0.iter().filter_map(|p| {
+            let line = oid(p[0] as u32);
+            let layer = (self.construction).piece_at(&on, line, Vec2::new(p[1], p[2]))?;
+            Some((line, layer))
+        });
+        let pieces = if on.is_empty() {
+            Vec::new()
+        } else {
+            pieces.collect()
+        };
+        (on, pieces)
+    }
+
     /// The sheet with everything that is marked folded, as far as [`Self::set_folded`] says; `None` when it lies flat and its
     /// faces need not be told apart, or while a single fold is tried.
     fn laid(&self) -> Option<Laid> {
-        let lies = self.folded <= 0.0 && !self.faces;
-        if lies || self.folding.is_some() || !self.construction.is_origami() {
+        if self.turning.is_some() {
+            return self.turning.clone();
+        }
+        self.rested().filter(|_| self.folding.is_none())
+    }
+
+    /// The same but for a single fold that is tried on it.
+    fn rested(&self) -> Option<Laid> {
+        let whole = !self.faces && !self.construction.is_cut();
+        if self.folded <= 0.0 && whole || !self.construction.is_origami() {
             return None;
+        }
+        let kept = self.construction.kept();
+        if self.folded > 0.0 && !kept.is_empty() {
+            return self.construction.stacked(&kept, self.folded, None);
         }
         self.construction
             .folded_all(&mut self.simulation.borrow_mut(), self.folded, self.faces)
@@ -1330,6 +1530,36 @@ impl PnmEngine {
         self.twist = twist.clamp(0.0, 1.0);
     }
 
+    /// Shows a curved plane on its way from its flat picture (0) to the surface in space (1), for the change between the two
+    /// views. It belongs to the view and not to the document.
+    pub fn set_rise(&mut self, rise: f64) {
+        self.rise = rise.clamp(0.0, 1.0);
+    }
+
+    /// How the flat picture lies in space when the surface has not risen yet: how many units of the plane one of space is, 1
+    /// when it stands upright, else 0, and `x, y` of the place in the middle; empty for a plane that does not rise (see
+    /// `Construction::flat_in_space`).
+    pub fn flat_in_space(&self) -> Vec<f64> {
+        self.construction
+            .flat_in_space()
+            .map_or_else(Vec::new, |(unit, upright, middle)| {
+                // The quadric keeps the unit it was opened in.
+                let unit = if self.construction.on_quadric() {
+                    self.unit
+                } else {
+                    unit
+                };
+                vec![unit, f64::from(u8::from(upright)), middle.x, middle.y]
+            })
+    }
+
+    fn pose(&self) -> pnm_core::Pose {
+        pnm_core::Pose {
+            twist: self.twist,
+            rise: self.rise,
+        }
+    }
+
     /// The curvature over a view, `rows` of `columns` from the lower left corner, from -1 to 1 (see
     /// `Construction::riemann_tint`).
     pub fn riemann_tint(&self, view: &[f64], columns: usize, rows: usize) -> Vec<f64> {
@@ -1396,15 +1626,15 @@ impl PnmEngine {
             .map_or_else(Vec::new, |p| vec![p.x, p.y])
     }
 
-    /// `[kind, size, twist, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none.
+    /// `[kind, size, twist, rise, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none.
     pub fn surface_state(&self) -> Vec<f64> {
-        self.construction.curved_surface_state(self.twist)
+        self.construction.curved_surface_state(self.pose())
     }
 
     /// The curved surface of the 3D view as places in rows, to fill it with colour (see
     /// `Construction::curved_surface_mesh`).
     pub fn surface_mesh(&self) -> Vec<f64> {
-        self.construction.curved_surface_mesh(self.twist)
+        self.construction.curved_surface_mesh(self.pose())
     }
 
     /// Gives black holes another mass; one drag of the slider is one undo step.
@@ -2344,12 +2574,17 @@ impl PnmEngine {
         file_name: Option<String>,
     ) -> Result<String, JsValue> {
         let imported = pnm_import::geogebra::import(xml, file_name.as_deref()).map_err(js_error)?;
-        let report = serde_json::to_string(&imported.report).map_err(js_error)?;
-        self.construction = imported.construction;
-        self.history.clear();
-        self.solid_undo.clear();
-        self.solid_redo.clear();
-        Ok(report)
+        self.take_in(imported)
+    }
+
+    /// Replaces the document with the crease pattern of a FOLD file, in the same way.
+    pub fn import_fold(
+        &mut self,
+        text: &str,
+        file_name: Option<String>,
+    ) -> Result<String, JsValue> {
+        let imported = pnm_import::fold::import(text, file_name.as_deref()).map_err(js_error)?;
+        self.take_in(imported)
     }
 
     /// Every defined circle as a flat `[id, cx, cy, radius, ...]` array.
@@ -2720,20 +2955,21 @@ impl PnmEngine {
         }
         let curved = self.construction.on_curved_surface();
         if !curved && !self.construction.glued_domain().is_empty() {
-            return self.construction.glued_surface_items();
+            return self.construction.glued_surface_items(self.rise);
         }
         // A curved surface, a Cayley–Klein plane or spacetime on its quadric, each point of it a pair of opposite
         // points, or the Riemann sphere above the flat picture.
         if self.construction.is_inversive() {
             let mut items = self.construction.riemann_sphere_items();
+            items = self.construction.rising(items, self.rise);
             items.extend(self.construction.riemann_sphere_shadow());
             return items;
         }
         if self.construction.is_finite_plane() {
-            return self.construction.finite_items();
+            return self.construction.finite_items(self.rise);
         }
         if curved {
-            return self.construction.curved_surface_items(self.twist);
+            return self.construction.curved_surface_items(self.pose());
         }
         if self.construction.is_polyhedral() {
             return self.construction.polyhedron_items(self.fold);
@@ -2745,7 +2981,8 @@ impl PnmEngine {
             };
         }
         if self.construction.on_quadric() {
-            return self.construction.ck_surface_items(self.unit);
+            let items = self.construction.ck_surface_items(self.unit);
+            return self.construction.rising(items, self.rise);
         }
         if self.construction.is_sphere_space() {
             let mut items = self.construction.sphere_solid_items(self.space_turn);
@@ -2772,7 +3009,7 @@ impl PnmEngine {
             // A projective one as the sphere model: points are pairs of opposite points, lines great circles.
             items.extend(self.construction.projective_items(self.dual));
         }
-        items
+        self.construction.rising(items, self.rise)
     }
 
     /// The copies of a kaleidoscope on the surface shown, for the graphics card: how many groups there are, for each its ID
@@ -2796,6 +3033,7 @@ impl PnmEngine {
             out.push(g.places.len() as f32);
         }
         for (p, on) in groups.iter().flat_map(|g| &g.places) {
+            let p = self.construction.risen(*p, self.rise);
             out.extend([p.x as f32, p.y as f32, p.z as f32, f32::from(u8::from(*on))]);
         }
         out
@@ -2853,7 +3091,7 @@ impl PnmEngine {
     }
 
     /// Shows the 3D view of a hyperbolic document `fraction` of the way from the surface `from` to `to`
-    /// (`"ball"`, `"hemisphere"`, `"hyperboloid"` or `"pseudosphere"`); arriving at the ball shows the space again.
+    /// (`"ball"`, `"hemisphere"`, `"hyperboloid"` or `"pseudosphere"`; or from `"plane"`, its flat picture); arriving at the ball shows the space again.
     pub fn set_surface(&mut self, from: &str, to: &str, fraction: f64) -> Result<(), JsValue> {
         let named = |name: &str| match name {
             "ball" => Ok(pnm_core::Surface::Disk),
@@ -2862,7 +3100,11 @@ impl PnmEngine {
             "pseudosphere" => Ok(pnm_core::Surface::Pseudosphere),
             other => Err(JsValue::from_str(&format!("{other} is not a surface"))),
         };
-        let lift = pnm_core::Lift::between(named(from)?, named(to)?, fraction);
+        let lift = if from == "plane" {
+            pnm_core::Lift::rising(named(to)?, fraction)
+        } else {
+            pnm_core::Lift::between(named(from)?, named(to)?, fraction)
+        };
         self.surface = (!lift.is_flat()).then_some(lift);
         Ok(())
     }
@@ -2876,7 +3118,7 @@ impl PnmEngine {
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
             return self
                 .construction
-                .curved_surface_under(origin, direction, self.twist)
+                .curved_surface_under(origin, direction, self.pose())
                 .map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
         if let ([ox, oy, oz, dx, dy, dz], false) =
@@ -2901,7 +3143,8 @@ impl PnmEngine {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
             // What is dragged goes over the table the sheet lies on, also beside it and under the part that is lifted.
-            let under = if let Some(laid) = self.laid().filter(|laid| laid.share > 0.0) {
+            let cut = self.construction.is_cut();
+            let under = if let Some(laid) = self.laid().filter(|laid| cut || laid.share > 0.0) {
                 laid.met(origin, direction)
             } else if near.is_empty() {
                 self.construction
@@ -2968,9 +3211,9 @@ impl PnmEngine {
     pub fn surface_grid(&self) -> Vec<f64> {
         let mut out = Vec::new();
         let net = if self.construction.on_curved_surface() {
-            self.construction.curved_surface_net(self.twist)
+            self.construction.curved_surface_net(self.pose())
         } else {
-            self.construction.ck_surface_grid()
+            self.construction.rising_grid(self.rise)
         };
         for run in net {
             out.extend(run.iter().flat_map(|p| [p.x, p.y, p.z]));
@@ -3055,6 +3298,13 @@ impl PnmEngine {
     /// Returns the first sphere.
     pub fn add_dandelin(&mut self, plane: u32, cone: u32) -> Result<u32, JsValue> {
         self.solid_edit(|c| Ok(c.add_dandelin(plane, cone)?[0]))
+    }
+
+    /// A pyramid on these corners, or a prism, as high as they are far apart, as one undo step. Returns its apex, or the first
+    /// corner of its top, and the solid.
+    pub fn raise_solid(&mut self, base: Vec<u32>, prism: bool) -> Result<Vec<u32>, JsValue> {
+        self.solid_edit(|c| c.raise(base, prism))
+            .map(|made| made.to_vec())
     }
 
     pub fn add_solid_point(&mut self, x: f64, y: f64, z: f64) -> Result<u32, JsValue> {
@@ -3170,6 +3420,13 @@ impl PnmEngine {
 
     pub fn set_solid_hidden(&mut self, id: u32, hidden: bool) -> Result<(), JsValue> {
         self.solid_edit(|c| c.set_solid_hidden(id, hidden))
+    }
+
+    /// Opens a solid with flat faces to its net, from 0, the solid, to 1; call `solid_checkpoint` once when it begins.
+    pub fn set_solid_unfold(&mut self, id: u32, share: f64) -> Result<(), JsValue> {
+        self.construction
+            .set_solid_unfold(id, share)
+            .map_err(js_error)
     }
 
     /// Names a 3D object; an empty name takes its name away.
@@ -3467,6 +3724,12 @@ impl PnmEngine {
         }
         let out = pnm_import::ggb_export::export_geogebra(&self.construction);
         Ok(serde_json::json!({ "xml": out.xml, "skipped": out.skipped }).to_string())
+    }
+
+    /// The crease pattern of the sheet of paper as a FOLD file, with the list of what could not be written.
+    pub fn export_fold(&self) -> Result<String, JsValue> {
+        let out = pnm_import::fold::export(&self.construction).map_err(js_error)?;
+        Ok(serde_json::json!({ "text": out.text, "skipped": out.skipped }).to_string())
     }
 
     pub fn set_layer(&mut self, id: u32, layer: u8) -> Result<(), JsValue> {
@@ -3827,6 +4090,16 @@ fn pdf_face(name: &str) -> pnm_core::export::PdfFace {
 }
 
 impl PnmEngine {
+    /// Puts an imported document in place of the one that is open, and returns its report as JSON.
+    fn take_in(&mut self, imported: pnm_import::Imported) -> Result<String, JsValue> {
+        let report = serde_json::to_string(&imported.report).map_err(js_error)?;
+        self.construction = imported.construction;
+        self.history.clear();
+        self.solid_undo.clear();
+        self.solid_redo.clear();
+        Ok(report)
+    }
+
     /// The surface the 3D view shows, for a hyperbolic document.
     fn lift(&self) -> Option<pnm_core::Lift> {
         self.surface
@@ -3957,6 +4230,28 @@ fn way_number(way: Option<FoldWay>) -> f64 {
         None => 0.0,
         Some(FoldWay::Mountain) => 1.0,
         Some(FoldWay::Valley) => 2.0,
+    }
+}
+
+/// How the paper stays folded: `way` 1 beneath the rest, 2 over it, 0 not at all, and `layers` of it or all of them (0).
+fn keep_of(way: u8, layers: u8) -> Option<Keep> {
+    let way = match way {
+        1 => FoldWay::Mountain,
+        2 => FoldWay::Valley,
+        _ => return None,
+    };
+    let layers = Some(layers).filter(|n| *n > 0);
+    Some(Keep {
+        way,
+        layers,
+        ..Keep::THROUGH
+    })
+}
+
+fn place_of(place: &[f64]) -> Option<Vec2> {
+    match *place {
+        [x, y] => Some(Vec2::new(x, y)),
+        _ => None,
     }
 }
 

@@ -62,7 +62,7 @@ app.use('/figures', (request, response, next) => {
 
 - The address starts with `https:`. `http:` is accepted for `localhost` and `127.0.0.1` only, to try things out.
 - Cookies are never sent with the request, so a file behind a sign-in cannot be opened.
-- The file is at most 16 MiB. It is read as GeoGebra when its path ends in `.ggb`, and as a PnM project otherwise.
+- The file is at most 16 MiB. It is read as GeoGebra when its path ends in `.ggb`, as a crease pattern when it ends in `.fold`, and as a PnM project otherwise.
 
 ### 3. Frame it
 

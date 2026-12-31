@@ -79,14 +79,7 @@ impl Folding {
             let whole = area(&sheet.outline);
             whole - 2.0 * area(&part_of(&sheet.outline, &crease, 1.0))
         });
-        let crease = if turns < 0.0 {
-            Crease {
-                normal: crease.normal * -1.0,
-                offset: -crease.offset,
-            }
-        } else {
-            crease
-        };
+        let crease = if turns < 0.0 { crease.turned() } else { crease };
         Self {
             crease,
             share: share.clamp(0.0, 1.0),
@@ -234,9 +227,12 @@ impl Construction {
     pub(crate) fn paper_outlines(&self) -> Vec<(ObjectId, Vec<f64>)> {
         let mut out = self.flat_outlines();
         for (id, run) in &mut out {
-            let crease = self
-                .get(*id)
-                .is_some_and(|o| matches!(o.kind, ObjectKind::Fold { .. }));
+            let crease = self.get(*id).is_some_and(|o| {
+                matches!(
+                    o.kind,
+                    ObjectKind::Fold { .. } | ObjectKind::FoldLayer { .. }
+                )
+            });
             if let (true, &[ax, ay, bx, by]) = (crease, run.as_slice()) {
                 let (x, y) = ((ax + bx) / 2.0, (ay + by) / 2.0);
                 *run = vec![x, y, ax, ay, f64::NAN, f64::NAN, x, y, bx, by];

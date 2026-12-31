@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::f64::consts::{PI, TAU};
 
+use crate::cut::Cuts;
 use crate::origami::Sheet;
+use crate::repeat::Crease;
 use crate::simulate::{Laid, Simulation};
 use crate::{
     cross, dot, Construction, GeometryError, ObjectId, ObjectKind, StraightGeometry, Vec2,
@@ -91,6 +93,17 @@ pub struct FoldedPart {
     pub to: Option<ObjectId>,
 }
 
+impl FoldedPart {
+    /// All of a line.
+    pub(crate) fn whole(way: FoldWay) -> Self {
+        Self {
+            way,
+            from: None,
+            to: None,
+        }
+    }
+}
+
 /// A line of the figure as far as it is on the paper.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Stretch {
@@ -101,6 +114,16 @@ struct Stretch {
 }
 
 impl Stretch {
+    fn between(a: Vec2, b: Vec2, slack: f64) -> Option<Self> {
+        let length = a.distance(b);
+        (length > slack).then(|| Self {
+            id: ObjectId(0),
+            from: a,
+            along: (b - a) * (1.0 / length),
+            length,
+        })
+    }
+
     fn at(&self, t: f64) -> Vec2 {
         self.from + self.along * t
     }
@@ -199,30 +222,38 @@ impl Places {
 
 impl Pattern {
     /// Cuts a sheet along `creases`.
-    pub(crate) fn of(sheet: &Sheet, creases: &[(Vec2, Vec2, FoldWay)]) -> Self {
+    #[cfg(test)]
+    pub(crate) fn of(sheet: &Sheet, creases: &[Crease]) -> Self {
+        Self::cut(sheet, creases, &Cuts::default())
+    }
+
+    /// The same of a sheet that has been cut: without the parts that are gone. A crease it was folded along then, and is not
+    /// now, is an edge between two faces that lie in one plane.
+    pub(crate) fn cut(sheet: &Sheet, creases: &[Crease], cuts: &Cuts) -> Self {
         let slack = PARAMETER_TOLERANCE * sheet.reach();
         let mut places = Places::new(slack);
         let mut edges: HashMap<(usize, usize), Option<FoldWay>> = HashMap::new();
-        let lines: Vec<Stretch> = (creases.iter())
-            .filter_map(|(a, b, _)| {
-                let length = a.distance(*b);
-                (length > slack).then(|| Stretch {
-                    id: ObjectId(0),
-                    from: *a,
-                    along: (*b - *a) * (1.0 / length),
-                    length,
-                })
-            })
-            .collect();
+        let flat = (cuts.edges.iter().map(|(_, ends)| ends)).chain(&cuts.creases);
+        // What is folded comes last, and stays where both are in one place.
+        let all = (flat.map(|[a, b]| (*a, *b, None)))
+            .chain(creases.iter().map(|(a, b, way)| (*a, *b, Some(*way))));
+        let (lines, ways): (Vec<Stretch>, Vec<Option<FoldWay>>) = all
+            .filter_map(|(a, b, way)| Some((Stretch::between(a, b, slack)?, way)))
+            .unzip();
         let border = border_of(sheet, &lines, slack);
         let rim: Vec<usize> = border.iter().map(|p| places.of(*p)).collect();
-        for (line, (.., way)) in lines.iter().zip(creases) {
+        for (line, way) in lines.iter().zip(ways) {
             let mut stops = vec![0.0, line.length];
             stops.extend(lines.iter().filter_map(|other| line.met(other, slack)));
+            if !cuts.edges.is_empty() {
+                // Lines may lie on each other in part.
+                let ends = lines.iter().flat_map(|o| [o.from, o.at(o.length)]);
+                stops.extend(ends.filter_map(|p| line.holds(p, slack)));
+            }
             stops.sort_by(f64::total_cmp);
             let on: Vec<usize> = stops.iter().map(|t| places.of(line.at(*t))).collect();
             for pair in on.windows(2).filter(|pair| pair[0] != pair[1]) {
-                edges.insert((pair[0].min(pair[1]), pair[0].max(pair[1])), Some(*way));
+                edges.insert((pair[0].min(pair[1]), pair[0].max(pair[1])), way);
             }
         }
         // A crease along the border folds nothing.
@@ -234,7 +265,54 @@ impl Pattern {
         }
         let mut loose = Vec::new();
         prune(&mut edges, &places.list, &rim, &mut loose);
-        Self::faced(places.list, edges, loose)
+        Self::faced(places.list, edges, loose).without(&cuts.gone, slack)
+    }
+
+    /// Takes away the faces that are in one of the parts that are `gone`.
+    fn without(mut self, gone: &[Vec<Vec2>], slack: f64) -> Self {
+        if gone.is_empty() {
+            return self;
+        }
+        let in_one = |p: Vec2| {
+            gone.iter().any(|ring| {
+                let sides = ring.iter().zip(ring.iter().cycle().skip(1));
+                (sides.into_iter()).all(|(a, b)| cross(*b - *a, p - *a) >= -slack * a.distance(*b))
+            })
+        };
+        let mut names = vec![None; self.faces.len()];
+        let mut faces = Vec::new();
+        for (i, ring) in self.faces.iter().enumerate() {
+            if !in_one(self.inner(ring)) {
+                names[i] = Some(faces.len());
+                faces.push(ring.clone());
+            }
+        }
+        self.faces = faces;
+        self.edges.retain_mut(|edge| {
+            let before = edge.faces;
+            edge.faces = before.map(|face| face.and_then(|f| names[f]));
+            if edge.faces.contains(&None) {
+                edge.way = None;
+            }
+            edge.faces != [None; 2]
+        });
+        self.loose.retain(|p| !in_one(*p));
+        self
+    }
+
+    /// A place well inside a face.
+    pub(crate) fn inner(&self, ring: &[usize]) -> Vec2 {
+        let at = |i: usize| self.corners[i];
+        let size = |t: &[usize; 3]| cross(at(t[1]) - at(t[0]), at(t[2]) - at(t[0]));
+        let whole = if ring.len() == 3 {
+            vec![[ring[0], ring[1], ring[2]]]
+        } else {
+            crate::simulate::cut_up(ring, &self.corners, PARAMETER_TOLERANCE)
+        };
+        let most = whole.iter().max_by(|a, b| size(a).total_cmp(&size(b)));
+        most.map_or(at(ring[0]), |t| {
+            t.iter().fold(Vec2::ZERO, |sum, i| sum + at(*i)) * (1.0 / 3.0)
+        })
     }
 
     fn faced(
@@ -337,9 +415,9 @@ impl Pattern {
             queue.push_back(base);
         }
         while let Some(face) = queue.pop_front() {
-            for (other, _) in &beside[face] {
+            for (other, edge) in &beside[face] {
                 if colours[*other].is_none() {
-                    colours[*other] = colours[face].map(|c: bool| !c);
+                    colours[*other] = colours[face].map(|c: bool| c != edge.way.is_some());
                     queue.push_back(*other);
                 }
             }
@@ -361,6 +439,8 @@ impl Pattern {
             for (at, way) in [(a, way), (b, way * -1.0)] {
                 match (&mut out[at], edge.way) {
                     (Some(fan), Some(fold)) => fan.push((way.y.atan2(way.x), fold)),
+                    // An edge inside the paper that is not folded.
+                    (_, None) if !edge.faces.contains(&None) => {}
                     (slot, _) => *slot = None,
                 }
             }
@@ -385,6 +465,115 @@ impl Pattern {
         })
         .map(|(i, _)| i)
         .collect()
+    }
+
+    /// How each edge is folded before the reverse folds are made, which can only come when the rest has closed: such a fold
+    /// takes a tip of several layers and turns it inside out. Its creases run zigzag over the sheet, from rim to rim, and
+    /// at each bend a crease goes straight through; some of those have another way beyond it and some do not. Until then
+    /// the creases of the zigzag are not folded, and those that go through it are folded beyond it as they are before it,
+    /// seen from the face `base`.
+    pub(crate) fn before_reverse_folds(&self, base: usize) -> Vec<Option<FoldWay>> {
+        let mut first: Vec<Option<FoldWay>> = self.edges.iter().map(|e| e.way).collect();
+        let mut round = vec![Vec::new(); self.corners.len()];
+        let mut rim = vec![false; self.corners.len()];
+        for (i, edge) in self.edges.iter().enumerate() {
+            for end in edge.ends {
+                rim[end] |= edge.faces.contains(&None);
+                if edge.way.is_some() {
+                    round[end].push(i);
+                }
+            }
+        }
+        // The two edges that go straight on through a corner with four, and the two that bend there.
+        let through = |corner: usize| -> Option<[[usize; 2]; 2]> {
+            let edges: [usize; 4] = round[corner].as_slice().try_into().ok()?;
+            let along = edges.map(|i| {
+                let [a, b] = self.edges[i].ends;
+                let way = self.corners[if a == corner { b } else { a }] - self.corners[corner];
+                way * (1.0 / way.length())
+            });
+            let straight = |i: usize, j: usize| {
+                cross(along[i], along[j]).abs() <= PARAMETER_TOLERANCE * TAU
+                    && dot(along[i], along[j]) < 0.0
+            };
+            let pairs = [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]]
+                .into_iter()
+                .flat_map(|[a, b, c, d]| [[a, b, c, d], [c, d, a, b]]);
+            let mut found = pairs.filter(|[a, b, ..]| straight(*a, *b));
+            let [a, b, c, d] = found.next()?;
+            let bends = found.next().is_none() && !rim[corner];
+            bends.then(|| [[edges[a], edges[b]], [edges[c], edges[d]]])
+        };
+        let turns = |[a, b]: [usize; 2]| self.edges[a].way != self.edges[b].way;
+        let mut waits = vec![false; self.edges.len()];
+        let mut crossed: Vec<[usize; 2]> = Vec::new();
+        for start in 0..self.edges.len() {
+            let ends = self.edges[start].ends;
+            let from = usize::from(rim[ends[1]]);
+            if waits[start] || self.edges[start].way.is_none() || !rim[ends[from]] {
+                continue;
+            }
+            // From the rim along the zigzag.
+            let (mut edge, mut corner) = (start, ends[1 - from]);
+            let (mut run, mut over) = (vec![start], Vec::new());
+            while let Some([straight, [a, b]]) = through(corner).filter(|t| t[1].contains(&edge)) {
+                edge = if a == edge { b } else { a };
+                over.push(straight);
+                run.push(edge);
+                let [a, b] = self.edges[edge].ends;
+                corner = if a == corner { b } else { a };
+                if run.len() > self.edges.len() {
+                    break;
+                }
+            }
+            let some = over.iter().any(|s| turns(*s)) && !over.iter().all(|s| turns(*s));
+            if rim[corner] && some {
+                run.iter().for_each(|i| waits[*i] = true);
+                crossed.append(&mut over);
+            }
+        }
+        if crossed.is_empty() {
+            return first;
+        }
+        // How many zigzags are between each face and the one that lies still.
+        let mut far = vec![usize::MAX; self.faces.len()];
+        let mut level = vec![base];
+        for depth in 0.. {
+            let mut next = Vec::new();
+            while let Some(face) = level.pop() {
+                if far[face] != usize::MAX {
+                    continue;
+                }
+                far[face] = depth;
+                for (i, edge) in self.edges.iter().enumerate() {
+                    if let [Some(a), Some(b)] = edge.faces {
+                        if a == face || b == face {
+                            let list = if waits[i] { &mut next } else { &mut level };
+                            list.push(a + b - face);
+                        }
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+        let depth = |i: usize| {
+            let faces = self.edges[i].faces.into_iter().flatten();
+            faces.map(|f| far[f]).min().unwrap_or(0)
+        };
+        crossed
+            .iter_mut()
+            .for_each(|s| s.sort_by_key(|i| depth(*i)));
+        crossed.sort_by_key(|s| depth(s[0]));
+        for [near, beyond] in crossed {
+            first[beyond] = first[near];
+        }
+        for (first, _) in first.iter_mut().zip(waits).filter(|(_, waits)| *waits) {
+            *first = None;
+        }
+        first
     }
 
     /// The face the others are folded about: the one whose middle is nearest to that of the sheet.
@@ -558,6 +747,13 @@ impl Fan {
             .collect()
     }
 
+    /// Half the widest angle and the direction in its middle, where there is the most room for words.
+    pub(crate) fn roomiest(&self) -> Option<(f64, f64)> {
+        (self.rays.iter().zip(self.angles()))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|((from, _), open)| (open / 2.0, from + open / 2.0))
+    }
+
     /// The sums of every other angle.
     pub fn sums(&self) -> [f64; 2] {
         let mut out = [0.0; 2];
@@ -703,7 +899,11 @@ impl Construction {
     fn creased(&self, sheet: &Sheet) -> Vec<Stretch> {
         let lines = self.straight_geometries();
         let of = |o: &&crate::GeometryObject| {
-            !o.folds.is_empty() || (matches!(o.kind, ObjectKind::Fold { .. }) && !o.hidden)
+            !o.folds.is_empty()
+                || (matches!(
+                    o.kind,
+                    ObjectKind::Fold { .. } | ObjectKind::FoldLayer { .. }
+                ) && !o.hidden)
         };
         self.objects
             .iter()
@@ -745,8 +945,30 @@ impl Construction {
             .collect()
     }
 
-    /// The parts of the lines that are folded somewhere, those between them that are not included.
+    /// The parts of the lines that are folded somewhere, those between them that are not included, and what repeated cells add.
     pub fn crease_parts(&self) -> Vec<(ObjectId, Vec<CreasePart>)> {
+        let mut out = self.own_parts();
+        for (id, creases) in self.repeats() {
+            let part = |(a, b, way): Crease| CreasePart {
+                ends: [a, b],
+                way: Some(way),
+                span: (0.0, a.distance(b)),
+                bounds: (None, None),
+            };
+            out.push((id, creases.into_iter().map(part).collect()));
+        }
+        out
+    }
+
+    fn repeats(&self) -> Vec<(ObjectId, Vec<Crease>)> {
+        let any = (self.objects.iter()).any(|o| matches!(o.kind, ObjectKind::Repeat { .. }));
+        match self.paper_sheet().filter(|_| any) {
+            Some(sheet) => self.repeated(&sheet, &self.marked_creases()),
+            None => Vec::new(),
+        }
+    }
+
+    fn own_parts(&self) -> Vec<(ObjectId, Vec<CreasePart>)> {
         let Some(sheet) = self.paper_sheet() else {
             return Vec::new();
         };
@@ -828,20 +1050,15 @@ impl Construction {
     pub fn fold_line(&mut self, id: ObjectId, way: Option<FoldWay>) -> Result<(), GeometryError> {
         self.parts_near(id, Vec2::ZERO)?;
         let object = self.objects.iter_mut().find(|o| o.id == id);
-        let whole = |way| FoldedPart {
-            way,
-            from: None,
-            to: None,
-        };
         object.ok_or(GeometryError::UnknownObject(id))?.folds =
-            way.into_iter().map(whole).collect();
+            way.into_iter().map(FoldedPart::whole).collect();
         Ok(())
     }
 
-    /// The creases that are folded, as long as they stay the same way.
-    fn folded_creases(&self) -> Vec<(Vec2, Vec2, FoldWay)> {
-        let mut out: Vec<(Vec2, Vec2, FoldWay)> = Vec::new();
-        for (_, parts) in self.crease_parts() {
+    /// The creases that are folded on lines of the figure, as long as they stay the same way.
+    pub(crate) fn marked_creases(&self) -> Vec<Crease> {
+        let mut out: Vec<Crease> = Vec::new();
+        for (_, parts) in self.own_parts() {
             let mut before = None;
             for part in parts {
                 if let Some(way) = part.way {
@@ -856,11 +1073,22 @@ impl Construction {
         out
     }
 
-    /// The sheet cut along its folded creases; `None` when nothing is folded, or too much.
+    /// The sheet cut along its folded creases, and where scissors have cut it; `None` when it is whole and nothing is folded, or
+    /// too much.
     pub fn pattern(&self) -> Option<Pattern> {
         let sheet = self.paper_sheet()?;
-        let creases = self.folded_creases();
-        (!creases.is_empty() && creases.len() <= MAX_FOLDED).then(|| Pattern::of(&sheet, &creases))
+        let mut creases = self.marked_creases();
+        creases.extend(self.repeats().into_iter().flat_map(|(_, new)| new));
+        let cuts = self.cuts();
+        if creases.is_empty() && cuts.gone.is_empty() || creases.len() > MAX_FOLDED {
+            return None;
+        }
+        Some(Pattern::cut(&sheet, &creases, &cuts)).filter(|p| !p.faces.is_empty())
+    }
+
+    /// Whether any crease is folded.
+    pub fn is_folded(&self) -> bool {
+        self.is_origami() && self.objects.iter().any(|o| !o.folds.is_empty())
     }
 
     /// The creases round the point `id`. When some of them are folded only those count; otherwise every line on the paper
@@ -909,6 +1137,27 @@ impl Construction {
             if t < line.length - slack {
                 let part = parts.iter().rfind(|p| p.span.0 <= t + slack);
                 add(line.along, part, false, line_id);
+            }
+        }
+        for (id, creases) in self.repeats() {
+            for (a, b, way) in creases {
+                let Some((line, t)) = Stretch::between(a, b, slack)
+                    .and_then(|line| Some((line, line.holds(at, slack)?)))
+                else {
+                    continue;
+                };
+                let part = CreasePart {
+                    ends: [a, b],
+                    way: Some(way),
+                    span: (0.0, line.length),
+                    bounds: (None, None),
+                };
+                if t > slack {
+                    add(line.along * -1.0, Some(&part), true, id);
+                }
+                if t < line.length - slack {
+                    add(line.along, Some(&part), false, id);
+                }
             }
         }
         if rays.iter().any(|r| r.1.is_some()) {
@@ -1119,16 +1368,17 @@ impl Construction {
     /// What all creases on the sheet make, folded or not.
     fn creased_pattern(&self) -> Option<Pattern> {
         let sheet = self.paper_sheet()?;
-        let creases: Vec<(Vec2, Vec2, FoldWay)> = (self.creased(&sheet).iter())
+        let creases: Vec<Crease> = (self.creased(&sheet).iter())
             .map(|line| (line.from, line.at(line.length), FoldWay::Valley))
             .collect();
-        (creases.len() <= MAX_FOLDED).then(|| Pattern::of(&sheet, &creases))
+        (creases.len() <= MAX_FOLDED).then(|| Pattern::cut(&sheet, &creases, &self.cuts()))
     }
 
     /// The faces between all creases in two colours, and the corners where that cannot be done. As long as nothing is
     /// folded, every crease on the sheet counts.
     pub fn two_colours(&self) -> (Vec<(bool, Vec<Vec2>)>, Vec<Vec2>) {
-        let Some(pattern) = self.pattern().or_else(|| self.creased_pattern()) else {
+        let folded = self.pattern().filter(|_| self.is_folded());
+        let Some(pattern) = folded.or_else(|| self.creased_pattern()) else {
             return Default::default();
         };
         let (colours, odd) = pattern.colours(pattern.base());
@@ -1160,10 +1410,13 @@ impl Construction {
         share: f64,
         faces: bool,
     ) -> Option<Laid> {
-        let (pattern, share) = match self.pattern() {
-            Some(pattern) => (pattern, share),
-            None if faces => (self.creased_pattern()?, 0.0),
-            None => return None,
+        let folded = self.is_folded();
+        let share = if folded { share } else { 0.0 };
+        // Its faces are shown between all creases as long as none is folded.
+        let pattern = match self.pattern() {
+            Some(pattern) if folded || !faces => pattern,
+            None if !faces => return None,
+            _ => self.creased_pattern()?,
         };
         self.simulate(kept, pattern)?;
         kept.as_mut().map(|s| s.laid(share))

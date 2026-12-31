@@ -36,6 +36,17 @@ A single fold is made at once. Of several, the one pointed at is tried on the pa
 
 **Where it lands** gives the mirror image of a point across a crease.
 
+## Keeping it folded
+
+With **Keep folded**, in the bar of the tool, the paper does not open again, and the next fold is made on it as it lies: through all of its layers, with points and lines where the paper has brought them. The bar says which way it goes:
+
+- **Over** lays the part that turns on top of the rest, a valley as one looks at it; **Under** lays it beneath, a mountain;
+- **All layers**, or only so many of them, counted from the side they turn to. Where the layers hang together in such a way that the paper would have to tear, it stops there and stays as it was.
+
+One fold through several layers leaves a crease in each. They belong to that fold: they go with it, and follow when a point is dragged. In the layers that lie with their backs up a valley is a mountain, which is how a crease pattern comes to have both. The slider **Fold** then opens and closes the folds one after another, and says which of them is on its way. This is exact at every moment, for each fold turns stiff paper about one line. Undoing the last fold opens it.
+
+A new fold goes on from the paper as it lies when that is folded all the way; on the open sheet it is one on the open sheet. At most 24 folds are kept, and 256 layers.
+
 ## Points and lines by their formulas
 
 The formula bar (**Point, line or slider by its formula**) takes on paper
@@ -70,32 +81,43 @@ Where the crease touches, two equal lengths are marked: to the point, and to the
 
 What does not hold is red. **Make it fold flat**, in Properties, turns or adds one crease, or marks some of them another way, whatever is enough. A crease it adds stays the right one while the others are dragged.
 
+**Repeat a cell of creases** takes three points, a corner of a cell and the two corners beside it, and repeats what is marked inside that parallelogram over the whole sheet. So eight short creases make a Miura fold. The copies are no objects: they follow the cell while its creases are dragged or marked another way. Properties says how many **Columns** and **Rows** there are, from the cell on, or fills the paper. A crease that is not longer than the cell belongs to it when its middle is inside, and may stick out; of a longer one the part inside is taken. Where a crease is marked already no copy is laid over it.
+
 **Two colours**, in the panel, paints the faces between the creases so that no two along a crease are alike. That works whenever the paper folds flat, and the second colour then shows the faces that lie with their backs up.
 
 ## Folding all of it
 
 As soon as something is marked, the panel has the slider **Fold**: 0 is the flat sheet, and at 1 everything that is marked is folded all the way. It works in 2D and in 3D, and a step of a presentation can move it. Under it stands what is seen:
 
-- **Simulated**: on the way all creases turn at once, and the paper comes to rest where it is strained least. That is a simulation, and the paper is stretched by a few parts in ten thousand.
+- **Simulated**: on the way all creases turn at once, and the paper comes to rest where it is strained least. That is a simulation, and the paper is stretched by a few parts in ten thousand. Where a tip of several layers is turned inside out, as the neck of a crane is, those creases begin when the rest is more than half closed, as they would by hand; paper cannot do it sooner, and there it is stretched by up to one part in a hundred.
 - **Folded flat**: this state is exact, for every face is put there by the reflections in the creases before it.
 - **Does not fold flat**: round the points with a red ring the paper would have to tear. It is folded as far as it goes.
 - **A crease stops short**: at the red rings a marked segment ends where no other crease goes on, and paper cannot be folded along such a line.
 
 The face in the middle of the sheet lies still. Points can be dragged with the Move tool while the paper is folded; any other tool opens it first. Whether faces run through each other is not looked at, except round each point.
 
+## Cutting
+
+**Cut** takes the scissors: a straight line drawn across the paper cuts it there as it lies, through every layer, and the smaller part falls off. What is going to go is shaded while the line is drawn. Fold a square to a quarter and once more to an eighth, cut the closed corner off, and open it: that is a star. The line may begin and end beside the paper; its two ends are points, and dragging one moves the cut in every layer. **Keep the other part**, in Properties, changes the sides. Paper that has been cut goes on being folded, and a part that has come loose lies where it was.
+
 ## In 2D and 3D
 
 The flat view shows the paper from above: the part that is folded over lies on the rest, with its back up, and what it covers is faint. In 3D the same sheet lies in space, is folded there with the same tool, and can be looked at from all sides; beside the paper the pointer turns the view. The sheet tilts from one view into the other.
 
+## Crease patterns from other programs
+
+**Open** in the menu also takes a `.fold` file, the format of [FOLD](https://github.com/edemaine/fold) that Origami Simulator, ORIPA, Rabbit Ear and others write, and **Export crease pattern (.fold)** writes one. The outline becomes the sheet, 8 along its longer side, and each crease a segment that is folded as a mountain or a valley, or not at all. What cannot be kept is said: cuts and joins, creases that are folded to an angle in between, and other frames of the same file. A sheet with an outline that goes in, with holes, or with more than eight corners is refused. In the file that is written, lines that are not folded are unassigned creases; circles, texts, measurements and what is hidden are left out, and that is said too. [COMPATIBILITY.md](COMPATIBILITY.md) has the details.
+
 ## What is not there
 
-- Fold makes the crease and opens the paper again, so one does not fold through several layers. Only one crease is made at a time, so constructions that need two at once, such as the eleven-sided polygon, are not possible.
+- Only one crease is made at a time, so constructions that need two at once, such as the eleven-sided polygon, are not possible, and neither are reverse, squash and petal folds. A pattern that has them can be marked and folded as a whole.
+- A cell is not repeated on paper that is kept folded.
 - No lines, perpendiculars, parallels and bisectors, for a fold makes each of them; no constraints, no graphs and no solids.
 - GeoGebra export is not offered. SVG, PDF, TikZ and PNG show the opened sheet with its creases dashed.
 
 ## In the engine
 
-`crates/pnm-core/src/origami.rs` has the sheet and the folds, `fold.rs` the paper on its way over, `creases.rs` the curves that creases touch, and `coordinates.rs` points by their coordinates. `pattern.rs` has the marked parts, the faces between them and what holds round a corner, `simulate.rs` the folding of all of them at once, with the equations of `sparse.rs`, and `layers.rs` what is seen of the folded sheet and of the figure on it. The simulation is the bar-and-hinge model of [Origami Simulator](https://github.com/amandaghassaei/OrigamiSimulator) (MIT), written anew: it looks for each place of rest from the one before.
+`crates/pnm-core/src/origami.rs` has the sheet and the folds, `fold.rs` the paper on its way over, `creases.rs` the curves that creases touch, and `coordinates.rs` points by their coordinates. `pattern.rs` has the marked parts, the faces between them and what holds round a corner, `simulate.rs` the folding of all of them at once, with the equations of `sparse.rs`, and `layers.rs` what is seen of the folded sheet and of the figure on it. `stack.rs` has the layers of paper that is kept folded, `repeat.rs` the copies of a cell and `cut.rs` what the scissors take. Layers as parts of the sheet, each with the motion that brings it to its place, are how [Origamio](https://github.com/hannesgao/Origamio) (MIT) by Hannes Gao holds folded paper too; that code is written anew as well. The simulation is the bar-and-hinge model of [Origami Simulator](https://github.com/amandaghassaei/OrigamiSimulator) (MIT), written anew: it looks for each place of rest from the one before.
 
 A crease is the line `n · x = d` with `|n| = 1`. Each thing that is said is an equation for `n` and `d`:
 
@@ -118,5 +140,16 @@ In a `.pnm.json` document:
 ```
 
 A line that is folded for good lists its parts in `folds`, as `[{ "way": "mountain", "from": 21, "to": 23 }]`: `way` is `mountain` or `valley`, and `from` and `to` are the lines that end the part; without one of them it goes on to the end of the line.
+
+A fold that is kept, or was made on folded paper, says so in `folded`; its creases in the other layers, a repeated cell and a cut are objects of their own:
+
+```json
+{ "id": 21, "kind": { "type": "fold", "data": { "conditions": [{ "type": "onto", "point": 1, "target": 2 }], "index": 0, "folded": { "on": [19], "layer": 0, "keep": { "way": "valley" } } } } }
+{ "id": 22, "kind": { "type": "fold_layer", "data": { "fold": 21, "layer": 1 } } }
+{ "id": 30, "kind": { "type": "repeat", "data": { "corners": [23, 24, 25], "columns": 0, "rows": 2 } } }
+{ "id": 33, "kind": { "type": "cut", "data": { "from": 31, "to": 32, "on": [19, 21], "other": false } } }
+```
+
+`on` lists the kept folds that lie under this one, the oldest first. `keep` has the `way`, `layers` when not all of them turn, and `other` when it is the larger part. `columns` and `rows` are 0 for as many as the paper takes.
 
 A condition is `through` (`point`), `onto` (`point`, `target`), `align` (`line`, `target`) or `itself` (`line`). A file whose corners and sides do not belong to its sheet, or with a kind of object the Euclidean plane does not have, is refused.

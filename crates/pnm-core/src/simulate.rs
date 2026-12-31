@@ -26,6 +26,8 @@ const BAR: f64 = 100.0;
 const FACE: f64 = 1.5;
 /// The least damping, which only holds the sheet as a whole in its place.
 const DAMPING: f64 = 1.0e-5;
+/// The share of the way at which reverse folds begin.
+const REVERSE: f64 = 0.6;
 /// How often a place of rest is improved at most, and how small a step, as a share of the sheet, is none.
 const TURNS: usize = 12;
 const REST: f64 = 1.0e-7;
@@ -45,6 +47,8 @@ struct Hinge {
     at: [usize; 4],
     /// Where it strives: half a turn as a valley (1) or as a mountain (-1), or to stay flat (0).
     way: f64,
+    /// The same before the reverse folds are made.
+    first: f64,
     /// The root of its stiffness.
     pull: f64,
 }
@@ -99,9 +103,10 @@ pub struct Laid {
     pub pattern: Pattern,
     /// The places of the corners of each face in space.
     pub rings: Vec<Vec<Vec3>>,
-    /// The faces from the lowest to the highest, seen from above, and on how many others each of them lies.
+    /// The faces from the lowest to the highest, seen from above.
     pub order: Vec<usize>,
-    pub levels: Vec<usize>,
+    /// How far each face is raised for the layers to be told apart.
+    pub raise: Vec<f64>,
     /// How far the face that lies still is above the table, on which the lowest place of the paper lies.
     pub lift: f64,
     /// How far all is folded, 0 to 1.
@@ -144,7 +149,7 @@ pub(crate) fn shares([a, b, c]: [Vec2; 3], p: Vec2) -> [f64; 3] {
 }
 
 /// Cuts a ring, anticlockwise, into triangles, the best shaped first.
-fn cut_up(ring: &[usize], places: &[Vec2], slack: f64) -> Vec<[usize; 3]> {
+pub(crate) fn cut_up(ring: &[usize], places: &[Vec2], slack: f64) -> Vec<[usize; 3]> {
     let mut left = ring.to_vec();
     let mut out = Vec::new();
     let area = |ring: &[usize]| -> f64 {
@@ -272,9 +277,26 @@ impl Simulation {
                 sides.insert(key, (t.at[(i + 2) % 3], t.face));
             }
         }
-        let ways: HashMap<(usize, usize), FoldWay> = (pattern.edges.iter())
-            .filter_map(|e| Some(((place[e.ends[0]], place[e.ends[1]]), e.way?)))
+        let holding = hold.and_then(|p| {
+            let p = p * (1.0 / reach);
+            let on = triangles.iter().find(|t| {
+                let k = shares(t.at.map(|i| corners[i]), p);
+                k.iter().all(|k| *k >= -PARAMETER_TOLERANCE)
+            });
+            on.map(|t| t.face)
+        });
+        let base = holding.unwrap_or_else(|| pattern.base());
+        type Ways = [Option<FoldWay>; 2];
+        let ways: HashMap<(usize, usize), Ways> = (pattern.edges.iter())
+            .zip(pattern.before_reverse_folds(base))
+            .filter(|(e, _)| e.way.is_some())
+            .map(|(e, first)| ((place[e.ends[0]], place[e.ends[1]]), [e.way, first]))
             .collect();
+        let half_turns = |way: &Option<FoldWay>| match way {
+            Some(FoldWay::Valley) => 1.0,
+            Some(FoldWay::Mountain) => -1.0,
+            None => 0.0,
+        };
         let (mut bars, mut hinges) = (Vec::new(), Vec::new());
         let mut keys: Vec<(usize, usize)> = sides.keys().copied().collect();
         keys.sort_unstable();
@@ -288,15 +310,14 @@ impl Simulation {
             let (left, face) = sides[&(a, b)];
             if let Some((right, other)) = back {
                 let way = ways.get(&(a, b)).or_else(|| ways.get(&(b, a)));
-                let (way, stiff) = match way {
-                    Some(way) if face != *other => {
-                        (if *way == FoldWay::Valley { 1.0 } else { -1.0 }, 1.0)
-                    }
-                    _ => (0.0, FACE),
+                let ([way, first], stiff) = match way {
+                    Some(ways) if face != *other => (ways.each_ref().map(half_turns), 1.0),
+                    _ => ([0.0; 2], FACE),
                 };
                 hinges.push(Hinge {
                     at: [a, b, left, *right],
                     way,
+                    first,
                     pull: stiff * long.sqrt(),
                 });
             }
@@ -304,21 +325,13 @@ impl Simulation {
         let joined: Vec<Vec<usize>> = (bars.iter().map(|(a, b, _)| vec![*a, *b]))
             .chain(hinges.iter().map(|h| h.at.to_vec()))
             .collect();
-        let holding = hold.and_then(|p| {
-            let p = p * (1.0 / reach);
-            let on = triangles.iter().find(|t| {
-                let k = shares(t.at.map(|i| corners[i]), p);
-                k.iter().all(|k| *k >= -PARAMETER_TOLERANCE)
-            });
-            on.map(|t| t.face)
-        });
         let mut steps = vec![None; STEPS + 1];
         steps[0] = Some(Step {
             places: corners.iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect(),
             turns: vec![0.0; hinges.len()],
         });
         let mut out = Self {
-            base: holding.unwrap_or_else(|| pattern.base()),
+            base,
             pattern,
             reach,
             normal: Normal::new(corners.len(), 3, &joined),
@@ -358,20 +371,33 @@ impl Simulation {
             let ends = edge
                 .ends
                 .map(|i| self.pattern.corners[i] * (1.0 / self.reach));
-            beside[left].push((right, ends));
-            beside[right].push((left, ends));
+            let folds = edge.way.is_some();
+            beside[left].push((right, ends, folds));
+            beside[right].push((left, ends, folds));
         }
         let mut motions: Vec<Option<Motion>> = vec![None; faces];
-        motions[self.base] = Some([Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)]);
+        // What has been cut loose from the rest lies where it was.
+        let still = Some([Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)]);
+        motions[self.base] = still;
         let mut queue = vec![self.base];
         let mut at = 0;
-        while at < queue.len() {
+        loop {
+            if at == queue.len() {
+                let Some(loose) = motions.iter().position(Option::is_none) else {
+                    break;
+                };
+                motions[loose] = still;
+                queue.push(loose);
+            }
             let face = queue[at];
             at += 1;
             let motion = motions[face]?;
-            for (other, [p, q]) in &beside[face] {
+            for (other, [p, q], folds) in &beside[face] {
                 let along = (*q - *p) * (1.0 / p.distance(*q));
                 let mirror = |v: Vec2| {
+                    if !folds {
+                        return v;
+                    }
                     let v = v - *p;
                     *p + along * (2.0 * dot(along, v)) - v
                 };
@@ -440,7 +466,9 @@ impl Simulation {
                 put(&mut row, i, v.scale(hinge.pull));
             }
             out.rows.push(row);
-            out.left.push(hinge.pull * (now - PI * share * hinge.way));
+            let last = ((share - REVERSE) / (1.0 - REVERSE)).max(0.0);
+            let way = hinge.first + (hinge.way - hinge.first) * last;
+            out.left.push(hinge.pull * (now - PI * share * way));
             out.turns.push(now);
         }
         Some(out)
@@ -585,7 +613,8 @@ impl Simulation {
     pub(crate) fn after(mut self, old: Self) -> Self {
         let alike = self.corners.len() == old.corners.len()
             && self.hinges.len() == old.hinges.len()
-            && (self.hinges.iter().zip(&old.hinges)).all(|(a, b)| a.at == b.at && a.way == b.way)
+            && (self.hinges.iter().zip(&old.hinges))
+                .all(|(a, b)| a.at == b.at && a.way == b.way && a.first == b.first)
             && (self.triangles.iter().zip(&old.triangles)).all(|(a, b)| a.at == b.at);
         if alike {
             self.likely = old.steps;
@@ -632,7 +661,7 @@ impl Simulation {
             pattern: self.pattern.clone(),
             rings: Vec::new(),
             order,
-            levels,
+            raise: crate::layers::raise(&levels, share, self.reach),
             lift,
             share: share.clamp(0.0, 1.0),
             reach: self.reach,
@@ -1001,6 +1030,60 @@ mod tests {
                 .map(|(p, q)| p.sub(*q).length())
                 .fold(0.0, f64::max);
             assert!(far < SEEN, "{share}: {far}");
+        }
+    }
+
+    /// The creases of the crane among the examples, on the usual square.
+    fn crane() -> Vec<(Vec2, Vec2, FoldWay)> {
+        let file = include_str!("../../../apps/web/src/lib/crane.fold");
+        let file: serde_json::Value = serde_json::from_str(file).unwrap();
+        let place = |i: &serde_json::Value| {
+            let p = &file["vertices_coords"][i.as_u64().unwrap() as usize];
+            at(p[0].as_f64().unwrap(), p[1].as_f64().unwrap())
+        };
+        let edges = file["edges_vertices"].as_array().unwrap().iter();
+        edges
+            .zip(file["edges_assignment"].as_array().unwrap())
+            .filter_map(|(ends, way)| {
+                let way = match way.as_str() {
+                    Some("M") => Mountain,
+                    Some("V") => Valley,
+                    _ => return None,
+                };
+                Some((place(&ends[0]), place(&ends[1]), way))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_crane_turns_its_neck_and_tail_up_after_its_body_has_closed() {
+        let mut s = folded(PaperKind::Square, &crane());
+        assert!(s.is_flat());
+        let waiting = s.hinges.iter().filter(|h| h.way != 0.0 && h.first == 0.0);
+        // Eight layers in the neck, the head and the tail.
+        assert_eq!(waiting.count(), 24);
+        let turned = s.hinges.iter().filter(|h| h.way * h.first < 0.0);
+        assert_eq!(turned.count(), 2);
+        // Just before it is shut every crease is nearly where it is going.
+        let last = {
+            s.laid((STEPS - 1) as f64 / STEPS as f64);
+            s.steps[STEPS - 1].clone().unwrap()
+        };
+        for (hinge, now) in s.hinges.iter().zip(&last.turns) {
+            assert!((now - PI * hinge.way).abs() < 0.3, "{now}, {}", hinge.way);
+        }
+        // A map fold has nothing of the kind, and one fold turned over by itself needs no waiting.
+        let corner = vec![
+            (at(-4.0, -4.0), at(0.0, 0.0), Valley),
+            (at(0.0, 0.0), at(4.0, 4.0), Mountain),
+            (at(0.0, 0.0), at(4.0, -2.0), Valley),
+            (at(0.0, 0.0), at(-2.0, 4.0), Valley),
+        ];
+        for creases in [miura(8, 8), corner] {
+            let sheet = PaperConfig::of(PaperKind::Square).sheet();
+            let pattern = Pattern::of(&sheet, &creases);
+            let first = pattern.before_reverse_folds(pattern.base());
+            assert!(first.iter().zip(&pattern.edges).all(|(f, e)| *f == e.way));
         }
     }
 

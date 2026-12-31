@@ -1,4 +1,5 @@
 import type { InversiveObject, PnmEngine } from './types';
+import crane from './crane.fold?raw';
 
 /** A ready-made construction, built with the same engine calls the tools make, so it is always a valid document. */
 export interface Example {
@@ -13,6 +14,11 @@ export interface Example {
 }
 
 const steps = (engine: PnmEngine, list: object[]): void => engine.set_timeline(JSON.stringify(list));
+/** A square sheet of paper with its corners at ±4: those are 1 to 4, and the sides AB, BC, CD and DA from 9 on. */
+const paper = (engine: PnmEngine): void => void engine.enter_paper('square', undefined, true);
+const [A, B, C, D, , , , , , BC, CD, DA] = Array.from({ length: 12 }, (_, i) => i + 1);
+/** The crease that does what is said; of several the one with this number. */
+const fold = (engine: PnmEngine, index: number, ...onto: [point: number, target: number][]): number => engine.add_fold(onto.map(([point, target]) => ({ type: 'onto', point, target })), index, [], [], 0, 0)[0];
 const inversive = (engine: PnmEngine, ...kinds: InversiveObject['kind'][]): number[] => [...engine.add_inversive(JSON.stringify(kinds))];
 
 export const EXAMPLES: readonly Example[] = [
@@ -481,6 +487,141 @@ export const EXAMPLES: readonly Example[] = [
       steps(engine, [
         { action: 'param', param: 't', from: 0, to: 6.2832, easing: 'linear', duration_ms: 6000, caption: 'A point on a formula' },
         { action: 'orbit', orbit: { yaw: 0.9 + Math.PI * 2, pitch: 0.45, zoom: 1 }, easing: 'linear', duration_ms: 7000 },
+      ]);
+    },
+  },
+  {
+    id: 'three-folds',
+    title: 'Three folds that solve a cubic',
+    blurb: 'Two points are folded onto two lines at once. The creases touch both parabolas, and their slopes are the roots of t³ + at² + bt + c. Move the sliders.',
+    kind: '2D',
+    build: (engine) => {
+      paper(engine);
+      for (const [name, value] of [['a', 0], ['b', -3], ['c', 1]] as const) engine.set_parameter(name, value, -3, 3);
+      const [p, q, ...ends] = ['P = (0, 1)', 'Q = (c - a, b)', '(-4, -1)', '(4, -1)', '(-a - c, -4)', '(-a - c, 4)'].map((text) => engine.add_formula(text));
+      const [below, beside] = [engine.add_segment(ends[0], ends[1]), engine.add_segment(ends[2], ends[3])];
+      ends.forEach((end) => engine.set_hidden(end, true));
+      const curves = [engine.add_parabola(p, below), engine.add_parabola(q, beside)];
+      ['#f2b25e', '#6fd39a'].forEach((color, i) => { engine.set_style([curves[i], [below, beside][i], [p, q][i]], JSON.stringify({ color })); });
+      const creases = [0, 1, 2].map((i) => fold(engine, i, [p, below], [q, beside]));
+      creases.forEach((crease) => engine.add_measure('slope', [crease]));
+      steps(engine, [
+        { action: 'draw', targets: [curves[0]], duration_ms: 1800, caption: 'P onto its line: the creases touch this parabola' },
+        { action: 'draw', targets: [curves[1]], duration_ms: 1800, caption: 'Q onto its own: they touch this one' },
+        { action: 'draw', targets: creases, duration_ms: 2400, caption: 'Both at once: three creases, and their slopes are the roots' },
+        { action: 'param', param: 'c', from: 1, to: 3, easing: 'smooth', duration_ms: 5000, caption: 'Two of them meet at c = 2 and are gone' },
+        { action: 'param', param: 'c', from: 3, to: 1, easing: 'smooth', duration_ms: 3000 },
+      ]);
+    },
+  },
+  {
+    id: 'angle-in-three',
+    title: 'An angle cut in three',
+    blurb: 'Impossible with ruler and compass, one fold with paper (Abe, 1980). Drag Q to change the angle.',
+    kind: '2D',
+    build: (engine) => {
+      paper(engine);
+      const q = engine.add_point(-1, 3.2);
+      engine.set_label(q, 'Q');
+      const arm = engine.add_ray(A, q);
+      const [half, whole] = [engine.add_point_on(DA, -4, -2.5), engine.add_point_on(DA, -4, -1)];
+      const level = engine.add_formula('y = -2.5');
+      const crease = fold(engine, 0, [A, level], [whole, arm]);
+      const [first, second] = [A, half].map((point) => engine.add_reflection(point, crease));
+      const thirds = [first, second].map((point) => engine.add_ray(A, point));
+      engine.set_style(thirds, JSON.stringify({ color: '#f2b25e' }));
+      ['T', 'S'].forEach((name, i) => engine.set_label([first, second][i], name));
+      engine.add_text('∠BAQ = {∠BAQ:2}', .6, -.4);
+      engine.add_text('∠BAT = {∠BAT:2}', .6, -1.1);
+      steps(engine, [
+        { action: 'draw', targets: [arm], duration_ms: 1400, caption: 'An angle at the corner A' },
+        { action: 'draw', targets: [level], duration_ms: 1400, caption: 'Two points up the side, one twice as high as the other' },
+        { action: 'draw', targets: [crease], duration_ms: 2000, caption: 'One fold: A onto the line, and the upper point onto the arm' },
+        { action: 'draw', targets: thirds, duration_ms: 2000, caption: 'Where A and the lower point land, the angle is cut in three' },
+      ]);
+    },
+  },
+  {
+    id: 'haga',
+    title: 'Thirds from one fold',
+    blurb: 'Fold a corner onto the middle of the opposite side, and another side is cut in the ratio 2 : 1 (Haga). Drag M along the side for other fractions.',
+    kind: '2D',
+    build: (engine) => {
+      paper(engine);
+      const m = engine.add_point_on(CD, 0, 4);
+      engine.set_label(m, 'M');
+      const crease = fold(engine, 0, [B, m]);
+      const image = engine.add_reflection(A, crease);
+      engine.set_label(image, "A'");
+      const side = engine.add_segment(m, image);
+      const x = engine.add_intersection(side, DA, 0);
+      engine.set_label(x, 'X');
+      const cut = engine.add_segment(D, x);
+      engine.set_style([cut, x], JSON.stringify({ color: '#f2b25e' }));
+      engine.add_text('DM = {DM/CD:4} of the side', -1.2, -2.2);
+      engine.add_text('DX = {DX/CD:4} of the side', -1.2, -2.9);
+      steps(engine, [
+        { action: 'draw', targets: [crease], duration_ms: 1800, caption: 'The corner B onto M, the middle of the side' },
+        { action: 'draw', targets: [side], duration_ms: 1600, caption: 'The lower side of the paper lands here' },
+        { action: 'draw', targets: [cut], duration_ms: 1600, caption: 'It crosses the left side at two thirds' },
+      ]);
+    },
+  },
+  {
+    id: 'flat-round-a-point',
+    title: 'Folded flat round a point',
+    blurb: 'Four creases meet: every other angle adds up to 180° (Kawasaki), and mountains and valleys differ by two (Maekawa). Drag a point, then move Fold.',
+    kind: '2D',
+    build: (engine) => {
+      paper(engine);
+      const o = engine.add_point(-.4, -.5);
+      engine.set_label(o, 'O');
+      const rays = ([[2.6, 1.2, 2], [-.8, 2.7, 2], [-3, -1.4, 1]] as const).map(([x, y, way]) => {
+        const ray = engine.add_ray(o, engine.add_point(x, y));
+        engine.fold_part(ray, x, y, way, true);
+        return ray;
+      });
+      engine.add_measure('corner', [o]);
+      const [fourth] = engine.flatten_corner(o);
+      steps(engine, [
+        { action: 'draw', targets: rays, duration_ms: 1800, caption: 'Three creases from a point can go anywhere' },
+        { action: 'draw', targets: [fourth], duration_ms: 1600, caption: 'For the paper to lie flat there is one place for the fourth' },
+        { action: 'fold', from: 0, to: 1, easing: 'smooth', duration_ms: 3500, caption: 'All four at once' },
+        { action: 'fold', from: 1, to: 0, easing: 'smooth', duration_ms: 2500 },
+      ]);
+    },
+  },
+  {
+    id: 'miura',
+    title: 'Miura-ori',
+    blurb: 'The fold of maps and solar panels: one cell of eight creases, repeated over the paper, opens and closes in one movement. Move Fold, or drag the points of the cell in 2D.',
+    kind: '3D',
+    build: (engine) => {
+      paper(engine);
+      const at = [[-4, -4], [-3, -3.5], [-2, -4], [-4, -3], [-3, -2.5], [-2, -3], [-4, -2], [-3, -1.5], [-2, -2]].map(([x, y], i) => ({ x, y, id: i ? engine.add_point(x, y) : A }));
+      // From, to, and whether it is a mountain (1) or a valley (2).
+      for (const [i, j, way] of [[0, 1, 1], [1, 2, 1], [3, 4, 2], [4, 5, 2], [0, 3, 2], [3, 6, 1], [1, 4, 1], [4, 7, 2]]) engine.fold_part(engine.add_segment(at[i].id, at[j].id), (at[i].x + at[j].x) / 2, (at[i].y + at[j].y) / 2, way, true);
+      engine.set_style(at.slice(1).map(({ id }) => id), JSON.stringify({ name_hidden: true }));
+      engine.add_repeat(A, at[2].id, at[6].id);
+      steps(engine, [
+        { action: 'fold', from: 0, to: .8, easing: 'smooth', duration_ms: 5000, caption: 'Every crease moves at once' },
+        { action: 'orbit', orbit: { yaw: 0.9 + Math.PI * 2, pitch: 0.45, zoom: 1 }, easing: 'linear', duration_ms: 6000 },
+        { action: 'fold', from: .8, to: 0, easing: 'smooth', duration_ms: 4000, caption: 'And opens again by two corners' },
+      ]);
+    },
+  },
+  {
+    id: 'crane',
+    title: 'Crane',
+    blurb: 'The whole pattern of a crane, 89 creases, folded by one slider. Its neck and tail turn up when the body has closed.',
+    kind: '3D',
+    build: (engine) => {
+      engine.import_fold(crane, 'crane.fold');
+      for (const { id, kind } of engine.snapshot().objects) if (kind.type === 'point') engine.set_hidden(id, true);
+      steps(engine, [
+        { action: 'fold', from: 0, to: 1, easing: 'smooth', duration_ms: 9000, caption: '89 creases, all from the corners and the middles of the sides' },
+        { action: 'orbit', orbit: { yaw: 0.9 + Math.PI * 2, pitch: 0.45, zoom: 1 }, easing: 'linear', duration_ms: 6000 },
+        { action: 'fold', from: 1, to: 0, easing: 'smooth', duration_ms: 6000 },
       ]);
     },
   },
