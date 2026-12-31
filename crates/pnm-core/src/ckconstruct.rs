@@ -1602,7 +1602,7 @@ impl Construction {
 
 /// The quadric runs on without end: it is all there up to the first distance from the centre of space, and has
 /// dissolved at the second.
-const QUADRIC_FADE: (f64, f64) = (3.0, 8.0);
+pub(crate) const QUADRIC_FADE: (f64, f64) = (3.0, 8.0);
 /// How far a chord of a line on the quadric may be from it, for each unit it is away from the centre (at least one).
 const QUADRIC_SAG: f64 = 6.0e-4;
 /// How often a step of a line on the quadric is halved at most, to follow it or to find where it ends.

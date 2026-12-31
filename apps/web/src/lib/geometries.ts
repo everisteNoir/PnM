@@ -298,10 +298,10 @@ export const TRAITS: Record<GeometryId, Traits> = {
     inSpace: 'The same points on a torus: opposite sides of the square are one · this picture stretches it · drag to orbit · pick a tool to build on it, or drag a point',
   },
   origami: {
-    curved: () => false, grid: 'square', axes: true, globe: false, paper: true, sheet: true, edge: () => null, step: null,
-    welcome: 'A sheet of paper — drag a corner, a point or a side to where it is to land, or tap what the crease is to go through: every fold is a construction',
+    curved: () => false, grid: null, axes: false, globe: false, paper: true, sheet: true, edge: () => null, step: null,
+    welcome: 'A sheet of paper — draw a crease across it, or bring a point or a side to where it is to land: every fold is a construction',
     framed: () => 'The whole sheet',
-    inSpace: 'The sheet in space · drag a point or a side of it to fold it · drag beside it to orbit',
+    inSpace: 'The sheet in space · draw a crease across it to fold it · drag beside it to orbit',
   },
   projective: {
     curved: (model) => model === 'projective_disk', grid: null, axes: false, globe: true, edge: (model) => (model === 'projective_disk' ? 'horizon' : null), step: 0.25,
@@ -477,9 +477,9 @@ const WITHOUT: Record<GeometryId, ReadonlySet<string>> = {
     ...less(UNEVEN, 'parallel', 'conic_five', 'quadrangle'), 'center', 'segment', 'segment_length', 'ray', 'median', 'circle_radius', 'compass', 'polygon', 'angle',
     'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   ]),
-  // Every line here is a crease, and one tool makes them all; nothing is held in place, and a formula gives a point or a straight line.
+  // Every line here is a crease, and one tool makes them all; nothing is held in place, and there are no coordinates to write a formula in.
   origami: new Set([
-    ...ROOM, 'graph_area', 'region_corners', ...ARROWS, ...POLARITY, ...HELD, 'line', 'vector', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'reflect',
+    ...ROOM, ...less(FORMULAS, 'envelope'), ...ARROWS, ...POLARITY, ...HELD, 'line', 'vector', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'reflect',
   ]),
   torus: new Set(GLUED),
   mobius: new Set(GLUED),

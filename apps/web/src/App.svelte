@@ -16,7 +16,7 @@
   import FoldTool from './FoldTool.svelte';
   import CutTool from './CutTool.svelte';
   import MarkTool from './MarkTool.svelte';
-  import { joined, Marks, PAPERS, paperInk, readFolded, VERDICTS, type CornerCheck } from './lib/paper';
+  import { isCrease, joined, Marks, PAPERS, paperInk, readFolded, VERDICTS, type CornerCheck } from './lib/paper';
   import GeometryPanel, { type Blocked } from './GeometryPanel.svelte';
   import Inspector from './Inspector.svelte';
   import KnowledgeGuide from './KnowledgeGuide.svelte';
@@ -26,11 +26,11 @@
   import { scrolls } from './lib/scroll';
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
-  import { risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
+  import { EXCHANGE, risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
   import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
-  import type { BentPlane, GluedView } from './lib/renderer';
+  import type { BentPlane, GluedView, SpaceGround } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
   import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
@@ -301,7 +301,7 @@
   $: noGrid = traits.grid === null;
   /** Whether this view has a grid or axes to turn on, and squares to snap to. What it has not is not offered anywhere: not as a
    * button, in a menu, in the palette or by its key. */
-  $: canGrid = !(closed && mode === '3d') && (modelGrid || !noGrid || (onGlobe && !hyper));
+  $: canGrid = !((closed || traits.paper) && mode === '3d') && (modelGrid || !noGrid || (onGlobe && !hyper));
   $: canAxes = !((closed || traits.paper) && mode === '3d') && (!gridless || (onGlobe && !hyper && !traits.sheet));
   $: canSnapGrid = mode === '2d' && traits.grid === 'square';
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
@@ -355,7 +355,7 @@
   const shownTool = (group: { id: string; tools: DockItem[] }, chosen: Record<string, DockItem>) => (group.tools.includes(chosen[group.id]) ? chosen[group.id] : group.tools[0]);
   // The solids beside a surface of the hyperbolic plane are those of its space.
   /** On a sheet of paper there are no graphs, and what sweeps out a curve is a crease. */
-  const ON_PAPER: Partial<Record<DockItem, string>> = { function: 'Point, line or slider by its formula', envelope: 'Envelope (crease, moving point)' };
+  const ON_PAPER: Partial<Record<DockItem, string>> = { envelope: 'Envelope (crease, moving point)' };
   const labelOf = (id: DockItem, view: string) => (traits.paper ? ON_PAPER[id] : undefined) ?? (view === '2d' && !SPACE_ONLY.includes(id) ? undefined : LABELS_CURVED[view === '2d' ? 'ball' : view]?.[id] ?? LABELS_3D[id]) ?? toolMeta(id).label;
   const iconOf = (id: DockItem, view: string) => ((view !== '2d' || SPACE_ONLY.includes(id)) && ICONS3D[id] ? ICONS3D[id] : ICONS[id]);
   const groupOf = (id: DockItem, among = families) => among.find((group) => group.tools.includes(id));
@@ -555,7 +555,7 @@
       if (key === 'escape') {
         openGroup = null; menuOpen = false; keysOpen = false;
         if (anchorId !== null || picked.length) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
-        else if (tool === 'fold' && foldTool?.pending()) { foldTool.clear(); status = FOLD_HINT; }
+        else if (tool === 'fold' && foldTool?.pending()) { foldTool.clear(); status = foldTool.hint(); }
         else if (tool !== 'select') setTool('select');
         else { selectedId = null; marqueeIds = []; redraw(); }
       } else if (event.shiftKey && key === 'g') toggleGrid();
@@ -593,6 +593,14 @@
     // Whatever is done next finds what the arrows were moving at its place.
     const restKeys = (event: Event) => { if (!(event instanceof KeyboardEvent && (ARROWS[event.key] || event.key === 'Shift'))) keys.settle(); };
     const releaseKey = (event: KeyboardEvent) => { if (ARROWS[event.key]) keys.release(event.key); };
+    // While the view changes it is only looked at. The keys of the browser itself still work.
+    const lookOn = (event: Event) => {
+      if (!passing) return;
+      event.stopImmediatePropagation();
+      if (!embedded && event.cancelable && !(event instanceof KeyboardEvent && (event.ctrlKey || event.metaKey || event.altKey || /^F\d/.test(event.key)))) event.preventDefault();
+    };
+    const HANDS = ['pointerdown', 'pointermove', 'mousedown', 'click', 'dblclick', 'contextmenu', 'wheel', 'keydown', 'touchstart', 'touchmove'];
+    for (const kind of HANDS) window.addEventListener(kind, lookOn, { capture: true, passive: false });
     for (const kind of ['pointerdown', 'keydown', 'blur']) window.addEventListener(kind, restKeys, true);
     window.addEventListener('keydown', canvasKey);
     window.addEventListener('keyup', releaseKey);
@@ -646,6 +654,7 @@
       draft.cancel();
       window.removeEventListener('pagehide', draft.flush);
       cancelAnimationFrame(growing?.frame ?? 0);
+      for (const kind of HANDS) window.removeEventListener(kind, lookOn, true);
       for (const kind of ['pointerdown', 'keydown']) window.removeEventListener(kind, settleGrowing, true);
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
@@ -1744,6 +1753,15 @@
     return true;
   }
 
+  /** Whether the creases are shown on the flat sheet and on folded paper, where they lie over each other, and how much of them is by now. */
+  let creasesShown = { flat: true, folded: false }, creaseP = 1, folded = false, foldCount = 0;
+  $: { if (folds.size > foldCount) creasesShown.flat = true; foldCount = folds.size; } // a new one is always seen
+  function toggleCreases(): void {
+    const at = folded ? 'folded' : 'flat';
+    creasesShown[at] = !creasesShown[at];
+    status = creasesShown[at] ? 'The creases are shown' : 'The creases are hidden: the paper alone';
+    kick();
+  }
   /** Whether the faces between the creases are painted in two colours, and how far they are by now. */
   let twoColours = false, twoP = 0;
   let tints: { of: PointPositions; objects: GeometryObject[]; rings: Float64Array[] } | null = null;
@@ -1765,7 +1783,7 @@
   /** Moves the paper and its colours on; whether they are still on their way. */
   function stepPaper(dt: number): boolean {
     if (!traits.paper) return false;
-    const was = [paperShare, twoP];
+    const was = [paperShare, twoP, creaseP];
     if (paperGoal) {
       const at = paperShare + (paperGoal.to - paperShare) * (1 - Math.exp(-Math.min(48, dt) / paperGoal.ms)), done = Math.abs(paperGoal.to - at) < .002;
       putShare(done ? paperGoal.to : at);
@@ -1775,7 +1793,10 @@
     const goal = twoColours && (!foldTool?.folding() || foldTool.layered() !== null) ? 1 : 0;
     if (twoP !== goal) twoP = goal > twoP ? Math.min(1, twoP + dt / 260) : Math.max(0, twoP - dt / 160);
     engine!.set_faces(twoP > 0);
-    const moved = was[0] !== paperShare || was[1] !== twoP;
+    folded = paperShare > 0 || (foldTool?.layered() ?? null) !== null;
+    const shown = creasesShown[folded ? 'folded' : 'flat'] ? 1 : 0;
+    if (creaseP !== shown) creaseP = shown > creaseP ? Math.min(1, creaseP + dt / 240) : Math.max(0, creaseP - dt / 240);
+    const moved = was[0] !== paperShare || was[1] !== twoP || was[2] !== creaseP;
     if (moved && mode === '3d') space3d?.sync(false, true, true);
     const cutting = !!cutTool?.step(dt), framing = stepCell(dt);
     return moved || cutting || framing || !!markTool?.step(dt) || marks.moving(performance.now());
@@ -1851,10 +1872,12 @@
     else if (phase === 'up') cutTool!.up();
     return true;
   }
+  const overPaper = (context: CanvasRenderingContext2D): boolean => { foldTool?.drawOver(context, (at) => space3d!.placeOf(at)); return false; };
   /** The pointer on the sheet in space. */
   function foldInSpace(phase: 'down' | 'move' | 'hover' | 'up' | 'click', hit: GlobeHit): boolean {
     let at = hit.world;
-    if (stack && phase !== 'up') { const [x, y] = engine!.kept_under(space3d!.rayAt(hit.x, hit.y), phase === 'move'); at = x === undefined ? null : { x, y }; }
+    // A crease is also drawn from just beside the paper, and its side is meant where it was before it was lifted.
+    if (phase !== 'up' && (stack || (!at && foldTool!.draws()))) { const [x, y] = engine!.kept_under(space3d!.rayAt(hit.x, hit.y), !stack || phase === 'move'); at = x === undefined ? null : { x, y }; }
     if (phase === 'down') return !!at && ((!asItLies() && openSheet()) || foldTool!.down(at, coarse));
     if (phase === 'up') foldTool!.up();
     else if (phase === 'move' && at) foldTool!.move(at, coarse);
@@ -2507,7 +2530,7 @@
   }
 
   function settleSurface(): void {
-    if (passing) space3d?.arrive();
+    settlePassing();
     if (!rising || !engine) return;
     cancelAnimationFrame(rising.frame);
     rising = null;
@@ -2562,6 +2585,22 @@
   /** The change between the flat view and space while it is on its way: `up` into space. The flat picture lies in the
    *  scene all the while, seen as the camera sees the plane, and what is bent bends as it goes. */
   let passing: 'up' | 'down' | null = null;
+  /** How much of the grid and the axes of the flat picture is already as in space: they change before the pictures are exchanged, and
+   *  back after it. */
+  let groundP = 0, groundTo: 0 | 1 | null = null, ground: Omit<SpaceGround, 'share'> | null = null;
+  const GROUND_MS = 280;
+  /** Only a plane that stays flat in space has its grid and axes there; elsewhere the axes go back into the origin first. */
+  function readGround(): void {
+    const has = traits.axes && !!space3d && (axesP > 0 || (gridP > 0 && isFlat()));
+    ground = !has ? null : isFlat() ? space3d!.groundIn(tableView()) : { reach: 0, floor: null };
+  }
+  /** Ends the change of view at once: something else is going to be shown. */
+  function settlePassing(): void {
+    if (!passing) return;
+    if (passing === 'up' && mode === '2d') passing = null; else space3d?.arrive();
+    groundP = 0;
+    passing = groundTo = null;
+  }
   /** What is shown in space; it stays so while that is left. */
   let scene = { globe: false, ball: false, closed: false, surface: '' };
   $: if (passing !== 'down') scene = { globe: round, ball: hyper && !round, closed: closed && mode === '3d', surface: hyper && onSurface ? surface : traits.net ? 'net' : traits.sheet ? surfaceKind ?? 'sheet' : '' };
@@ -2570,7 +2609,7 @@
   /** The flat picture as space has it. */
   function tableView(): TableView {
     const [unit = 1, upright = 0, x = 0, y = 0] = hyper ? [engine?.curvature_rim()] : isFlat() ? [] : engine?.flat_in_space() ?? [], scale = WORLD_SCALE * view.zoom;
-    return { x: canvas.clientWidth / 2 + view.x + x * scale, y: canvas.clientHeight / 2 + view.y - y * scale, unit: unit * scale, upright: !!upright, flat: isFlat(), round: traits.globe && !proj && !inversive };
+    return { x: canvas.clientWidth / 2 + view.x + x * scale, y: canvas.clientHeight / 2 + view.y - y * scale, unit: unit * scale, upright, flat: isFlat(), round: traits.globe && !proj && !inversive };
   }
   function bendTo(rise: number): void {
     if (!engine || isFlat()) return;
@@ -2586,14 +2625,14 @@
   function passed(time: number, share: number): void {
     if (!passing || !space3d) return;
     const flat = figure.style, deep = space3d.layer().style;
-    // What bends is soon another picture than the flat one, which goes before that begins. Under the sphere of an inversive
-    // plane the flat one stays.
-    const seen = Math.max(0, Math.min(1, isFlat() || inversive ? (time - .5) / .45 : (time - .8) / .18));
+    // The pictures are exchanged while the plane is seen from straight above. Under the sphere of an inversive plane the flat one
+    // stays, and tilts with it.
+    const seen = Math.max(0, Math.min(1, inversive ? (time - .4) / .4 : (time - EXCHANGE) / (1 - EXCHANGE)));
     bendTo(risen(time));
     if (time > 0 && time < 1) {
       flat.transition = deep.transition = 'none';
       flat.transformOrigin = '0 0';
-      flat.transform = space3d.planeTransform();
+      flat.transform = inversive ? space3d.planeTransform() : 'none';
       // What is in both is as strong as ever while the one fades into the other.
       flat.opacity = String(Math.sqrt(seen));
       deep.transform = 'none';
@@ -2602,7 +2641,20 @@
     }
     if (time === 1) { fold = 1; if (hyper) engine?.set_surface('ball', 'ball', 1); else engine?.set_rise(1); engine?.set_space_turn(spaceTurn); }
     for (const style of [flat, deep]) for (const name of ['transition', 'transform', 'transform-origin', 'opacity']) style.removeProperty(name);
-    passing = null;
+    if (time === 1 && groundP > 0) { groundTo = 0; kick(); } // its grid and axes are still those of space
+    else { groundP = 0; passing = null; }
+  }
+
+  /** Changes the view as the hand asks for it: the grid and the axes of the plane first become those of space. */
+  function turnView(): void {
+    if (passing) return;
+    if (mode === '3d') { setMode('2d'); return; }
+    if (traitsOf(family, place).space !== false) {
+      plane3d = planeItems();
+      readGround();
+      if (ground) { passing = 'up'; groundTo = 1; kick(); return; }
+    }
+    setMode('3d');
   }
 
   function setMode(next: '2d' | '3d'): void {
@@ -2610,6 +2662,7 @@
     if (next === '3d' && traitsOf(family, place).space === false) { status = 'This plane has no 3D view'; return; }
     if (!passing) settleSurface();
     passing = next === '3d' ? 'up' : 'down';
+    if (next === '2d') { readGround(); groundP = ground ? 1 : 0; }
     if (next === '3d') {
       mode = '3d';
       flatAsleep = true;
@@ -2887,8 +2940,6 @@
   }
 
   let formula = 'sin(x)';
-  // No sheet of paper has a graph on it.
-  $: if (traits.paper && formula === 'sin(x)') formula = '(1, 2)'; else if (!traits.paper && formula === '(1, 2)') formula = 'sin(x)';
   function addFunction(): void {
     if (!engine) return;
     try {
@@ -2907,7 +2958,6 @@
       refresh();
       const last = snapshot.objects.find((o) => o.id === selectedId);
       status = last?.kind.type === 'point_at' ? `Point ${objectTitle(last)} at (${last.kind.data.x}, ${last.kind.data.y})`
-        : traits.paper ? (straights.has(selectedId) ? `Line ${formula}` : `Line ${formula} · it does not cross the paper now`)
         : last && isInequality(last) ? `Region of ${formula}` : formula.includes('=') && !/^\s*(y|\w+\(x\))\s*=/.test(formula) ? `Curve ${formula}` : `Graph of ${formula}`;
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
@@ -3401,7 +3451,7 @@
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     const shown = folded ? folded.points : traits.finite ? lattice.places : morphedPositions(performance.now());
-    drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}` }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts: folded && paperShare ? [] : ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
+    drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}`, ground: groundP > 0 && ground ? { share: eased(groundP), ...ground } : null }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts: folded && paperShare ? [] : ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       drawShape(context);
       foldTool?.draw(context, screenAt, accent(), isManim());
@@ -3421,7 +3471,7 @@
     placed = all ? folded!.points : null;
     return {
       faces: folded?.faces ?? [{ ring: engine!.paper_outline(), back: false, other: false, shade: 0 }], ink: paperInk(snapshot.geometry?.paper?.colours), folded, all, share: all ? layers ?? paperShare : foldTool?.share() ?? 0,
-      creases: (all && !paperShare && layers === null ? null : folded?.creases) ?? marks.read(engine!, snapshot.objects, positions, performance.now()), two: twoP, tint: twoP > 0 && !all ? tintsNow() : [], checks: corners, stiff: all && pattern && !pattern.flat ? stiffNow() : [],
+      creases: (all && !paperShare && layers === null ? null : folded?.creases) ?? marks.read(engine!, snapshot.objects, positions, performance.now()), shown: eased(creaseP), two: twoP, tint: twoP > 0 && !all ? tintsNow() : [], checks: corners, stiff: all && pattern && !pattern.flat ? stiffNow() : [],
     };
   }
 
@@ -3490,6 +3540,7 @@
     if (leaving || (spread && now - spread.t0 < RINGS_MS)) busy = true;
     if ((normed || hilbert || shapes.shown) && followShape(dt)) busy = true;
     if (turnWheel(dt)) busy = true;
+    if (groundTo !== null) { groundP = groundTo ? Math.min(1, groundP + dt / GROUND_MS) : Math.max(0, groundP - dt / GROUND_MS); busy = true; }
     if (axesP !== axesTarget) { axesP = axesTarget > axesP ? Math.min(1, axesP + step) : Math.max(0, axesP - step * .7); busy = true; }
     pulses = pulses.filter((pulse) => now - pulse.t0 < 1100);
     if (pulses.length) busy = true;
@@ -3513,6 +3564,7 @@
       if (turning) busy = true;
     }
     redraw();
+    if (groundP === groundTo) { groundTo = null; if (groundP) setMode('3d'); else passing = null; }
     if (busy) kick(); else lastFrame = 0;
   }
 
@@ -3803,7 +3855,7 @@
       tool = next;
       remember(next);
       openGroup = null;
-      status = (traits.paper ? next === 'function' ? LINE_HINT : next === 'mark' ? MARK_HINT : next === 'cut' ? CUT_HINT : null : null) ?? space3d?.useTool(next) ?? '';
+      status = (traits.paper ? next === 'mark' ? MARK_HINT : next === 'cut' ? CUT_HINT : null : null) ?? space3d?.useTool(next) ?? '';
       return;
     }
     tool = next;
@@ -3817,19 +3869,17 @@
       : next === 'point'
         ? 'Click the canvas to create a point'
         : next === 'function'
-          ? traits.paper ? LINE_HINT : 'Type a formula in x, an equation, inequalities, a point as (1, 2), or k = 2 for a slider, and press Enter'
+          ? 'Type a formula in x, an equation, inequalities, a point as (1, 2), or k = 2 for a slider, and press Enter'
           : next === 'graph_area' ? AREA_HINT
           : next === 'region_corners' ? 'Click the region that the inequalities have in common'
-          : next === 'fold' ? FOLD_HINT
+          : next === 'fold' ? foldTool?.hint() ?? ''
           : next === 'mark' ? MARK_HINT
           : next === 'cut' ? CUT_HINT
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
   }
 
-  const FOLD_HINT = 'Drag a point or a side to where it is to land, or tap a point or a line the crease goes through';
   const CUT_HINT = 'Draw a straight line across the paper: it is cut there through all its layers, and the smaller part falls off';
   const MARK_HINT = 'Tap a line, or the part of it between two others, to fold it for good as a mountain or a valley';
-  const LINE_HINT = 'Type a point as (1, 2), a line as x = 2, or k = 2 for a slider, and press Enter';
   const AREA_HINT = 'Click a graph where the region begins: a number, or a point on it';
   /** The graph a region is being made under, and where it begins. */
   let areaFrom: { graph: number; from: string } | null = null;
@@ -3936,7 +3986,7 @@
   }
 
   function handlePointerDown(event: PointerEvent): void {
-    if (passing) space3d?.arrive();
+    settlePassing();
     settleTurn();
     settleModel();
     settleBend();
@@ -4653,7 +4703,7 @@
   function handleWheel(event: WheelEvent): void {
     if (scrollsPage(event)) return;
     event.preventDefault();
-    if (passing) space3d?.arrive();
+    settlePassing();
     const rect = canvas.getBoundingClientRect();
     zoomAt(event.clientX - rect.left, event.clientY - rect.top, Math.exp(-event.deltaY * 0.0014));
   }
@@ -4809,8 +4859,6 @@
     }
     if (!gridSnap || !canSnapGrid) return [x, y];
     const [sx, sy] = engine.snap_to_grid(x, y, GRID_STEP);
-    // The nearest node of the grid may lie beside the paper.
-    if (traits.paper && !corner) { const [px, py] = engine.paper_place(sx, sy); return [px, py]; }
     return [sx, sy];
   }
 
@@ -5249,6 +5297,7 @@
   }
   $: pinnedPoints = fixedPoints(snapshot.constraints);
   /** The creases, which are dashed in space too. */
+  $: folds = new Set(traits.paper ? snapshot.objects.filter(isCrease).map((o) => o.id) : []);
   $: creases = new Set(traits.paper ? snapshot.objects.filter((o) => o.style?.dash && o.style.dash !== 'solid').map((o) => o.id) : []);
   $: globeTones = new Map(snapshot.objects.flatMap((o) => { const color = toneOf(o, pinnedPoints, !!prime); return color ? [[o.id, color] as const] : []; }));
   $: functionObjects = snapshot.objects.filter(isFunctionObject);
@@ -5441,7 +5490,7 @@
       ...(flat && bendable ? [action('curvature-panel', bendOpen && !bendAside ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
       action('theme', look === 'space' ? 'Switch to the Manim theme' : 'Switch to the Space theme', () => setTheme(look === 'space' ? 'manim' : 'space'), undefined, 'View'),
       action('objects', 'Show or hide the Objects panel', toggleInspector, undefined, 'View'),
-      action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', () => setMode(flat ? '3d' : '2d'), undefined, 'View'),
+      action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', turnView, undefined, 'View'),
       action('keys', 'Keyboard shortcuts', () => (keysOpen = true), '?', 'Help'),
       action('toolbar', 'Customize the toolbar', () => (toolbarOpen = true), undefined, 'View'),
       action('formulas', 'Functions and equations', openReference, undefined, 'Help'),
@@ -5471,7 +5520,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:landing class:mode-3d={mode === '3d'} class:on-paper={traits.paper} class:stack-dock={stackDock} class:low class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
+<div class="app-shell" class:passing={!!passing} class:landing class:mode-3d={mode === '3d'} class:on-paper={traits.paper} class:stack-dock={stackDock} class:low class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
@@ -5501,7 +5550,7 @@
     </div>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} foot={panelFoot} aside={bendSide} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} {...scene} leaving={passing === 'down'} onpass={passed} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} {creases} table={tableView} trail={tool === 'fold'} paper={traits.paper ? paperInk(snapshot.geometry?.paper?.colours) : null} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={traits.paper ? (cutLines.length ? cutLines : markLines.length ? markLines : cellLines.length ? cellLines : foldLines) : plane3d} two={twoP} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round && !traits.paper ? globeGrid : showGrid) && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !traits.paper && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
+    <Space3D bind:this={space3d} {engine} foot={panelFoot} aside={bendSide} head={dockFoot()} onfocus={canvasFocus} onblur={canvasBlur} {...scene} leaving={passing === 'down'} onpass={passed} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} {creases} {folds} foldsShown={eased(creaseP)} edgesShown={(1 - eased(creaseP)) * Math.min(1, 4 * paperShare)} table={tableView} trail={tool === 'fold'} paper={traits.paper ? paperInk(snapshot.geometry?.paper?.colours) : null} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={traits.paper ? overPaper : drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={traits.paper ? (cutLines.length ? cutLines : markLines.length ? markLines : cellLines.length ? cellLines : foldLines) : plane3d} two={twoP} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !traits.paper && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !traits.paper && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -5524,7 +5573,7 @@
   </main>
 
   {#if !embedded}
-    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} {marked} {pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
+    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} creased={folds.size > 0} creasesOn={creasesShown[folded ? 'folded' : 'flat']} {toggleCreases} {marked} {pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {enterPaper} setPaper={setPaperTo} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {toFlat} away={!bendHere} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 
@@ -5619,7 +5668,7 @@
       <!-- At K = 0 one picture has straight lines and true angles: there is nothing to change to. -->
       {#if MODELS[geometry.id] && mode === '2d' && !(family === 'cayley_klein' && documentK === 0)}<button transition:unfold={{ gap: 8 }} class="glass-button mode-toggle view-toggle" aria-label={`${modelOf(model).name} model · switch to the ${nextModel(family, model).name} model`} data-tip={`${modelOf(model).note} · click for ${nextModel(family, model).name}`} onclick={() => switchModel(nextModel(family, model).id)}>{modelOf(model).name}</button>{/if}
       {#if proj && mode === '2d'}<button transition:unfold={{ gap: 8 }} class="glass-button mode-toggle view-toggle" aria-label={projDisk ? 'Disk view · switch to the affine chart' : 'Chart view · switch to the disk'} data-tip={projDisk ? 'The whole plane · click for the affine chart' : 'The plane z = 1 · click for the disk'} onclick={toggleProjectiveView}>{projDisk ? 'Disk' : 'Chart'}</button>{/if}
-      {#if traits.space !== false}<button transition:unfold={{ gap: 8 }} class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={() => setMode(mode === '3d' ? '2d' : '3d')}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
+      {#if traits.space !== false}<button transition:unfold={{ gap: 8 }} class:active={mode === '3d'} class="glass-button mode-toggle" aria-label={mode === '3d' ? 'Switch to 2D' : 'Switch to 3D'} data-tip={mode === '3d' ? 'Click for 2D' : proj ? 'Click for the sphere model' : traits.globe ? 'Click for the sphere' : 'Click for the 3D view'} onclick={turnView}>{mode === '3d' ? '3D' : '2D'}</button>{/if}
       <button class:active={showInspector} class="glass-button" aria-label="Objects and properties" aria-expanded={showInspector} data-tip="Objects" onclick={toggleInspector}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg></button>
     </div>
 
@@ -5792,7 +5841,7 @@
       {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
       {#if tool === 'function'}
         <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
-          <label class="param">{traits.paper ? 'point / line' : 'y = / equation'} <input bind:this={formulaInput} placeholder={traits.paper ? '(1, 2)   or   x = 2   or   k = 2' : 'sin(x)   or   x^2 + y^2 = 1   or   x >= 0, x + 2y < 4   or   (1, 2)'} type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
+          <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1   or   x >= 0, x + 2y < 4   or   (1, 2)" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>
           <button class="param-go" onclick={addFunction}>Plot</button>
           {#if formulaError}<span class="formula-error" transition:glide={{ y: 0, duration: 160 }}>{formulaError}</span>{/if}
           {#if suggestions.length}

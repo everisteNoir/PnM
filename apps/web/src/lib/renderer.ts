@@ -1,4 +1,4 @@
-import { joined, blended, foldsFlat, WAY_DASH, type CornerCheck, type FoldedSheet, type PaperFace, type WayRun } from './paper';
+import { joined, blended, foldsFlat, isCrease, WAY_DASH, type CornerCheck, type FoldedSheet, type PaperFace, type WayRun } from './paper';
 import { BESIDE_SANS, laidText, paint, type Laid } from './formula';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName } from './curveNames';
 import { CREST, CREST_END, CurveLayer, FRONT_PX, type CurveStroke, type Dot, type PathSink } from './glLayer';
@@ -106,6 +106,8 @@ export interface PaperNow {
   all: boolean;
   /** The lines that are folded for good, in their parts. */
   creases: Map<number, WayRun[]>;
+  /** How much of the creases is seen. */
+  shown: number;
   /** How far the faces between the creases show in two colours, and on the flat sheet those in the second one. */
   two: number; tint: Float64Array[];
   checks: CornerCheck[];
@@ -489,7 +491,7 @@ export function hitTestCurve(
   let nearest: number | null = null;
   let nearestDistance = tolerance;
   for (const object of construction.objects) {
-    if (object.hidden) continue;
+    if (object.hidden || (paper && paper.shown < .5 && isCrease(object))) continue;
     let distance = Infinity;
     const dots = finite?.dots.get(object.id) ?? [];
     for (let i = 0; i < dots.length; i += 2) {
@@ -591,8 +593,13 @@ export function hitTestCurve(
   return nearest;
 }
 
+/** How strong the axes are in space. */
+export const AXIS_ALPHA = .28;
+/** What the grid and the axes become before the plane is seen in space: `share` of the way there, how far the axes go from the origin
+ * in that picture, in pixels (0 where it has none yet), and its floor, where it has one. */
+export interface SpaceGround { share: number; reach: number; floor: ((context: CanvasRenderingContext2D) => void) | null }
 /** `gridProgress` / `axesProgress` (0..1) animate toggling: the grid and axes spread out from the origin while fading in or out. */
-export interface DisplayOptions { showGrid: boolean; showAxes: boolean; /** Without the words beside what is glued. */ bare?: boolean; gridProgress?: number; axesProgress?: number; /** What the grid is a grid of: another one takes the place of the last. */ gridOf?: string; }
+export interface DisplayOptions { showGrid: boolean; showAxes: boolean; /** Without the words beside what is glued. */ bare?: boolean; gridProgress?: number; axesProgress?: number; /** What the grid is a grid of: another one takes the place of the last. */ gridOf?: string; ground?: SpaceGround | null; }
 /** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
 export interface Preview { kind: 'line' | 'segment' | 'ray' | 'circle'; from: Vec2; to: Vec2; /** World-space polyline `[x0, y0, ...]` of the hyperbolic geodesic, when the preview is not a straight line. */ geodesic?: Float64Array; /** The circle as drawn in the disk (centre and radius in world units), when a hyperbolic circle is being made. */ ring?: { center: Vec2; radius: number }; }
 export interface Pulse { x: number; y: number; t0: number; }
@@ -669,6 +676,7 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
   } else if (object.hidden) {
     alpha = lit ? .3 : 0; // a hidden object can still be peeked at while selected
   }
+  if (paper && paper.shown < 1 && !lit && isCrease(object)) alpha *= paper.shown;
   const timeline = extras.timeline?.get(object.id);
   return timeline === undefined ? alpha : alpha * timeline;
 }
@@ -882,7 +890,7 @@ function drawMovingGrid(on: CanvasRenderingContext2D, grid: GridPicture, fronts:
 }
 
 /** The lettering of the drawing: the system face, or Computer Modern (KaTeX's) in the Manim theme, a little larger. */
-function uiFont(px: number, style = ''): string {
+export function uiFont(px: number, style = ''): string {
   const face = isManim() ? `${Math.round(px * 1.2)}px KaTeX_Main, "Latin Modern Roman", "CMU Serif", serif` : `${px}px system-ui, sans-serif`;
   return style ? `${style} ${face}` : face;
 }
@@ -970,7 +978,17 @@ export function drawConstruction(
   const ruled = (isManim() && construction.objects.some((o) => o.style?.arrow || ['polygon', 'sector', 'graph_area'].includes(o.kind.type) || isInequality(o))) || paper ? null : layer;
 
   if (tint && tint.strength > .002) drawTint(below(), tint, width, height, cx, cy, scale);
-  const gridP = display.showGrid ? display.gridProgress ?? 1 : 0;
+  const gridP = display.showGrid ? display.gridProgress ?? 1 : 0, { share = 0, reach = 0, floor } = display.ground ?? {};
+  if (floor && share > 0) {
+    // The one grid fades into the other: the lines they share stay where they are.
+    const on = below();
+    on.save();
+    on.globalAlpha = share;
+    floor(on);
+    on.restore();
+    on.save();
+    on.globalAlpha = 1 - share;
+  }
   const { now: laid, old: gone, turned } = followGrid(gridP > 0 ? pictureOf(display.gridOf ?? '', gridP) : null, performance.now());
   /** From the origin of the grid to the nearest and the farthest place of the canvas. */
   const span = (): [number, number] => [Math.hypot(Math.max(0, -cx, cx - width), Math.max(0, -cy, cy - height)), Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy))];
@@ -1014,31 +1032,34 @@ export function drawConstruction(
     rings(distanceShape.rings, full);
   }
 
+  if (floor && share > 0) below().restore();
+
   const axesP = display.showAxes ? easeInOut(display.axesProgress ?? 1) : 0;
   if (axesP > 0.002) {
     // The axes stretch out from the origin in both directions.
-    const half = Math.max(width, height) * axesP, pen = ruled ?? canvasPen(below());
+    const half = Math.max(width, height) * axesP, pen = ruled ?? canvasPen(below()), left = 1 - share;
     // At negative curvature the plane, and its axes with it, ends at the boundary; the elliptic one at its rim.
     const end = bent && (bent.rim < 0 || bent.closed) ? Math.min(half, Math.abs(bent.rim) * scale) : half;
     const endX = Math.min(end, axisEnds[0] * scale), endY = Math.min(end, axisEnds[1] * scale);
     // Manim's axes are plain white and as strong as any line.
-    const style = plainStroke(inkRgb(), isManim() ? 1.6 : 1.2, (isManim() ? .8 : .3) * Math.min(1, axesP * 1.6));
+    const style = plainStroke(inkRgb(), (isManim() ? 1.6 : 1.2) * left + share, (isManim() ? .8 : .3) * Math.min(1, axesP * 1.6) * left + AXIS_ALPHA * share);
+    // In space they go one way only, and not as far: from the sides of the picture each end is drawn in to there.
     pen.beginPath();
-    pen.moveTo(Math.max(0, cx - endX), cy);
-    pen.lineTo(Math.min(width, cx + endX), cy);
+    pen.moveTo(cx + (Math.max(0, cx - endX) - cx) * left, cy);
+    pen.lineTo(cx + (Math.min(width, cx + endX) - cx) * left + reach * share, cy);
     pen.stroke(style);
     pen.beginPath();
-    pen.moveTo(cx, Math.max(0, cy - endY));
-    pen.lineTo(cx, Math.min(height, cy + endY));
+    pen.moveTo(cx, cy + (Math.min(height, cy + endY) - cy) * left);
+    pen.lineTo(cx, cy + (Math.max(0, cy - endY) - cy) * left - reach * share);
     pen.stroke(style);
   }
 
   if (spacetime) {
     // Light through the origin, stretching out with the axes, and the names of the two directions.
-    if (axesP > 0.002) {
-      const reach = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
+    if (axesP > 0.002 && share < 1) {
+      const there = Math.min(1, axesP * 1.6) * (1 - share), far = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
       // Light runs at `lightSlope`: as time becomes absolute it lies down flat.
-      const rise = reach * Math.min(1, lightSlope), run = reach * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
+      const rise = far * Math.min(1, lightSlope), run = far * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
       context.beginPath();
       context.setLineDash([3, 7]);
       context.moveTo(cx - run, cy + rise);
@@ -1046,7 +1067,7 @@ export function drawConstruction(
       context.moveTo(cx - run, cy - rise);
       context.lineTo(cx + run, cy + rise);
       context.lineWidth = 1.2;
-      context.strokeStyle = `rgba(${LIGHT},${.34 * Math.min(1, axesP * 1.6)})`;
+      context.strokeStyle = `rgba(${LIGHT},${.34 * there})`;
       context.stroke();
       context.setLineDash([]);
       // The system's italic face is used nowhere else, and loading it would stop the picture for a sixth of a second.
@@ -1054,7 +1075,7 @@ export function drawConstruction(
       context.font = isManim() ? uiFont(13, 'italic') : uiFont(13);
       context.textAlign = 'center';
       context.textBaseline = 'middle';
-      context.fillStyle = `rgba(${inkRgb()},${.55 * Math.min(1, axesP * 1.6)})`;
+      context.fillStyle = `rgba(${inkRgb()},${.55 * there})`;
       const name = (letter: string, x: number, y: number) => {
         context.save();
         context.translate(x, y);
@@ -1229,7 +1250,7 @@ export function drawConstruction(
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
     if (silentCurves.has(object.id) && !fading) continue;
-    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || paper?.creases.has(object.id) || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
+    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || paper?.creases.has(object.id) || (paper && paper.shown < 1 && isCrease(object)) || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
       const group = shared.get(tone);
@@ -1554,7 +1575,7 @@ function drawNet(context: CanvasRenderingContext2D, { faces, folds, cuts }: Poly
 
 /** The sheet of paper, over the grid, with the part that is folded over throwing a shadow on the other; then what is painted on it, and faintly what lies
  * under the part on top. */
-function drawPaper(context: CanvasRenderingContext2D, { faces, ink, folded, share, all, two, tint }: PaperNow, construction: Construction, extras: Extras, lit: (id: number) => boolean, width: number, height: number, view: CanvasView): void {
+function drawPaper(context: CanvasRenderingContext2D, { faces, ink, folded, share, all, two, tint, shown }: PaperNow, construction: Construction, extras: Extras, lit: (id: number) => boolean, width: number, height: number, view: CanvasView): void {
   const trace = (run: ArrayLike<number>, dx = 0, dy = 0) => {
     context.beginPath();
     let down = false;
@@ -1599,7 +1620,7 @@ function drawPaper(context: CanvasRenderingContext2D, { faces, ink, folded, shar
       const object = objects.get(id), alpha = object ? visibility(object, extras, lit(id)) : 0;
       if (alpha <= .003) continue;
       const { rgb, core, dash } = strokeOf(false, toned(object!));
-      context.globalAlpha = Math.min(1, alpha) * .22;
+      context.globalAlpha = Math.min(1, alpha) * .22 * shown;
       context.setLineDash([...(dash ?? [])]);
       trace(run);
       context.lineWidth = Math.min(core, 1.7);
@@ -1611,7 +1632,7 @@ function drawPaper(context: CanvasRenderingContext2D, { faces, ink, folded, shar
   const now = performance.now(), blend = 1 - Math.exp(-Math.min(64, now - coversAt) / 80);
   coversAt = now;
   for (const id of new Set([...covers.keys(), ...(folded?.covered ?? [])])) {
-    const from = covers.get(id) ?? 1, to = folded?.covered.has(id) ? .2 : 1, next = Math.abs(to - from) < .01 ? to : from + (to - from) * blend;
+    const from = covers.get(id) ?? 1, to = folded?.covered.has(id) ? .2 * shown : 1, next = Math.abs(to - from) < .01 ? to : from + (to - from) * blend;
     if (next === 1) covers.delete(id); else covers.set(id, next);
     if (next !== to) covering = true;
   }

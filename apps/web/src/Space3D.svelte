@@ -11,7 +11,7 @@
   import { isManim, onTheme } from './lib/theme';
   import type { SpaceName } from './lib/curveNames';
   import { readCopies } from './lib/spaceCopies';
-  import { FADING_SOLIDS, Viewer3D, eachCorner, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type TableView, type Vec3 } from './lib/viewer3d';
+  import { FADING_SOLIDS, PAPER_SHOWS, Viewer3D, eachCorner, type GlobeHit, type Laid, type SpaceData, type SpaceItem, type TableView, type Vec3 } from './lib/viewer3d';
   import { downloadFile, measured, type PdfFace } from './lib/files';
   import { Stack } from './lib/layers';
   import type { Held } from './lib/keyMoves';
@@ -52,6 +52,10 @@
   /** The front and the back of a sheet of paper, as `r,g,b`, and the objects drawn dashed on it. */
   export let paper: [string, string] | null = null;
   export let creases: ReadonlySet<number> = new Set();
+  /** The objects that are folded, how much of them is seen, and how much of the edges of the paper where they are not. */
+  export let folds: ReadonlySet<number> = new Set();
+  export let foldsShown = 1;
+  export let edgesShown = 0;
   /** How far the faces between the creases show in two colours. */
   export let two = 0;
   /** How the sheet is seen in the flat picture. */
@@ -329,8 +333,10 @@
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     if (paper) for (const item of data.items) {
-      if (item.label === 'paper' || item.label === 'paper other') { const other = paper[item.label === 'paper' ? 0 : 1]; item.paper = [blended(paper[0], other, two), blended(paper[1], other, two)]; }
+      if (item.label === 'paper' || item.label === 'paper other') { const other = paper[item.label === 'paper' ? 0 : 1]; item.paper = [blended(paper[0], other, two), blended(paper[1], other, two)]; item.shows = PAPER_SHOWS * foldsShown; }
       if (item.id !== undefined && creases.has(item.id)) item.dashed = true;
+      if (item.id !== undefined && foldsShown < 1 && folds.has(item.id)) item.share = foldsShown;
+      if (item.label === 'edge') { item.label = undefined; item.opacity = .5; item.size = .8; item.share = edgesShown; }
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
     for (const item of data.items) {
@@ -1008,12 +1014,18 @@
   /** Goes back into the flat picture, or up again from there. */
   export function pass(to: 0 | 1): void { viewer?.pass(table(), to); }
   export function arrive(): void { viewer?.arrive(); }
+  /** How far the axes of space go in the flat picture, in its pixels, and what draws the floor there. */
+  export function groundIn(at: TableView): { reach: number; floor: (context: CanvasRenderingContext2D) => void } {
+    if (!visible) sync(false);
+    return { reach: viewer?.axesIn(at) ?? 0, floor: (context) => viewer?.floorIn(at, context) };
+  }
   export function warm(): void { viewer?.warm(); }
   export function planeTransform(): string { return viewer?.planeTransform() ?? 'none'; }
   export function getOrbit(): { yaw: number; pitch: number; zoom: number } { return viewer?.getOrbit() ?? { yaw: 0.9, pitch: 0.45, zoom: 1 }; }
   export function setOrbit(yaw: number, pitch: number, zoom: number): void { viewer?.setOrbit(yaw, pitch, zoom); }
   /** Draws the view again, when the letters of a formula have come. */
   export function redraw(): void { viewer?.kick(); }
+  export function placeOf(at: Vec3): { x: number; y: number } | null { return viewer!.place(at); }
   export function rayAt(x: number, y: number): Float64Array { return viewer!.rayAt(x, y); }
   /** Where a place of the outline is on the screen, on the right of the body: as far from the axis as `x` and as high as `y`. */
   export function rimSpot(at: { x: number; y: number }): { x: number; y: number } | null { return viewer?.across(at.x, at.y) ?? null; }

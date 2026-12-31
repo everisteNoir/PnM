@@ -7,13 +7,20 @@ All notable changes to PnM are documented here.
 ### Added
 
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. One tool, **Fold**, does
-  all seven axioms: drag a point or a line to where it is to land, tap what the crease goes through, and the paper is folded under the hand. The
-  app names the axiom and finds every fold there is, up to three; each can be tried before it is taken. So paper can cut an angle in three and
-  double a cube, which ruler and compass cannot. The sheet is a square, A4, golden, a strip, any rectangle, a triangle, a pentagon, a hexagon, an octagon, a
-  circle or one of your own, with a colour on each side. Creases are dashed, in 2D, in 3D and in exports; the sheet tilts from the flat
-  view into space and is folded there too. **Where it lands** gives the image of a point. **Show why** draws the parabolas, ellipses and
-  hyperbolas that a crease has to touch, with the two equal lengths at the place it touches, and **Trace** makes every fold that brings a
-  point onto a line or a circle, with the curve they sweep out. A line can be typed by its equation and folded onto. See `docs/ORIGAMI.md`.
+  all seven axioms: with **Bring together**, drag a point or a line to where it is to land, or tap what the crease goes through, and the paper is
+  folded under the hand. The app names the axiom and finds every fold there is, up to three; each can be tried before it is taken. So paper can cut an
+  angle in three and double a cube, which ruler and compass cannot. The sheet is a square, A4, golden, a strip, any rectangle, a triangle, a pentagon,
+  a hexagon, an octagon, a circle or one of your own, with a colour on each side. Creases are dashed, in 2D, in 3D and in exports; the sheet tilts
+  from the flat view into space and is folded there too. **Where it lands** gives the image of a point. **Show why** draws the parabolas, ellipses and
+  hyperbolas that a crease has to touch, with the two equal lengths at the place it touches, and **Trace** makes every fold that brings a point onto a
+  line or a circle, with the curve they sweep out. A sheet has no coordinates, so there is no grid, there are no axes and nothing is typed as a
+  formula. See `docs/ORIGAMI.md`.
+- **Creases drawn by hand.** With **Draw crease**, the other way of the Fold tool and the one it begins with, drag across the paper or tap two places.
+  The ends are caught by corners, points, crossings, midpoints and edges, with a word that says by what; Alt lets them lie anywhere. Then click the
+  side that is to fold over: as you point at it, it lifts a little, and a small arrow shows where it goes. A crease through a crossing or a midpoint
+  follows it when the figure changes. In 2D, in 3D, and through the layers of folded paper.
+- **Folded paper without its creases.** When the paper is folded its creases hide, and only its edges and faces are seen. The switch **Creases** shows
+  or hides them, and is remembered separately for the flat sheet and for folded paper.
 - **Mountains, valleys, and the whole pattern folded.** **Mountain / valley** marks a line, or the part of it between two others, and the
   slider **Fold** then folds all that is marked at once, in 2D with its layers and in 3D. **Vertex check** says whether the paper can lie flat round a point:
   every other angle makes 180° (Kawasaki), mountains and valleys differ by two (Maekawa), and what fails is red until one button puts it
@@ -30,13 +37,18 @@ All notable changes to PnM are documented here.
   span; move a point and its faces follow. A solid with flat faces that is selected has a slider **Unfold**, which turns its faces about their edges until they lie
   flat, none on another, and back; the right-click menu does it too. A cube or one of these solids stands on the plane of its points,
   whichever way round they are chosen. The geometry **Polyhedra** has the surfaces of nine solids now instead of three.
-- **From the plane into space and back without a break.** The flat picture lies in the scene and tilts with it, and what is curved rises out of
-  it: the torus and the Möbius strip are rolled up from their rectangle, the globe grows out of the plane it is projected to, pottery, wormhole and
-  the hyperbolic surfaces bend up, a solid is folded from its net, and on the quadric of a Cayley–Klein plane each point parts into the two
-  opposite points it is there. Turning back halfway works as well, and what the graphics card needs is made ready beforehand, so the first
-  way into space no longer stops for up to half a second.
-- **Points by their coordinates.** `(1, 2)` or `P = (c - a, b)` in the formula bar makes a point whose coordinates are formulas: of sliders, and of what
-  they name in the figure, as `(x(A), 0)`. Properties shows both formulas and takes others. It goes into and out of `.ggb` files.
+- **From the plane into space and back without a break.** It takes about a second and a half. First the plane is seen from straight above: its axes
+  and its grid become those of space, the negative halves of the axes going back into the origin, and one picture takes over from the other in its
+  place. Then the view tilts, the z-axis grows out of the origin, and what is curved rises: the torus and the Möbius strip are rolled up from their
+  rectangle, the globe grows out of the plane it is projected to, pottery, wormhole and the hyperbolic surfaces bend up, and a solid is folded from
+  its net. In the six lower planes of the table of nine, where each point is two opposite ones in space, one half of the surface bends out of the
+  picture, and then the other spreads from the rim they share, or from its middle where they share none. Anti-de Sitter and co-Euclidean make a
+  quarter turn in their own plane before that. The way back is the exact reverse. Until the view has changed it can only be watched: mouse, touch,
+  wheel and keys do nothing. What the graphics card needs is made ready beforehand, so the first way into space no longer stops for up to half a
+  second.
+- **Points by their coordinates.** `(1, 2)` or `P = (c - a, b)` in the formula bar makes a point whose coordinates are formulas: of sliders, and of
+  what they name in the figure, as `(x(A), 0)`. Properties shows both formulas and takes others. It goes into and out of `.ggb` files. Euclidean plane
+  only.
 - **A presentation goes on step by step.** While presenting, → plays the next step and stops, ← goes back; Page Down and Page Up do the same,
   so a clicker works, and there are two buttons for it.
 - **Inner angles.** The Angle tool gives the angle between two rays, from 0° to 180°, whichever ray is clicked first; Properties

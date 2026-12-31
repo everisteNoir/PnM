@@ -600,7 +600,7 @@ export interface PnmEngine {
   set_fold(fold: number): void;
   /** Shows a curved plane on its way from its flat picture (0) to the surface in space (1). */
   set_rise(rise: number): void;
-  /** How the flat picture lies in space at the start of that way: `[units of the plane in one of space, 1 when it stands upright, x, y of the place in the middle]`, or empty. */
+  /** How the flat picture lies in space at the start of that way: `[units of the plane in one of space, how it stands, x, y of the place in the middle]`, or empty: on the ground (0), or upright and looked at along the x-axis (1) or the y-axis (2). */
   flat_in_space(): Float64Array;
   /** The net of the solid; nothing in another geometry. */
   polyhedron_net(): PolyhedronNet | undefined;
@@ -636,6 +636,12 @@ export interface PnmEngine {
   set_repeat(id: number, columns: number, rows: number): void;
   /** The corners of the cell that an object repeats, `[x, y, ...]`; empty while it has none. */
   repeated_cell(id: number): Float64Array;
+  /** What an end of a drawn crease is caught by on the paper as it lies: `[x, y, kind]`, a corner (0), another point (1), a crossing (2), a midpoint (3) or a line (4); empty where there is nothing within `reach`. */
+  caught(x: number, y: number, reach: number): Float64Array;
+  /** The crease through two places, `[nx, ny, d, ax, ay, bx, by]`, and from where to where it goes over the paper; empty when it misses it. Its normal is to the part that turns: the one with the place `toward`, or the smaller one when that is empty. */
+  drawn_crease(ax: number, ay: number, bx: number, by: number, toward: ArrayLike<number>): Float64Array;
+  /** Folds along the line drawn between two places `[ax, ay, reach, bx, by, reach]`, the rest as in `add_fold`; returns the creases and then the points it made. */
+  draw_fold(ends: ArrayLike<number>, toward: ArrayLike<number>, way: number, layers: number): Uint32Array;
   /** Cuts the paper as it lies through all its layers, from one place to another (`[ax, ay, bx, by]`), each at a point or getting one, and takes the smaller part away. */
   add_cut(ends: ArrayLike<number>, from?: number, to?: number): number;
   /** Keeps what a cut took away, and takes the rest away. */

@@ -12,19 +12,26 @@
 //!   projected to, or straight down to the disk;
 //! * the quadric of a Cayley–Klein plane does so too (see [`Pair`]).
 
-use crate::ckconstruct::quadric_axes;
+use crate::ck::Signature;
+use crate::ckconstruct::{quadric_axes, QUADRIC_FADE};
 use crate::geometry::GeometryFamily;
 use crate::polyhedron::Solid;
 use crate::quotient::Glue;
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, Vec2, PARAMETER_TOLERANCE};
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// The parts of the way in which a rectangle is rolled to a tube, and the tube to a ring.
 const TUBE_ENDS: f64 = 0.65;
 const RING_BEGINS: f64 = 0.25;
 /// Farther from the middle of space than this nothing of a globe is seen.
 const FAR: f64 = 24.0;
+/// The parts of the way in which the picture of a quadric that stands on its side is turned, and its nearer half bends; the
+/// farther half has the rest.
+const TURN_ENDS: f64 = 0.15;
+const NEAR_ENDS: f64 = 0.7;
+/// How wide the front is with which the farther half comes, as a part of its way.
+const FRONT: f64 = 0.15;
 
 fn mix(from: f64, to: f64, share: f64) -> f64 {
     from + (to - from) * share
@@ -95,56 +102,138 @@ fn spread(p: Vec3, rise: f64) -> Vec3 {
     Vec3::new(p.x * out, p.y * out, p.z * out - (1.0 - rise))
 }
 
-/// The quadric of a Cayley–Klein plane, on which each place of the plane is a pair of opposite ones. In the flat picture the
-/// two are one. The nearer half goes out of it along the lines through the eye the picture is seen from; the other half is
-/// its copy, which turns half way round meanwhile and goes through to the far side.
+/// From 0 to 1 with a gentle start and end, for the part of the way between `from` and `to`.
+fn eased(rise: f64, from: f64, to: f64) -> f64 {
+    let t = ((rise - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The quadric of a Cayley–Klein plane, on which each place of the plane is a pair of opposite ones. The nearer half goes out
+/// of the flat picture along the lines through the eye the picture is seen from. Once it is in place, the other half spreads
+/// from the rim the two have in common, or from its middle where they have none.
 #[derive(Clone, Copy)]
 struct Pair {
     /// Which axis of the quadric, `X`, `Y` or `W`, stands upright in space.
     up: usize,
     /// How far behind the middle the eye is: 0 for the chart, 1 for the picture that keeps angles.
     eye: f64,
-    rise: f64,
+    /// How far the picture has turned in its own plane, for a quadric on which `X` goes up; how far the nearer half has come;
+    /// and how much of the other one is there.
+    turn: f64,
+    near: f64,
+    far: f64,
+    /// Whether the halves meet, and how far the farther one reaches from there.
+    rim: bool,
+    reach: f64,
 }
 
 impl Pair {
+    fn new(plane: Signature, eye: f64, rise: f64) -> Self {
+        let (c, up) = quadric_axes(plane);
+        let turned = if up == 0 { TURN_ENDS } else { 0.0 };
+        Self {
+            up,
+            eye,
+            turn: if up == 0 {
+                eased(rise, 0.0, turned)
+            } else {
+                0.0
+            },
+            near: eased(rise, turned, NEAR_ENDS),
+            far: ((rise - NEAR_ENDS) / (1.0 - NEAR_ENDS)).clamp(0.0, 1.0),
+            rim: c[0] > 0.0 || c[1] > 0.0,
+            reach: if c[0] >= 0.0 && c[1] >= 0.0 && c[0] + c[1] > 0.0 {
+                1.0
+            } else {
+                QUADRIC_FADE.1
+            },
+        }
+    }
+
     /// Which coordinate of space `W` is, the way out of the picture.
     fn out(self) -> usize {
         [1, 0, 2][self.up]
     }
 
-    fn at(self, p: Vec3) -> Vec3 {
+    /// `X`, `Y` and `W` of a place on the quadric.
+    fn parts(self, p: Vec3) -> [f64; 3] {
         let mut q = [0.0; 3];
         for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
             q[(self.up + 1 + k) % 3] = v;
         }
-        // The sign of a zero tells the half a place on the rim belongs to.
-        let far = q[2].is_sign_negative();
-        let [x, y, w] = if far { q.map(|v| -v) } else { q };
-        let (rise, eye) = (self.rise, self.eye);
-        let out = mix((w + eye) / (1.0 + eye), 1.0, rise);
-        let out = out.max(PARAMETER_TOLERANCE).recip();
-        let (mut x, mut y, mut w) = (x * out, y * out, (w + eye) * out - eye - (1.0 - rise));
-        if far {
-            let (sin, cos) = (rise * PI).sin_cos();
-            (x, y) = (x * cos - y * sin, x * sin + y * cos);
-            w *= 1.0 - 2.0 * rise;
+        q
+    }
+
+    /// Whether a place is on the farther half. The sign of a zero tells the half a place on the rim belongs to.
+    fn is_far(self, p: Vec3) -> bool {
+        self.parts(p)[2].is_sign_negative()
+    }
+
+    /// How much of the way over its half a place is, for the front with which the farther one spreads.
+    fn along(self, p: Vec3) -> f64 {
+        let [x, y, w] = self.parts(p);
+        (if self.rim { w.abs() } else { x.hypot(y) }) / self.reach
+    }
+
+    /// How far the front has come.
+    fn front(self) -> f64 {
+        self.far * (1.0 + FRONT)
+    }
+
+    /// How much is seen of a place: those of the farther half come as the front passes them.
+    fn shown(self, p: Vec3) -> f64 {
+        if self.is_far(p) {
+            ((self.front() - self.along(p)) / FRONT).clamp(0.0, 1.0)
+        } else {
+            1.0
         }
+    }
+
+    fn at(self, p: Vec3) -> Vec3 {
+        if self.is_far(p) {
+            return p;
+        }
+        self.nearer(p)
+    }
+
+    fn nearer(self, p: Vec3) -> Vec3 {
+        let [x, y, w] = self.parts(p);
+        let (w, near, eye) = (w.max(0.0), self.near, self.eye);
+        let out = mix((w + eye) / (1.0 + eye), 1.0, near);
+        let out = out.max(PARAMETER_TOLERANCE).recip();
+        let (x, y, w) = (x * out, y * out, (w + eye) * out - eye - (1.0 - near));
         match self.up {
             2 => Vec3::new(x, y, w),
             1 => Vec3::new(w, x, y),
             _ => {
-                // The picture stands upright, `x` to the right, but in space `X` goes up: a third of a turn about the diagonal.
-                let (sin, cos) = (rise * TAU / 3.0).sin_cos();
-                let (same, side) = ((1.0 + 2.0 * cos) / 3.0, sin / 3.0_f64.sqrt());
-                let (next, last) = ((1.0 - cos) / 3.0 + side, (1.0 - cos) / 3.0 - side);
-                Vec3::new(
-                    same * w + last * x + next * y,
-                    next * w + same * x + last * y,
-                    last * w + next * x + same * y,
-                )
+                // It is looked at along the y-axis, with `X` to the right at first and upwards then.
+                let (sin, cos) = (self.turn * FRAC_PI_2).sin_cos();
+                Vec3::new(y * sin - x * cos, w, x * sin + y * cos)
             }
         }
+    }
+
+    /// The part of a line of the farther half that the front has passed.
+    fn passed(self, run: &[Vec3]) -> Vec<Vec<Vec3>> {
+        let front = self.front();
+        let mut parts: Vec<Vec<Vec3>> = vec![Vec::new()];
+        for (i, p) in run.iter().enumerate() {
+            let b = self.along(*p);
+            if let Some(from) = i.checked_sub(1).map(|i| run[i]) {
+                let a = self.along(from);
+                if (a <= front) != (b <= front) {
+                    let edge = from.add(p.sub(from).scale((front - a) / (b - a)));
+                    parts.last_mut().expect("there is a part").push(edge);
+                    if a <= front {
+                        parts.push(Vec::new());
+                    }
+                }
+            }
+            if b <= front {
+                parts.last_mut().expect("there is a part").push(*p);
+            }
+        }
+        parts
     }
 
     /// A line on the quadric in parts that keep to one half of it, for on the way the halves are apart.
@@ -177,9 +266,8 @@ impl Pair {
 impl Construction {
     /// The quadric of the plane on its way.
     fn pair(&self, rise: f64) -> Option<Pair> {
-        let up = quadric_axes(self.quadric_plane()?).1;
         let eye = self.view_map().conformal().map_or(0.0, |(_, share)| share);
-        Some(Pair { up, eye, rise })
+        Some(Pair::new(self.quadric_plane()?, eye, rise))
     }
 
     /// Lines of a globe on its way out of the plane, without what is too far away to be seen.
@@ -188,7 +276,12 @@ impl Construction {
             return runs;
         };
         let runs = match self.pair(rise) {
-            Some(pair) => runs.into_iter().flat_map(|run| pair.parted(run)).collect(),
+            Some(pair) => (runs.into_iter().flat_map(|run| pair.parted(run)))
+                .flat_map(|run| match run.first() {
+                    Some(p) if pair.is_far(*p) => pair.passed(&run),
+                    _ => vec![run],
+                })
+                .collect(),
             None => runs,
         };
         (runs.into_iter())
@@ -243,10 +336,12 @@ impl Construction {
         let Some(way) = self.way_up(rise) else {
             return items;
         };
+        let pair = self.pair(rise);
         let mut out = Vec::with_capacity(items.len());
         for mut item in items {
             match &mut item.kind {
                 ItemKind::Point { position } | ItemKind::Label { position } => {
+                    item.opacity *= pair.map_or(1.0, |pair| pair.shown(*position));
                     *position = way(*position);
                     if !seen(position) {
                         continue;
@@ -256,8 +351,13 @@ impl Construction {
                     *runs = self.rising_runs(std::mem::take(runs), rise);
                 }
                 ItemKind::Polygon { ring } => {
-                    for p in ring.iter_mut() {
-                        *p = way(*p);
+                    let middle = (ring.iter())
+                        .fold(Vec3::new(0.0, 0.0, 0.0), |sum, p| sum.add(*p))
+                        .scale(1.0 / ring.len() as f64);
+                    item.opacity *= pair.map_or(1.0, |pair| pair.shown(middle));
+                    let far = pair.is_some_and(|pair| pair.is_far(middle));
+                    for p in ring.iter_mut().filter(|_| !far) {
+                        *p = pair.map_or_else(|| way(*p), |pair| pair.nearer(*p));
                     }
                     if !ring.iter().all(seen) {
                         continue;
@@ -269,7 +369,9 @@ impl Construction {
             if self.is_inversive() {
                 item.opacity *= rise;
             }
-            out.push(item);
+            if item.opacity > 0.0 {
+                out.push(item);
+            }
         }
         out
     }
@@ -280,31 +382,32 @@ impl Construction {
     }
 
     /// How the flat picture lies in space when a surface has not risen yet: how many units of the plane one of space is,
-    /// whether it stands upright, `x` to the right along the y-axis, and the place that is in the middle. `None` where nothing
-    /// is known of it.
-    pub fn flat_in_space(&self) -> Option<(f64, bool, Vec2)> {
+    /// how it stands, and the place that is in the middle. It lies on the ground (0), or stands upright and is looked at along the
+    /// x-axis (1), `x` to the right along the y-axis, or along the y-axis (2), `x` to the right against the x-axis. `None` where
+    /// nothing is known of it.
+    pub fn flat_in_space(&self) -> Option<(f64, u8, Vec2)> {
         let about = Vec2::ZERO;
         if let Some(surface) = self.geometry.surface {
-            return Some((surface.unit(), surface.glue().is_some(), about));
+            return Some((surface.unit(), u8::from(surface.glue().is_some()), about));
         }
         if let Some(glue) = self.glue_in_space() {
-            return Some((glue.unit(), true, about));
+            return Some((glue.unit(), 1, about));
         }
         if self.is_inversive() {
-            return Some((crate::inversive::EQUATOR, false, about));
+            return Some((crate::inversive::EQUATOR, 0, about));
         }
         if let Some(solid) = self.geometry.polyhedron {
-            return Some((1.0, false, Solid::of(solid).net_middle()));
+            return Some((1.0, 0, Solid::of(solid).net_middle()));
         }
         if let Some(pair) = self.pair(0.0) {
-            return Some((self.ck_surface_unit(), pair.up != 2, about));
+            return Some((self.ck_surface_unit(), [2, 1, 0][pair.up], about));
         }
         // In the 3-sphere, too, the flat picture is the plane `z = 0`.
         let one = matches!(
             self.geometry.family,
             GeometryFamily::Spherical | GeometryFamily::Elliptic | GeometryFamily::Projective
         );
-        one.then(|| (self.scales().0, false, about))
+        one.then(|| (self.scales().0, 0, about))
     }
 }
 
@@ -336,7 +439,7 @@ mod tests {
         ] {
             let glue = c.glue_in_space().unwrap();
             let unit = c.flat_in_space().unwrap();
-            assert!(unit.1);
+            assert_eq!(unit.1, 1);
             for p in places(glue) {
                 let flat = Vec3::new(0.0, p.x / unit.0, p.y / unit.0);
                 assert!(near(glue.risen(p, 0.0), flat), "{p:?}");
@@ -433,21 +536,29 @@ mod tests {
                     let q = 1.0 + k1 * (k2 * x * x + y * y);
                     let on = [x, y, 1.0].map(|v| v / q.sqrt());
                     let p = Vec3::new(on[(up + 1) % 3], on[(up + 2) % 3], on[up]);
-                    let at = |p: Vec3, rise: f64| Pair { up, eye, rise }.at(p);
+                    let pair = |rise: f64| Pair::new(plane, eye, rise);
+                    let at = |p: Vec3, rise: f64| pair(rise).at(p);
                     let flat = plane.pictured(Vec2::new(x, y).into(), eye);
-                    let flat = if up == 2 {
-                        Vec3::new(flat.x, flat.y, 0.0)
-                    } else {
-                        Vec3::new(0.0, flat.x, flat.y)
+                    let flat = match up {
+                        2 => Vec3::new(flat.x, flat.y, 0.0),
+                        1 => Vec3::new(0.0, flat.x, flat.y),
+                        _ => Vec3::new(-flat.x, 0.0, flat.y),
                     };
-                    for p in [p, p.scale(-1.0)] {
-                        assert!(near(at(p, 0.0), flat), "{k1} {k2} {eye} {x} {y}");
-                        assert!(near(at(p, 1.0), p), "{k1} {k2} {eye} {x} {y}");
-                        for step in 0..100 {
-                            let rise = f64::from(step) / 100.0;
-                            let moved = at(p, rise).sub(at(p, rise + 0.01)).length();
-                            assert!(moved < 0.2, "{k1} {k2} {eye} {x} {y} {rise} {moved}");
-                        }
+                    assert!(near(at(p, 0.0), flat), "{k1} {k2} {eye} {x} {y}");
+                    assert!(near(at(p, 1.0), p), "{k1} {k2} {eye} {x} {y}");
+                    // The other half is where it stays, and comes when the nearer one is in place.
+                    let other = p.scale(-1.0);
+                    assert_eq!(pair(0.0).shown(p), 1.0);
+                    assert_eq!(pair(NEAR_ENDS).shown(other), 0.0);
+                    assert!(near(at(p, NEAR_ENDS), p));
+                    assert!(pair(1.0).shown(other) > 1.0 - 1e-9);
+                    for step in 0..100 {
+                        let rise = f64::from(step) / 100.0;
+                        let moved = at(p, rise).sub(at(p, rise + 0.01)).length();
+                        assert!(moved < 0.2, "{k1} {k2} {eye} {x} {y} {rise} {moved}");
+                        assert!(near(at(other, rise), other));
+                        let came = pair(rise + 0.01).shown(other) - pair(rise).shown(other);
+                        assert!((0.0..0.35).contains(&came), "{rise} {came}");
                     }
                 }
             }
@@ -478,6 +589,9 @@ mod tests {
                 .fold(0.0, f64::max)
         };
         let before = longest(&runs(&items));
+        // From the flat picture on only one half is there, until it is in place.
+        let near_half = runs(&c.rising(items.clone(), NEAR_ENDS));
+        assert!(near_half.iter().flatten().all(|p| p.y >= 0.0));
         let nearly = runs(&c.rising(items.clone(), 1.0 - 1e-9));
         assert!(longest(&nearly) < before + 1e-6);
         // The ends that met before still do.

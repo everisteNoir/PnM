@@ -1,6 +1,6 @@
 # Origami: constructing by folding
 
-In **Origami** (folder **Constructions** of the geometry list) the plane is a sheet of paper. Lines are not drawn with a ruler: each is the crease that is left when something is folded onto something else. Everything else, such as segments, circles, polygons and measurements, is the pencil of the Euclidean plane.
+In **Origami** (folder **Constructions** of the geometry list) the plane is a sheet of paper. Lines are not drawn with a ruler: each is the crease that a fold leaves. Everything else, such as segments, circles, polygons and measurements, is the pencil of the Euclidean plane.
 
 ## The sheet
 
@@ -10,7 +10,26 @@ Another sheet has other corners. When something was built on one that the new sh
 
 ## Fold
 
-One tool makes every fold. What has to meet is said by tapping and dragging, and the paper is folded under the hand while something is dragged:
+One tool makes every fold, in two ways: **Draw crease** and **Bring together**, the two buttons at the start of its bar. The paper is folded over and opens again, unless it is to stay folded, and leaves its crease, dashed. Both ways work in 2D and in 3D, on paper that is kept folded, with the mouse and with a finger. A small arrow shows where the part that turns will land, and the paper takes it up on its way over. Its head is filled for a valley and hollow for a mountain.
+
+### Draw crease
+
+This is what the tool begins with. Drag across the paper, or tap two places. The line is shown dashed over the whole sheet while it is drawn, and each end is caught by what is near it, with a small ring and a word that says by what:
+
+- a **corner** of the sheet, or another **point**;
+- a **crossing** of two lines;
+- a **midpoint**, of a side, of a line or of a part of one;
+- else an **edge**: a side, or any other line or circle.
+
+Hold Alt, and an end lies wherever it is put.
+
+Then point at one of the two parts of the paper: it lifts a little, and an arrow shows where it goes. Click it, and it folds over; with a finger, tap it. Esc drops the line, and so does drawing another one. A line that does not go across the paper is not taken.
+
+The two ends are points of the figure. One that is there already is used; at a crossing or a midpoint that very point is made, so the crease follows when the figure changes; on an edge it is a point that runs along it, and anywhere else a free one. The crease is the one through these two points, O1 in the table below.
+
+### Bring together
+
+What has to meet is said by tapping and dragging, and the crease is found. The paper is folded under the hand while something is dragged:
 
 | Gesture | What it says |
 |---|---|
@@ -32,7 +51,9 @@ An empty place of the paper that is tapped, or where a point is dropped, becomes
 | a point onto a line, twice | O6 | 0 to 3 |
 | a point onto a line, another line onto itself | O7 | 0 or 1 |
 
-A single fold is made at once. Of several, the one pointed at is tried on the paper, and a click takes it; **Take all** takes them all. A crease that would miss the paper is not offered. After the fold the paper opens again and the crease stays, dashed.
+A single fold is made at once. Of several, the one pointed at is tried on the paper, and a click takes it; **Take all** takes them all. A crease that would miss the paper is not offered.
+
+The example **Three folds that solve a cubic** solves `t³ + at² + bt + c = 0` after Beloch with O6: `(0, 1)` goes onto `y = −1` and `(c − a, b)` onto `x = −a − c`. The slopes of the creases are the roots, and they follow the three sliders a, b and c.
 
 **Where it lands** gives the mirror image of a point across a crease.
 
@@ -46,16 +67,6 @@ With **Keep folded**, in the bar of the tool, the paper does not open again, and
 One fold through several layers leaves a crease in each. They belong to that fold: they go with it, and follow when a point is dragged. In the layers that lie with their backs up a valley is a mountain, which is how a crease pattern comes to have both. The slider **Fold** then opens and closes the folds one after another, and says which of them is on its way. This is exact at every moment, for each fold turns stiff paper about one line. Undoing the last fold opens it.
 
 A new fold goes on from the paper as it lies when that is folded all the way; on the open sheet it is one on the open sheet. At most 24 folds are kept, and 256 layers.
-
-## Points and lines by their formulas
-
-The formula bar (**Point, line or slider by its formula**) takes on paper
-
-- a point, `(1, 2)` or `P = (c - a, b)`, whose coordinates are formulas of sliders and may name what is in the figure, as `(x(A), 0)`; Properties shows both and takes others;
-- the equation of a straight line, `y = -1`, `x = -a - c` or `y = x/2 + 1`, which can be folded onto like a side. It is drawn as far as the paper goes;
-- a slider, `a = 1`.
-
-So the cubic `t³ + at² + bt + c = 0` is solved after Beloch with three sliders, `(0, 1)` onto `y = -1` and `(c - a, b)` onto `x = -a - c`: the slopes of the creases are its roots, and they follow the sliders.
 
 ## Why a crease is where it is
 
@@ -85,6 +96,8 @@ What does not hold is red. **Make it fold flat**, in Properties, turns or adds o
 
 **Two colours**, in the panel, paints the faces between the creases so that no two along a crease are alike. That works whenever the paper folds flat, and the second colour then shows the faces that lie with their backs up.
 
+**Creases**, beside it as soon as there are any, shows or hides them. Folded paper hides them by itself, whether the slider **Fold** is above 0 or the paper is kept folded, so that only its edges and faces are seen. What you choose is remembered separately for the flat sheet and for folded paper. A new crease is always shown on the flat sheet, and one that is selected stays visible.
+
 ## Folding all of it
 
 As soon as something is marked, the panel has the slider **Fold**: 0 is the flat sheet, and at 1 everything that is marked is folded all the way. It works in 2D and in 3D, and a step of a presentation can move it. Under it stands what is seen:
@@ -102,7 +115,7 @@ The face in the middle of the sheet lies still. Points can be dragged with the M
 
 ## In 2D and 3D
 
-The flat view shows the paper from above: the part that is folded over lies on the rest, with its back up, and what it covers is faint. In 3D the same sheet lies in space, is folded there with the same tool, and can be looked at from all sides; beside the paper the pointer turns the view. The sheet tilts from one view into the other.
+The flat view shows the paper from above: the part that is folded over lies on the rest, with its back up, and what it covers is faint. In 3D the same sheet lies in space, is folded there with the same tool, and can be looked at from all sides; beside the paper the pointer turns the view. On the way into space the sheet is first seen from straight above, as in the flat view, and then the view tilts; the way back is the reverse. Until it is there it can only be watched.
 
 ## Crease patterns from other programs
 
@@ -113,11 +126,12 @@ The flat view shows the paper from above: the part that is folded over lies on t
 - Only one crease is made at a time, so constructions that need two at once, such as the eleven-sided polygon, are not possible, and neither are reverse, squash and petal folds. A pattern that has them can be marked and folded as a whole.
 - A cell is not repeated on paper that is kept folded.
 - No lines, perpendiculars, parallels and bisectors, for a fold makes each of them; no constraints, no graphs and no solids.
+- No coordinates: no grid, no axes and no snapping to a grid, on the page, in space or in exports, and no points, lines or sliders by their formulas. A drawing that has such points, lines and sliders still opens, and they still move.
 - GeoGebra export is not offered. SVG, PDF, TikZ and PNG show the opened sheet with its creases dashed.
 
 ## In the engine
 
-`crates/pnm-core/src/origami.rs` has the sheet and the folds, `fold.rs` the paper on its way over, `creases.rs` the curves that creases touch, and `coordinates.rs` points by their coordinates. `pattern.rs` has the marked parts, the faces between them and what holds round a corner, `simulate.rs` the folding of all of them at once, with the equations of `sparse.rs`, and `layers.rs` what is seen of the folded sheet and of the figure on it. `stack.rs` has the layers of paper that is kept folded, `repeat.rs` the copies of a cell and `cut.rs` what the scissors take. Layers as parts of the sheet, each with the motion that brings it to its place, are how [Origamio](https://github.com/hannesgao/Origamio) (MIT) by Hannes Gao holds folded paper too; that code is written anew as well. The simulation is the bar-and-hinge model of [Origami Simulator](https://github.com/amandaghassaei/OrigamiSimulator) (MIT), written anew: it looks for each place of rest from the one before.
+`crates/pnm-core/src/origami.rs` has the sheet and the folds, `fold.rs` the paper on its way over, `aim.rs` what catches the ends of a crease that is drawn, `creases.rs` the curves that creases touch, and `coordinates.rs` points by their coordinates. `pattern.rs` has the marked parts, the faces between them and what holds round a corner, `simulate.rs` the folding of all of them at once, with the equations of `sparse.rs`, and `layers.rs` what is seen of the folded sheet and of the figure on it. `stack.rs` has the layers of paper that is kept folded, `repeat.rs` the copies of a cell and `cut.rs` what the scissors take. Layers as parts of the sheet, each with the motion that brings it to its place, are how [Origamio](https://github.com/hannesgao/Origamio) (MIT) by Hannes Gao holds folded paper too; that code is written anew as well. The simulation is the bar-and-hinge model of [Origami Simulator](https://github.com/amandaghassaei/OrigamiSimulator) (MIT), written anew: it looks for each place of rest from the one before.
 
 A crease is the line `n · x = d` with `|n| = 1`. Each thing that is said is an equation for `n` and `d`:
 

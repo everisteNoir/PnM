@@ -493,6 +493,12 @@ impl Construction {
                 },
             }));
         }
+        // The edges of the faces, for paper that is shown without its creases.
+        let edges = laid.rings.iter().enumerate().map(|(face, ring)| {
+            let up = laid.raised(face);
+            ring.iter().chain(ring.first()).map(|p| p.add(up)).collect()
+        });
+        out.push(Item::polyline(Some("edge".into()), edges.collect()));
         let cut = self.is_cut();
         let lay = |p: Vec2| match laid.top_at(&ranks, p, slack) {
             Some(face) => Some(laid.lay(face, p).add(laid.raised(face))),

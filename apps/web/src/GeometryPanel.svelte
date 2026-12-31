@@ -91,6 +91,10 @@
   /** Whether the faces between the creases are painted in two colours. */
   export let twoColours: boolean;
   export let toggleTwo: () => void;
+  /** Whether there are creases, and whether they are shown on the paper as it is now. */
+  export let creased: boolean;
+  export let creasesOn: boolean;
+  export let toggleCreases: () => void;
   /** Whether anything on the paper is folded for good, and what comes of it. */
   export let marked: boolean;
   export let pattern: { flat: boolean; stiff: unknown[]; loose: number } | null;
@@ -900,6 +904,7 @@
       {#if paper}
           <button class="bend-switch" role="switch" aria-checked={showWhy} aria-label="Show why" data-tip="The curves that a crease has to touch" onclick={toggleWhy} transition:unfold={{ gap: 14 }}><span class:on={showWhy}>Show why</span><i class:on={showWhy}></i></button>
           <button class="bend-switch" role="switch" aria-checked={twoColours} aria-label="Two colours" data-tip="Paints the faces between the creases in the two colours of the paper" onclick={toggleTwo} transition:unfold={{ gap: 14 }}><span class:on={twoColours}>Two colours</span><i class:on={twoColours}></i></button>
+          {#if creased}<button class="bend-switch" role="switch" aria-checked={creasesOn} aria-label="Creases" data-tip="Folded paper hides its creases until you ask for them" onclick={toggleCreases} transition:unfold={{ gap: 14 }}><span class:on={creasesOn}>Creases</span><i class:on={creasesOn}></i></button>{/if}
       {/if}
       {#if riemann && !strings}
           <button class="bend-switch" role="switch" aria-checked={tinted} aria-label="Colour by curvature" data-tip="Blue where the plane is curved like a saddle, orange where it is like a ball" onclick={toggleTint} transition:unfold={{ gap: 14 }}><span class:on={tinted}>Colour</span><i class:on={tinted}></i></button>

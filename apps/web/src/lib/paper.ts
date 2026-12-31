@@ -39,6 +39,8 @@ export const RATIOS: [number, number] = [1, 12];
 /** How a part of a line on the paper is folded: not at all, as a mountain or as a valley. */
 export type Way = 0 | 1 | 2;
 export const WAY_NAMES = ['Not folded', 'Mountain', 'Valley'] as const;
+/** Whether an object is a crease, or repeats some. */
+export const isCrease = ({ kind, folds }: GeometryObject): boolean => kind.type === 'fold' || kind.type === 'repeat' || !!folds?.length;
 /** The dashes of origami drawings. */
 export const WAY_DASH = ['solid', 'dash_dot', 'dashed'] as const;
 /** The parts of one line that are folded one way, as strokes with NaN between them, and how much of them is there. */

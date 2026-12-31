@@ -1,3 +1,4 @@
+use pnm_core::aim::{Catch, Place};
 use pnm_core::fold::Folding;
 use pnm_core::geometry::{
     Corners, DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, PaperConfig,
@@ -986,6 +987,65 @@ impl PnmEngine {
         Ok(made.into_iter().map(|id| id.0).collect())
     }
 
+    /// What is on the paper as it lies within `reach` of a place, for an end of a crease that is drawn: `[x, y, kind]`, a corner (0),
+    /// another point (1), a crossing (2), a middle (3) or a line (4); empty where there is nothing.
+    pub fn caught(&self, x: f64, y: f64, reach: f64) -> Vec<f64> {
+        let on = self.fold_on(&[]).0;
+        let caught = self.construction.caught(&on, Vec2::new(x, y), reach);
+        caught.map_or_else(Vec::new, |c| {
+            let kind = match c.what {
+                Catch::Place(Place::Point(id)) if self.construction.is_paper_corner(id) => 0.0,
+                Catch::Place(Place::Point(_)) => 1.0,
+                Catch::Place(Place::Crossing(..)) => 2.0,
+                Catch::Middle(..) => 3.0,
+                Catch::Curve(_) => 4.0,
+            };
+            vec![c.lies.x, c.lies.y, kind]
+        })
+    }
+
+    /// The crease through two places of the paper as it lies, `[nx, ny, d, ax, ay, bx, by]`, and from where to where it goes over
+    /// the paper; empty when it misses it. Its normal is to the part that turns: the one that `toward` is on (`[x, y]`), or the
+    /// smaller one when it is empty.
+    pub fn drawn_crease(&self, ax: f64, ay: f64, bx: f64, by: f64, toward: &[f64]) -> Vec<f64> {
+        let on = self.fold_on(&[]).0;
+        let (a, b) = (Vec2::new(ax, ay), Vec2::new(bx, by));
+        let drawn = self.construction.drawn_crease(&on, a, b, place_of(toward));
+        let Some((crease, ends)) = drawn else {
+            return Vec::new();
+        };
+        let mut out = vec![crease.normal.x, crease.normal.y, crease.offset];
+        out.extend(flat(&ends));
+        out
+    }
+
+    /// Folds the paper as it lies along the line drawn between two places `[ax, ay, reach, bx, by, reach]`, each caught as
+    /// [`Self::caught`] says. The rest is as in [`Self::add_fold`]. Returns the crease, the same one in other layers, and the
+    /// points it made.
+    pub fn draw_fold(
+        &mut self,
+        ends: &[f64],
+        toward: &[f64],
+        way: u8,
+        layers: u8,
+    ) -> Result<Vec<u32>, JsValue> {
+        let &[ax, ay, a, bx, by, b] = ends else {
+            return Err(JsValue::from_str("a crease is drawn between two places"));
+        };
+        let ends = [(Vec2::new(ax, ay), a), (Vec2::new(bx, by), b)];
+        let (on, keep, toward) = (self.fold_on(&[]).0, keep_of(way, layers), place_of(toward));
+        let plain = on.is_empty() && keep.is_none();
+        let draw = |c: &mut Construction| c.draw_fold(ends, on, keep, toward);
+        let made = if plain {
+            self.history.record_many(&mut self.construction, draw)
+        } else {
+            self.history.record_folded(&mut self.construction, draw)
+        };
+        Ok((made.map_err(js_error)?.into_iter())
+            .map(|id| id.0)
+            .collect())
+    }
+
     /// Repeats what is folded in the parallelogram with these corners, the first beside the two others, over the paper.
     pub fn add_repeat(&mut self, at: u32, along: u32, up: u32) -> Result<u32, JsValue> {
         self.create(|c| c.add_repeat([at, along, up].map(oid)))
@@ -1549,7 +1609,7 @@ impl PnmEngine {
                 } else {
                     unit
                 };
-                vec![unit, f64::from(u8::from(upright)), middle.x, middle.y]
+                vec![unit, f64::from(upright), middle.x, middle.y]
             })
     }
 

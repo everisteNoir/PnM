@@ -884,7 +884,7 @@ fn escape_xml(text: &str) -> String {
 fn options_for(construction: &Construction, options: &ExportOptions) -> ExportOptions {
     let flat = matches!(
         construction.geometry.family,
-        GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami
+        GeometryFamily::Euclidean | GeometryFamily::Minkowski
     );
     ExportOptions {
         grid: options.grid && flat,
