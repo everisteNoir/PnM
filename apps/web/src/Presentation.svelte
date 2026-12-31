@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { glide } from './lib/motion';
+  import { glide, unfold } from './lib/motion';
   import { scrolls } from './lib/scroll';
   import Slider from './Slider.svelte';
   import { Stack } from './lib/layers';
@@ -36,18 +36,22 @@
   export let timelineDraw: Map<number, number> | null;
   export let timelineIndicate: Map<number, number> | null;
   export let baseParameters: ParameterInfo[];
+  /** Whether anything on the paper is folded for good, and what folds it so far. */
+  export let marked: boolean;
+  export let putShare: (share: number) => void;
 
   // --- Presentation timeline (deterministic: the frame is a pure function of the time) ---
   type Easing = 'smooth' | 'linear' | 'in' | 'out';
-  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'draw' | 'indicate' | 'camera' | 'orbit' | 'wait' | 'param'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
+  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'draw' | 'indicate' | 'camera' | 'orbit' | 'wait' | 'param' | 'fold'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
   let playing = false;
   let timelineSteps: TimelineStep[] = [];
   let presentTotal = 0;
   let presentCaption = '';
   let baseView: CanvasView = { x: 0, y: 0, zoom: 1 };
   let baseOrbit = { yaw: 0.9, pitch: 0.45, zoom: 1 };
-  let playStart = 0;
   let playHandle = 0;
+  /** Where what is playing stops. */
+  let playEnd = 0;
   function syncTimeline(): void {
     if (!engine) return;
     try { engine.set_timeline(JSON.stringify(timelineSteps)); timelineSteps = JSON.parse(engine.timeline_json()); scheduleSave(); }
@@ -110,7 +114,15 @@
     syncTimeline();
   }
 
+  /** Folds everything that is marked on the paper, or opens it again: the other of what the last such step did. */
+  function addFoldStep(): void {
+    const last = [...timelineSteps].reverse().find((step) => step.action === 'fold')?.to ?? 0, to = last > .5 ? 0 : 1;
+    timelineSteps = [...timelineSteps, { action: 'fold', from: last, to, easing: 'smooth', duration_ms: 3000 }];
+    syncTimeline();
+  }
+
   function describeStep(step: TimelineStep): string {
+    if (step.action === 'fold') return `fold: ${step.from} → ${step.to}`;
     if (step.action === 'param') return `${step.param}: ${step.from} → ${step.to} (${step.easing ?? 'smooth'})`;
     if (step.action === 'orbit' && step.orbit) return `orbit: yaw ${Math.round(step.orbit.yaw * 180 / Math.PI)}°, pitch ${Math.round(step.orbit.pitch * 180 / Math.PI)}°, ×${step.orbit.zoom.toFixed(2)}`;
     return `${step.action}${step.targets ? ` #${step.targets.join(', #')}` : ''}`;
@@ -135,6 +147,7 @@
       readGeometry();
       if (mode === '3d') space3d?.sync(false);
     }
+    if (typeof frameData.fold === 'number') putShare(frameData.fold);
     if (frameData.orbit && mode === '3d') space3d?.setOrbit(frameData.orbit.yaw, frameData.orbit.pitch, frameData.orbit.zoom);
     if (frameData.camera) { view = { ...frameData.camera }; viewTarget = null; }
     kick();
@@ -206,13 +219,19 @@
 
   function togglePlay(): void {
     if (playing) { cancelAnimationFrame(playHandle); playing = false; void endRecording(false); return; }
-    playing = true;
     const from = presentTime >= presentTotal ? 0 : presentTime;
-    playStart = performance.now() - from;
+    run(from, presentTotal, presentTotal - from);
+  }
+
+  function run(from: number, to: number, ms: number): void {
+    cancelAnimationFrame(playHandle);
+    playing = true;
+    playEnd = to;
+    const start = performance.now();
     const tick = (now: number) => {
-      const t = now - playStart;
-      showFrame(Math.min(t, presentTotal));
-      if (t >= presentTotal) {
+      const part = Math.min(1, Math.max(0, now - start) / Math.max(1, ms));
+      showFrame(from + (to - from) * part);
+      if (part >= 1) {
         playing = false;
         // A moment on the last frame, so its animations finish in the video.
         if (recording) { const active = recording; setTimeout(() => { if (recording === active) void endRecording(true); }, 600); }
@@ -223,13 +242,25 @@
     playHandle = requestAnimationFrame(tick);
   }
 
+  /** Plays the next step and stops, or goes back to where the last one began: for the arrow keys and a clicker. */
+  export function goStep(by: 1 | -1): void {
+    if (!timelineSteps.length || recording) return;
+    // A step that is still playing is over at once.
+    const now = playing && by > 0 && playEnd < presentTotal ? playEnd : presentTime;
+    const ends = timelineSteps.reduce((at, step) => [...at, at[at.length - 1] + step.duration_ms], [0]);
+    const to = by > 0 ? ends.find((at) => at > now + 1) : ends.filter((at) => at < now - 1).pop();
+    if (to !== undefined) run(now, to, by > 0 ? to - now : Math.min(280, now - to));
+  }
+
   function scrub(value: number): void { void endRecording(false); cancelAnimationFrame(playHandle); playing = false; showFrame(value); }</script>
 
 {#if presenting}
   <aside use:scrolls class="present glass" bind:offsetHeight={presentHeight} aria-label="Presentation timeline" transition:glide>
     <header>
       <strong>Presentation</strong>
+      <button class="pbtn" aria-label="Previous step" data-tip="Back · ←" disabled={presentTime <= 0} onclick={() => goStep(-1)}>‹</button>
       <button class="pbtn" onclick={togglePlay}>{playing ? 'Pause' : 'Play'}</button>
+      <button class="pbtn" aria-label="Next step" data-tip="One step · →" disabled={presentTime >= presentTotal} onclick={() => goStep(1)}>›</button>
       <Slider min={0} max={Math.max(1, presentTotal)} value={presentTime} label="Timeline position" put={scrub} />
       <button class="pbtn" class:on={recording !== null} onclick={() => void recordVideo()}>{recording ? 'Stop recording' : 'Record video'}</button>
       <button class="pbtn" onclick={stopPresenting}>Exit</button>
@@ -248,6 +279,7 @@
         <button class="pbtn" onclick={() => addOrbitStep(false)}>+ Camera here</button>
         <button class="pbtn" onclick={() => addOrbitStep(true)}>+ Spin 360°</button>
       {/if}
+      {#if marked}<button class="pbtn" transition:unfold={{ gap: 6 }} onclick={addFoldStep}>+ Fold the paper</button>{/if}
       <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
     </div>
     {#if parameters.length}
@@ -273,7 +305,7 @@
           <button class="pbtn" aria-label="Remove step" onclick={() => removeStep(index)}>✕</button>
           <div class="step-edit">
             <label>seconds <input type="number" min="0.05" max="60" step="0.1" value={step.duration_ms / 1000} onchange={(e) => { step.duration_ms = Math.round(Math.min(60, Math.max(.05, Number(e.currentTarget.value) || 1)) * 1000); syncTimeline(); }} aria-label="Step duration in seconds" /></label>
-            {#if step.action === 'param'}
+            {#if step.action === 'param' || step.action === 'fold'}
               <label>from <input type="number" step="any" bind:value={step.from} onchange={syncTimeline} aria-label="Start value" /></label>
               <label>to <input type="number" step="any" bind:value={step.to} onchange={syncTimeline} aria-label="End value" /></label>
             {/if}

@@ -2,7 +2,9 @@
  * Measurements are computed by the engine; this file only decodes them and decides how a value reads.
  * Nothing here knows any geometry: a distance is a distance in whatever space the document lives in.
  */
-export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot' | 'quadrance';
+import type { CornerCheck } from './paper';
+
+export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot' | 'quadrance' | 'corner';
 
 /** A dimension line as in technical drawing: world-space polylines `[x0, y0, x1, y1, ...]`, curved when the space is. */
 export interface Dimension { line: Float64Array; feet: [Float64Array, Float64Array]; }
@@ -11,7 +13,7 @@ export interface MeasureValue { value: number; x: number; y: number; dimension: 
 
 /** The short name written before the number on the canvas. */
 export const QUANTITY_SYMBOL: Record<Quantity, string> = {
-  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ', parallel_angle: 'Π', dot: '·', quadrance: 'Q',
+  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ', parallel_angle: 'Π', dot: '·', quadrance: 'Q', corner: 'α₁ + α₃',
 };
 
 /** Decodes the engine's flat list: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1` per measurement. */
@@ -52,5 +54,14 @@ export function measureText(quantity: Quantity, value: number, spacetime = false
     if (value < 0) return `τ = ${measureNumber(-value)}`;
     return value === 0 ? 's = 0' : 'undefined';
   }
-  return `${name} = ${measureNumber(value)}${quantity === 'parallel_angle' && Number.isFinite(value) ? '°' : ''}`;
+  return `${name} = ${measureNumber(value)}${(quantity === 'parallel_angle' || quantity === 'corner') && Number.isFinite(value) ? '°' : ''}`;
+}
+
+/** What is written at a corner of creases that is checked: the sum of every other angle, and the mountains less the valleys. */
+export function cornerText({ rays, sums, mountains, valleys, verdict }: CornerCheck): string[] {
+  const creases = `${rays.length} ${rays.length === 1 ? 'crease' : 'creases'}`;
+  if (verdict === 'nothing') return ['no crease'];
+  const difference = mountains + valleys > 0 ? [`M − V = ${measureNumber(mountains - valleys)}`] : [];
+  if (verdict === 'border' || verdict === 'odd') return [creases, ...difference];
+  return [`${QUANTITY_SYMBOL.corner}${rays.length > 4 ? ' + …' : ''} = ${measureNumber(sums[0])}°`, ...difference];
 }

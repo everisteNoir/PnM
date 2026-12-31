@@ -110,7 +110,7 @@ fn close_in(mut low: f64, mut high: f64, mut at: impl FnMut(f64) -> bool) -> f64
 
 /// Every place within the coordinate range where a polynomial is 0, from left to right, and twice where it only touches 0:
 /// that is where two of them meet.
-fn roots(p: &[f64]) -> Vec<f64> {
+pub(crate) fn roots(p: &[f64]) -> Vec<f64> {
     let Some(degree) = p.iter().rposition(|c| *c != 0.0) else {
         return Vec::new();
     };

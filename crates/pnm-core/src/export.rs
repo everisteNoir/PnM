@@ -179,7 +179,7 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     }
     if !matches!(
         construction.geometry.family,
-        GeometryFamily::Euclidean | GeometryFamily::Minkowski
+        GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami
     ) {
         let mut scene = crate::export_curved::scene(construction);
         construction.export_copies(&mut scene, construction.view_map());
@@ -191,6 +191,9 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     let circles = construction.circle_geometries();
     let arcs = construction.arc_geometries();
     let conics = construction.conic_geometries();
+    let creases = construction.folded_parts();
+    // Of paper that has been cut what is left of each stroke is drawn, and the points that are still there.
+    let left = construction.cut_paper();
 
     let mut lo = Vec2::new(f64::INFINITY, f64::INFINITY);
     let mut hi = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -268,11 +271,48 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         };
         match &object.kind {
             kind if kind.is_point() => {
-                if let Some(position) = positions.get(&object.id) {
+                let gone = left
+                    .as_ref()
+                    .is_some_and(|l| !l.points.contains(&object.id));
+                if let Some(position) = positions.get(&object.id).filter(|_| !gone) {
                     scene.points.push(ScenePoint {
                         label: label(),
                         position: *position,
                         derived: !matches!(kind, ObjectKind::Point { .. }),
+                        style: style(),
+                    });
+                }
+            }
+            _ if !object.folds.is_empty() || matches!(object.kind, ObjectKind::Repeat { .. }) => {
+                // A crease that is folded for good: each part in its way.
+                let own = creases.iter().filter(|(id, ..)| *id == object.id);
+                for (_, way, parts) in own {
+                    let style = way.map_or_else(style, |way| way.style(object.style.as_ref()));
+                    let lines = parts.iter().map(|ends| SceneLine {
+                        ends: *ends,
+                        style: style.clone(),
+                    });
+                    scene.lines.extend(lines);
+                }
+            }
+            _ if left
+                .as_ref()
+                .is_some_and(|l| l.strokes.contains_key(&object.id)) =>
+            {
+                if let Some(left) = &left {
+                    let own = left.fills.iter().filter(|(id, _)| *id == object.id);
+                    let rings: Vec<Vec<Vec2>> = own.map(|(_, ring)| ring.clone()).collect();
+                    if !rings.is_empty() {
+                        scene.regions.push(SceneRegion {
+                            rings,
+                            whole: true,
+                            strength: 0.08,
+                            style: style(),
+                        });
+                    }
+                    scene.paths.push(ScenePath {
+                        runs: left.strokes[&object.id].clone(),
+                        filled: false,
                         style: style(),
                     });
                 }
@@ -734,7 +774,8 @@ fn manim_tone(kind: &str) -> Option<&'static str> {
         | "tangent_at"
         | "polar"
         | "conic_polar"
-        | "null_line" => "#2e9a78",
+        | "null_line"
+        | "fold" => "#2e9a78",
         "circle"
         | "circle_radius"
         | "circle_through_three"
@@ -1135,6 +1176,7 @@ fn escape_latex(text: &str) -> String {
             '≥' => out.push_str("$\\ge$"),
             '≠' => out.push_str("$\\ne$"),
             '≈' => out.push_str("$\\approx$"),
+            '₀'..='₉' => out.push_str(&format!("$_{}$", c as u32 - '₀' as u32)),
             'α' => out.push_str("$\\alpha$"),
             'β' => out.push_str("$\\beta$"),
             'γ' => out.push_str("$\\gamma$"),
@@ -1361,7 +1403,7 @@ fn tikz_style(style: &Style) -> String {
 }
 
 /// Writes out the few signs of measurements that the chosen font has no glyph for.
-fn pdf_writable(text: &str, font: Option<&crate::pdf_font::TrueType>) -> String {
+pub(crate) fn pdf_writable(text: &str, font: Option<&crate::pdf_font::TrueType>) -> String {
     let has = |c: char| match font {
         Some(font) => font.glyph(c) != 0,
         None => c.is_ascii() || ('\u{a0}'..='\u{ff}').contains(&c),
@@ -1380,6 +1422,7 @@ fn pdf_writable(text: &str, font: Option<&crate::pdf_font::TrueType>) -> String 
             '≥' => ">=".into(),
             '≠' => "!=".into(),
             '≈' => "~".into(),
+            '₀'..='₉' => (c as u32 - '₀' as u32).to_string(),
             'α' => "alpha".into(),
             'β' => "beta".into(),
             'γ' => "gamma".into(),

@@ -116,6 +116,24 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                     position.x, position.y
                 ),
             }),
+            ObjectKind::PointAt { refs, .. } => {
+                let Some(at) = here else {
+                    skipped.push(format!(
+                        "{tag}: its coordinates are not defined now, so it has no place to write"
+                    ));
+                    continue;
+                };
+                if !refs.is_empty() {
+                    skipped.push(format!(
+                        "{tag}: written where it is now; it does not follow the objects its coordinates name"
+                    ));
+                }
+                Some(Step {
+                    command: None,
+                    element: "point",
+                    body: format!("<coords x=\"{}\" y=\"{}\" z=\"1\"/>", at.x, at.y),
+                })
+            }
             ObjectKind::Line { start, end } => Some(cmd("Line", ins(&[*start, *end]), "line")),
             ObjectKind::Segment { start, end } => {
                 if object.style.as_ref().is_some_and(|s| s.arrow) {
@@ -379,6 +397,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                         skipped.push(format!("{tag}: GeoGebra has no angle of parallelism"));
                         continue;
                     }
+                    Quantity::Corner => {
+                        skipped.push(format!("{tag}: GeoGebra has no crease patterns"));
+                        continue;
+                    }
                     Quantity::Quadrance => {
                         skipped.push(format!("{tag}: GeoGebra has no quadrance"));
                         continue;
@@ -448,6 +470,15 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
+            | ObjectKind::PaperCorner { .. }
+            | ObjectKind::PaperEdge { .. }
+            | ObjectKind::PaperMiddle
+            | ObjectKind::PaperRim
+            | ObjectKind::Fold { .. }
+            | ObjectKind::FoldLayer { .. }
+            | ObjectKind::Repeat { .. }
+            | ObjectKind::Cut { .. }
+            | ObjectKind::Completion { .. }
             | ObjectKind::GraphArea(_)
             | ObjectKind::ConicMatrix { .. } => {
                 skipped.push(format!(
@@ -550,6 +581,17 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                 let other_name = name_for(other, &mut taken);
                 names.insert(other.id, other_name.clone());
                 outputs.push(other_name);
+            }
+        }
+        if let ObjectKind::PointAt { x, y, refs } = &object.kind {
+            if refs.is_empty() {
+                let _ = writeln!(
+                    body,
+                    "<expression label=\"{}\" exp=\"({}, {})\" type=\"point\"/>",
+                    escape(&name),
+                    escape(x),
+                    escape(y)
+                );
             }
         }
         if let Some((command, inputs)) = &step.command {
@@ -901,6 +943,40 @@ mod tests {
         assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
         assert_eq!(back.construction.parameters, c.parameters);
         assert_eq!(back.construction.objects().len(), 2);
+    }
+
+    #[test]
+    fn a_point_by_its_coordinates_still_follows_the_sliders_when_it_comes_back() {
+        let slider = |value| pnm_core::Parameter {
+            name: "a".into(),
+            value,
+            min: -5.0,
+            max: 5.0,
+            step: None,
+        };
+        let mut c = Construction::new();
+        c.set_parameter(slider(2.0)).unwrap();
+        c.add_formula("P = (a^2, 1 - a)").unwrap();
+        let exported = export_geogebra(&c);
+        assert!(exported.skipped.is_empty(), "{:?}", exported.skipped);
+        let mut back = crate::geogebra::import(&exported.xml, None).unwrap();
+        assert_eq!(back.report.skipped, 0, "{:#?}", back.report);
+        let c = &mut back.construction;
+        let p = c.objects()[0].id;
+        assert_eq!(c.objects()[0].label.as_deref(), Some("P"));
+        assert_eq!(c.point_position(p), Some(Vec2::new(4.0, -1.0)));
+        c.set_parameter(slider(-1.0)).unwrap();
+        assert_eq!(c.point_position(p), Some(Vec2::new(1.0, 2.0)));
+        // One that names an object stays where it is, and that is said.
+        c.add_formula("(x(P) + 1, 0)").unwrap();
+        let exported = export_geogebra(c);
+        assert_eq!(exported.skipped.len(), 1, "{:?}", exported.skipped);
+        let back = crate::geogebra::import(&exported.xml, None).unwrap();
+        let q = back.construction.objects()[1].id;
+        assert_eq!(
+            back.construction.point_position(q),
+            Some(Vec2::new(2.0, 0.0))
+        );
     }
 
     #[test]

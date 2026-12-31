@@ -791,8 +791,11 @@ impl Construction {
     /// Whether an object of this kind means something in this document's geometry.
     pub fn kind_supported(&self, kind: &ObjectKind) -> bool {
         match self.geometry.family {
-            GeometryFamily::Euclidean if Self::only_inversive(kind) => false,
-            GeometryFamily::Euclidean => !matches!(
+            GeometryFamily::Euclidean | GeometryFamily::Origami if Self::only_inversive(kind) => {
+                false
+            }
+            GeometryFamily::Euclidean if kind.is_paper() => false,
+            GeometryFamily::Euclidean | GeometryFamily::Origami => !matches!(
                 kind,
                 ObjectKind::Antipode { .. }
                     | ObjectKind::Pole { .. }
@@ -1024,6 +1027,9 @@ impl Construction {
         }
         if self.is_finite_plane() {
             return Some(self.finite_nearest(position));
+        }
+        if let Some(sheet) = self.paper_sheet() {
+            return Some(sheet.nearest(position));
         }
         if !self.is_hyperbolic() {
             return Some(position);

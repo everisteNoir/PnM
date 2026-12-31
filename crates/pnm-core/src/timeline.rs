@@ -33,6 +33,8 @@ pub enum Action {
     Orbit,
     /// A slider (`param`) runs from `from` to `to`, so every graph, curve or 3D point that depends on it moves.
     Param,
+    /// The creases of a sheet of paper are folded from `from` to `to`, 0 (flat) to 1 (all the way).
+    Fold,
 }
 
 /// How a step's progress is shaped over its duration.
@@ -100,7 +102,7 @@ pub struct Step {
     /// Text shown while the step is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<String>,
-    /// For [`Action::Param`]: the slider's name and its values at the start and end of the step.
+    /// For [`Action::Param`]: the slider's name; and for it and [`Action::Fold`] the values at the start and end of the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub param: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,6 +126,8 @@ pub struct Frame {
     pub indicate: BTreeMap<ObjectId, f64>,
     /// Value of every slider a [`Action::Param`] step drives, at this time.
     pub params: BTreeMap<String, f64>,
+    /// How far the paper is folded; present only when the timeline has a fold step.
+    pub fold: Option<f64>,
     pub camera: Option<Camera>,
     /// The 3D view at this time; present only when the timeline has an orbit step.
     pub orbit: Option<Orbit>,
@@ -180,6 +184,12 @@ pub fn validate(steps: &[Step]) -> Result<(), GeometryError> {
                     );
                 }
             }
+            Action::Fold => {
+                let share = |v: Option<f64>| v.is_some_and(|v| (0.0..=1.0).contains(&v));
+                if !share(step.from) || !share(step.to) {
+                    return bad("a fold step needs start and end values between 0 and 1");
+                }
+            }
             _ => {}
         }
     }
@@ -224,6 +234,9 @@ pub fn evaluate(
             params.entry(name.clone()).or_insert(from);
         }
     }
+    let mut fold = (steps.iter())
+        .find(|s| s.action == Action::Fold)
+        .and_then(|s| s.from);
     let mut draw: BTreeMap<ObjectId, f64> = BTreeMap::new();
     let mut indicate: BTreeMap<ObjectId, f64> = BTreeMap::new();
     let mut highlight = BTreeSet::new();
@@ -280,6 +293,16 @@ pub fn evaluate(
                     params.insert(name.clone(), value);
                 }
             }
+            Action::Fold => {
+                if let (Some(from), Some(to)) = (step.from, step.to) {
+                    let k = step.easing.unwrap_or_default().apply(progress);
+                    fold = Some(if progress >= 1.0 {
+                        to
+                    } else {
+                        from + (to - from) * k
+                    });
+                }
+            }
             Action::Orbit => {
                 if let Some(target) = step.orbit {
                     let k = step.easing.unwrap_or_default().apply(progress);
@@ -321,6 +344,7 @@ pub fn evaluate(
         draw,
         indicate,
         params,
+        fold,
         camera: steps
             .iter()
             .any(|s| s.action == Action::Camera && s.camera.is_some())

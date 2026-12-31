@@ -445,6 +445,33 @@ impl History {
         Ok(())
     }
 
+    /// The same for a slider that goes on making the edit: one drag (see `begin_action`) is one undo step.
+    pub fn record_slid(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+        edit: impl FnOnce(&mut Construction) -> Result<(), GeometryError>,
+    ) -> Result<(), GeometryError> {
+        let now = |c: &Construction| c.get(id).cloned().ok_or(GeometryError::UnknownObject(id));
+        let before = now(construction)?;
+        edit(construction)?;
+        let after = Box::new(now(construction)?);
+        if before == *after {
+            return Ok(());
+        }
+        match self.undo.last_mut() {
+            Some(Operation::Replace { after: last, .. }) if self.gesture_open && last.id == id => {
+                *last = after;
+            }
+            _ => self.push(Operation::Replace {
+                before: Box::new(before),
+                after,
+            }),
+        }
+        self.gesture_open = true;
+        Ok(())
+    }
+
     /// Names an object as one undoable step, together with the texts that write a value of it.
     pub fn record_label(
         &mut self,
@@ -1166,6 +1193,96 @@ impl History {
         Ok(())
     }
 
+    /// Puts a sheet of paper under the figure, or another one, as one step. What has no meaning there, or was built on a
+    /// corner or side the other sheet does not have, is reported as by [`Self::switch_plane`].
+    pub fn enter_paper(
+        &mut self,
+        construction: &mut Construction,
+        paper: crate::geometry::PaperConfig,
+        remove: bool,
+    ) -> Result<BendReport, GeometryError> {
+        let blockers = match construction.on_paper(paper, remove)? {
+            Ok(after) => {
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    *construction = after;
+                }
+                Blockers::default()
+            }
+            Err(blockers) => blockers,
+        };
+        Ok(BendReport {
+            curvature: 0.0,
+            blockers,
+            loosened: 0,
+        })
+    }
+
+    /// Makes the paper fold flat at a corner of the crease pattern, as one step; see [`Construction::flatten_corner`].
+    pub fn flatten_corner(
+        &mut self,
+        construction: &mut Construction,
+        point: ObjectId,
+    ) -> Result<crate::pattern::Mended, GeometryError> {
+        let mut after = construction.clone();
+        let mended = after.flatten_corner(point)?;
+        self.push(Operation::Bend {
+            before: Box::new(construction.clone()),
+            after: Box::new(after.clone()),
+        });
+        *construction = after;
+        Ok(mended)
+    }
+
+    /// Folds the paper as it lies folded, or so that it stays folded, as one step; see [`Construction::add_folded`].
+    pub fn record_folded(
+        &mut self,
+        construction: &mut Construction,
+        build: impl FnOnce(&mut Construction) -> Result<Vec<ObjectId>, GeometryError>,
+    ) -> Result<Vec<ObjectId>, GeometryError> {
+        let mut after = construction.clone();
+        let made = build(&mut after)?;
+        self.push(Operation::Bend {
+            before: Box::new(construction.clone()),
+            after: Box::new(after.clone()),
+        });
+        *construction = after;
+        Ok(made)
+    }
+
+    /// Gives the sheet another size, proportion or colour, or moves its corners; one drag (see `begin_action`) is one undo
+    /// step. Every step of it is worked out from the sheet as it was when it began.
+    pub fn set_paper(
+        &mut self,
+        construction: &mut Construction,
+        paper: crate::geometry::PaperConfig,
+    ) -> Result<(), GeometryError> {
+        match self.undo.last_mut() {
+            Some(Operation::Bend { before, after })
+                if self.gesture_open && before.is_origami() && after.is_origami() =>
+            {
+                **after = before.with_paper(paper)?;
+                *construction = (**after).clone();
+                self.redo.clear();
+            }
+            _ => {
+                let after = construction.with_paper(paper)?;
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    self.gesture_open = true;
+                    *construction = after;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Lets a finite plane count by another prime; one drag of the slider (see `begin_action`) is one undo step. Every step
     /// of it is worked out from the points as they were when it began, so that those a small square moves come back.
     pub fn set_modulus(
@@ -1501,6 +1618,31 @@ mod tests {
         h.begin_gesture();
         h.move_point(&mut c, p, Vec2::new(0.0, 0.0)).unwrap();
         assert_eq!(h.undo_len(), 3);
+    }
+
+    #[test]
+    fn one_drag_of_the_slider_of_a_repeated_cell_is_one_step() {
+        let mut c = Construction::new_origami();
+        let mut h = History::new();
+        let at = |x, y| crate::Vec2::new(x, y);
+        let [p, q, r] = [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0)].map(|p| c.add_point(p).unwrap());
+        let line = c.add_segment(p, q).unwrap();
+        c.fold_line(line, Some(crate::pattern::FoldWay::Valley))
+            .unwrap();
+        let id = c.add_repeat([p, q, r]).unwrap();
+        let whole = c.clone();
+        for to in [1, 2, 3] {
+            h.record_slid(&mut c, id, |c| c.set_repeat(id, to, 0))
+                .unwrap();
+        }
+        h.begin_gesture();
+        h.record_slid(&mut c, id, |c| c.set_repeat(id, 3, 5))
+            .unwrap();
+        let end = c.clone();
+        assert!(h.undo(&mut c) && h.undo(&mut c) && !h.can_undo());
+        assert_eq!(c, whole);
+        assert!(h.redo(&mut c) && h.redo(&mut c));
+        assert_eq!(c, end);
     }
 
     #[test]

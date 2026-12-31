@@ -4,6 +4,7 @@
 //! was kept as an editable object and what was not. Nothing is dropped silently: anything PnM cannot
 //! represent is listed in the report and its source XML is stored (bounded) in the document metadata.
 
+pub mod fold;
 pub mod geogebra;
 pub mod ggb_export;
 

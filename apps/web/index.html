@@ -14,7 +14,7 @@
     <script>
       { const query = new URLSearchParams(location.search), root = document.documentElement, bg = query.get('bg'), embed = query.get('embed') === '1';
         if (embed && /^[0-9a-f]{6}$/i.test(bg)) root.style.setProperty('--bg', `#${bg}`);
-        if (!embed && !query.has('src')) {
+        if (!embed && !query.has('src') && !location.hash.includes('figure=')) {
           try { if (localStorage.getItem('pnm-theme') === 'manim') root.dataset.theme = 'manim'; } catch { /* Storage may be unavailable. */ }
           if (!query.has('skip') && !(query.get('bench') > 0) && '%DEV%' !== 'true') root.dataset.loading = '';
         } }

@@ -53,6 +53,14 @@ pub(crate) fn ring_glue(part: f64) -> Glue {
     }
 }
 
+/// How the surface is shown: how far a wormhole is twisted, from 0, the catenoid, to 1, the helicoid, and how far the surface
+/// has risen from its flat picture, 0, to what it is, 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    pub twist: f64,
+    pub rise: f64,
+}
+
 impl SurfaceConfig {
     /// The sizes a surface can have.
     pub fn sizes(kind: SurfaceKind) -> (f64, f64) {
@@ -98,7 +106,7 @@ impl SurfaceConfig {
 
     /// The unit of the picture in space: how long 1 of it is on the surface. As the size goes to nothing it stays as
     /// large as a figure is, so that the flat plane is seen to bend.
-    fn unit(self) -> f64 {
+    pub(crate) fn unit(self) -> f64 {
         match self.kind {
             SurfaceKind::Wormhole => 1.0 + self.size,
             SurfaceKind::Saddle => FLAT_UNIT / (1.0 + (FLAT_UNIT * self.size).powi(2)).sqrt(),
@@ -129,9 +137,26 @@ impl SurfaceConfig {
         }
     }
 
+    /// The point of space above `p` of the chart, on its way there from the flat picture.
+    pub(crate) fn embed(self, p: Vec2, pose: Pose, turn: i32) -> Vec3 {
+        let up = self.place(p, pose.twist, turn);
+        if pose.rise >= 1.0 {
+            return up;
+        }
+        if let Some(glue) = self.glue() {
+            // Where round the tube the place will be; in the chart it is not that far up everywhere.
+            let round = up.z.atan2(up.x.hypot(up.y) - 1.0) / TAU;
+            let round = (round + (p.y / glue.height + 0.5).floor()) * glue.height;
+            let at = Vec2::new(p.x, p.y + (round - p.y) * pose.rise);
+            return glue.rolled(at, self.size, pose.rise);
+        }
+        let flat = Vec3::new(p.x / self.unit(), p.y / self.unit(), 0.0);
+        flat.add(up.sub(flat).scale(pose.rise))
+    }
+
     /// The point of space above `p` of the chart. `twist` goes from 0, the catenoid, to 1, the helicoid, on which
     /// the place `turn` times round the neck is another one.
-    pub(crate) fn embed(self, p: Vec2, twist: f64, turn: i32) -> Vec3 {
+    fn place(self, p: Vec2, twist: f64, turn: i32) -> Vec3 {
         match self.kind {
             SurfaceKind::Wormhole => {
                 let (c, a) = self.neck();
@@ -189,8 +214,8 @@ impl SurfaceConfig {
     }
 
     /// Which turns of the surface are shown: one, or several once it has begun to twist open.
-    pub(crate) fn turns(self, twist: f64) -> std::ops::RangeInclusive<i32> {
-        if self.kind == SurfaceKind::Wormhole && twist > 0.0 {
+    pub(crate) fn turns(self, pose: Pose) -> std::ops::RangeInclusive<i32> {
+        if self.kind == SurfaceKind::Wormhole && pose.twist > 0.0 {
             -TURNS..=TURNS
         } else {
             0..=0
@@ -369,14 +394,14 @@ impl SurfaceConfig {
     }
 
     /// The place of the chart under the ray from `origin` along `direction`, the nearest that is well seen.
-    pub(crate) fn under(self, origin: Vec3, direction: Vec3, twist: f64) -> Option<Vec2> {
+    pub(crate) fn under(self, origin: Vec3, direction: Vec3, pose: Pose) -> Option<Vec2> {
         let (columns, places) = self.mesh();
         let seen = self
             .fade()
             .map_or(f64::INFINITY, |(from, to)| 0.5 * (from + to));
         let mut best: Option<(f64, Vec2)> = None;
-        for turn in self.turns(twist) {
-            let up: Vec<Vec3> = places.iter().map(|p| self.embed(*p, twist, turn)).collect();
+        for turn in self.turns(pose) {
+            let up: Vec<Vec3> = places.iter().map(|p| self.embed(*p, pose, turn)).collect();
             for j in 0..places.len() / columns - 1 {
                 for i in 0..columns - 1 {
                     let k = j * columns + i;
@@ -416,15 +441,15 @@ impl SurfaceConfig {
             (one, direction.cross(one).normalized()?)
         };
         // The turn the face was on does not matter: a step is small, and all turns are the same surface.
-        let turn = self.turns(twist).min_by(|m, n| {
+        let turn = self.turns(pose).min_by(|m, n| {
             let off = |turn: i32| {
-                let gap = self.embed(at, twist, turn).sub(origin);
+                let gap = self.embed(at, pose, turn).sub(origin);
                 gap.dot(across.0).hypot(gap.dot(across.1))
             };
             off(*m).total_cmp(&off(*n))
         })?;
         let miss = |p: Vec2| {
-            let gap = self.embed(p, twist, turn).sub(origin);
+            let gap = self.embed(p, pose, turn).sub(origin);
             Vec2::new(gap.dot(across.0), gap.dot(across.1))
         };
         for _ in 0..8 {
@@ -482,23 +507,23 @@ pub(crate) fn between(ring: &[Vec2], of: impl Fn(&Vec2) -> f64, lo: f64, hi: f64
 impl SurfaceConfig {
     /// The place in space above `p` that goes on from a place at the angle `near` round the neck, and its own angle: a
     /// surface that is twisted goes on to its next turn.
-    fn follow(self, p: Vec2, twist: f64, near: f64) -> (Vec3, f64) {
+    fn follow(self, p: Vec2, pose: Pose, near: f64) -> (Vec3, f64) {
         let u = p.y.atan2(p.x);
         let turn = ((near - u) / TAU).round();
-        (self.embed(p, twist, turn as i32), u + TAU * turn)
+        (self.embed(p, pose, turn as i32), u + TAU * turn)
     }
 
     /// A curve of the chart laid on the surface, beginning on the given turn, in steps so small that it bends with it.
-    fn lay(self, run: &[Vec2], twist: f64, turn: i32) -> Vec<Vec3> {
+    fn lay(self, run: &[Vec2], pose: Pose, turn: i32) -> Vec<Vec3> {
         let Some(first) = run.first() else {
             return Vec::new();
         };
         let start = first.y.atan2(first.x) + TAU * f64::from(turn);
-        let mut last = self.follow(*first, twist, start);
+        let mut last = self.follow(*first, pose, start);
         let mut out = vec![last.0];
         for w in run.windows(2) {
-            let next = self.follow(w[1], twist, last.1);
-            self.bend([w[0], w[1]], [last, next], twist, 6, &mut out);
+            let next = self.follow(w[1], pose, last.1);
+            self.bend([w[0], w[1]], [last, next], pose, 6, &mut out);
             out.push(next.0);
             last = next;
         }
@@ -510,7 +535,7 @@ impl SurfaceConfig {
         self,
         chart: [Vec2; 2],
         ends: [(Vec3, f64); 2],
-        twist: f64,
+        pose: Pose,
         depth: usize,
         out: &mut Vec<Vec3>,
     ) {
@@ -526,19 +551,19 @@ impl SurfaceConfig {
             return;
         }
         let at = (chart[0] + chart[1]) * 0.5;
-        let middle = self.follow(at, twist, 0.5 * (ends[0].1 + ends[1].1));
+        let middle = self.follow(at, pose, 0.5 * (ends[0].1 + ends[1].1));
         let straight = ends[0].0.add(ends[1].0).scale(0.5);
         if middle.0.sub(straight).length() < FLAT && !long {
             return;
         }
-        self.bend([chart[0], at], [ends[0], middle], twist, depth - 1, out);
+        self.bend([chart[0], at], [ends[0], middle], pose, depth - 1, out);
         out.push(middle.0);
-        self.bend([at, chart[1]], [middle, ends[1]], twist, depth - 1, out);
+        self.bend([at, chart[1]], [middle, ends[1]], pose, depth - 1, out);
     }
 
     /// The inside of an outline of the chart as triangles on the surface: it is cut along the lines of a square grid,
     /// so that they bend with it.
-    fn paved(self, outline: &[Vec2], twist: f64, turn: i32) -> Vec<Vec<Vec3>> {
+    fn paved(self, outline: &[Vec2], pose: Pose, turn: i32) -> Vec<Vec<Vec3>> {
         let (mut lo, mut hi) = (outline[0], outline[0]);
         for p in outline {
             lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
@@ -556,7 +581,7 @@ impl SurfaceConfig {
                 let near = first.y.atan2(first.x) + TAU * f64::from(turn);
                 let up: Vec<Vec3> = piece
                     .iter()
-                    .map(|p| self.follow(*p, twist, near).0)
+                    .map(|p| self.follow(*p, pose, near).0)
                     .collect();
                 let hidden = |p: &Vec3| self.fade().is_some_and(|(_, end)| p.length() > end);
                 if up.iter().all(hidden) {
@@ -597,12 +622,12 @@ impl SurfaceConfig {
     fn laid<'a>(
         self,
         runs: impl Iterator<Item = &'a [Vec2]> + Clone,
-        twist: f64,
+        pose: Pose,
     ) -> Vec<Vec<Vec3>> {
         let mut out = Vec::new();
-        for turn in self.turns(twist) {
+        for turn in self.turns(pose) {
             for run in runs.clone() {
-                self.seen(self.lay(run, twist, turn), &mut out);
+                self.seen(self.lay(run, pose, turn), &mut out);
             }
         }
         out
@@ -786,12 +811,12 @@ impl Construction {
         wheel::named(self.outline_nodes()?)
     }
 
-    /// Which surface the 3D view shows and what of it: its kind, its size, its twist, and the nodes of its outline. Empty when
+    /// Which surface the 3D view shows and what of it: its kind, its size, its twist, how far it has risen, and the nodes of its outline. Empty when
     /// it is none of them.
-    pub fn curved_surface_state(&self, twist: f64) -> Vec<f64> {
+    pub fn curved_surface_state(&self, pose: Pose) -> Vec<f64> {
         self.geometry.surface.map_or_else(Vec::new, |s| {
             let nodes = s.outline.as_slice().iter().flat_map(|p| [p.x, p.y]);
-            [f64::from(s.kind as u8), s.size, twist]
+            [f64::from(s.kind as u8), s.size, pose.twist, pose.rise]
                 .into_iter()
                 .chain(nodes)
                 .collect()
@@ -799,12 +824,12 @@ impl Construction {
     }
 
     /// The net of the surface in space. It changes only with the surface and its twist.
-    pub fn curved_surface_net(&self, twist: f64) -> Vec<Vec<Vec3>> {
+    pub fn curved_surface_net(&self, pose: Pose) -> Vec<Vec<Vec3>> {
         let Some(surface) = self.geometry.surface else {
             return Vec::new();
         };
         let net = surface.net(None);
-        surface.laid(net.iter().map(Vec::as_slice), twist)
+        surface.laid(net.iter().map(Vec::as_slice), pose)
     }
 
     /// The distances from the middle of space between which the surface dissolves.
@@ -814,16 +839,16 @@ impl Construction {
 
     /// The surface as a grid of places in space, for each turn that is shown: how many there are in a row, and then
     /// `x, y, z` and the curvature (see [`Self::riemann_tint`]) of each.
-    pub fn curved_surface_mesh(&self, twist: f64) -> Vec<f64> {
+    pub fn curved_surface_mesh(&self, pose: Pose) -> Vec<f64> {
         let Some(surface) = self.geometry.surface else {
             return Vec::new();
         };
         let (columns, places) = surface.mesh();
         let tint = self.riemann_tints(&places);
         let mut out = vec![columns as f64, places.len() as f64];
-        for turn in surface.turns(twist) {
+        for turn in surface.turns(pose) {
             for (p, k) in places.iter().zip(&tint) {
-                let at = surface.embed(*p, twist, turn);
+                let at = surface.embed(*p, pose, turn);
                 out.extend([at.x, at.y, at.z, *k]);
             }
         }
@@ -831,12 +856,12 @@ impl Construction {
     }
 
     /// The place of the chart under a ray of the 3D view.
-    pub fn curved_surface_under(&self, origin: Vec3, direction: Vec3, twist: f64) -> Option<Vec2> {
-        self.geometry.surface?.under(origin, direction, twist)
+    pub fn curved_surface_under(&self, origin: Vec3, direction: Vec3, pose: Pose) -> Option<Vec2> {
+        self.geometry.surface?.under(origin, direction, pose)
     }
 
     /// The figure on the surface as 3D items: lines, points, measurements, angles and texts.
-    pub fn curved_surface_items(&self, twist: f64) -> Vec<Item> {
+    pub fn curved_surface_items(&self, pose: Pose) -> Vec<Item> {
         let Some(surface) = self.geometry.surface else {
             return Vec::new();
         };
@@ -847,8 +872,7 @@ impl Construction {
             self.riemann_curves(pixels, 0.25).into_iter().collect();
         let positions = self.riemann_positions();
         let line = |object: &GeometryObject, runs: &[Vec<Vec2>], opacity: f64| {
-            let mut item =
-                Item::polyline(None, surface.laid(runs.iter().map(Vec::as_slice), twist));
+            let mut item = Item::polyline(None, surface.laid(runs.iter().map(Vec::as_slice), pose));
             let style = object.style.as_ref();
             item.id = Some(object.id.0);
             item.color = style.and_then(|s| s.color.clone());
@@ -863,7 +887,7 @@ impl Construction {
             opacity: 1.0,
             detail: 0,
             kind: ItemKind::Label {
-                position: surface.embed(at, twist, 0),
+                position: surface.embed(at, pose, 0),
             },
         };
         for object in self.objects.iter().filter(|o| !o.hidden) {
@@ -876,8 +900,8 @@ impl Construction {
                     let outline = self.riemann_outline(object.id, pixels);
                     if outline.len() > 2 {
                         let faces = surface
-                            .turns(twist)
-                            .flat_map(|turn| surface.paved(&outline, twist, turn))
+                            .turns(pose)
+                            .flat_map(|turn| surface.paved(&outline, pose, turn))
                             .collect();
                         let mut inside = Item::polyline(Some(FILL.into()), faces);
                         inside.id = Some(object.id.0);
@@ -887,14 +911,14 @@ impl Construction {
                     }
                 }
             } else if let (true, Some(at)) = (object.kind.is_point(), positions.get(&object.id)) {
-                for turn in surface.turns(twist) {
+                for turn in surface.turns(pose) {
                     // Its name is written once.
                     let name = object
                         .label
                         .clone()
                         .unwrap_or_else(|| format!("P{}", object.id.0));
                     let mut point =
-                        Item::point((turn == 0).then_some(name), surface.embed(*at, twist, turn));
+                        Item::point((turn == 0).then_some(name), surface.embed(*at, pose, turn));
                     point.id = Some(object.id.0);
                     point.color = object.style.as_ref().and_then(|s| s.color.clone());
                     out.push(point);
@@ -1009,6 +1033,10 @@ mod tests {
         surface(SurfaceKind::Ring, 0.8),
     ];
 
+    fn posed(twist: f64) -> Pose {
+        Pose { twist, rise: 1.0 }
+    }
+
     const fn surface(kind: SurfaceKind, size: f64) -> SurfaceConfig {
         SurfaceConfig {
             kind,
@@ -1076,7 +1104,7 @@ mod tests {
     fn lengths_in_space_are_those_of_the_plane_however_far_it_is_twisted() {
         for s in all() {
             let field = field(s);
-            for twist in [0.0, 0.3, 1.0] {
+            for twist in [0.0, 0.3, 1.0].map(posed) {
                 for (i, p) in places(s, 40).into_iter().enumerate() {
                     let way = Vec2::new((i as f64).cos(), (i as f64).sin());
                     let h = 1e-5;
@@ -1091,7 +1119,7 @@ mod tests {
                     let asked = field.factor(p);
                     assert!(
                         (gone / asked - 1.0).abs() < 1e-6,
-                        "{s:?} {twist} {p:?}: {gone} {asked}"
+                        "{s:?} {twist:?} {p:?}: {gone} {asked}"
                     );
                 }
             }
@@ -1281,7 +1309,7 @@ mod tests {
         let square = square.map(|(x, y)| Vec2::new(x, y));
         let flat = surface(SurfaceKind::Saddle, 0.0);
         let size: f64 = flat
-            .paved(&square, 0.0, 0)
+            .paved(&square, posed(0.0), 0)
             .iter()
             .map(|t| t[1].sub(t[0]).cross(t[2].sub(t[0])).length() * 0.5)
             .sum();
@@ -1324,7 +1352,7 @@ mod tests {
     #[test]
     fn a_ray_of_the_view_finds_the_place_it_looks_at() {
         for s in all() {
-            for twist in [0.0, 0.5, 1.0] {
+            for twist in [0.0, 0.5, 1.0].map(posed) {
                 for p in places(s, 12) {
                     let at = s.embed(p, twist, 0);
                     if s.fade().is_some_and(|(from, _)| at.length() > from) {
@@ -1340,7 +1368,7 @@ mod tests {
                             .map(|turn| s.embed(q, twist, turn).sub(eye))
                             .map(|v| v.cross(from).length() / from.length())
                             .fold(f64::INFINITY, f64::min);
-                        assert!(got < 1e-6, "{s:?} {twist} {p:?} {q:?}: {got}");
+                        assert!(got < 1e-6, "{s:?} {twist:?} {p:?} {q:?}: {got}");
                     }
                 }
             }
@@ -1506,7 +1534,7 @@ mod tests {
             c.add_polygon(&[a, b, p]).unwrap();
             c.add_angle(a, p, b).unwrap();
             c.add_measure(Quantity::Distance, vec![a, p]).unwrap();
-            for twist in [0.0, 0.7] {
+            for twist in [0.0, 0.7].map(posed) {
                 let items = c.curved_surface_items(twist);
                 let turns = s.turns(twist).count();
                 let points = items
@@ -1522,7 +1550,7 @@ mod tests {
                         assert!(runs.iter().all(|r| r.iter().all(|p| p.x.is_finite())));
                         // No piece of a line jumps from one turn to another.
                         for w in runs.iter().flat_map(|r| r.windows(2)) {
-                            assert!(w[0].sub(w[1]).length() < 2.0, "{s:?} {twist} {w:?}");
+                            assert!(w[0].sub(w[1]).length() < 2.0, "{s:?} {twist:?} {w:?}");
                         }
                     }
                 }

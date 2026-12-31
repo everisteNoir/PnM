@@ -1,9 +1,9 @@
 import { BESIDE_SANS, formulaSource, laidText, paint } from './formula';
 import type { FormulaText } from './outlines';
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
-import { legible, legibleHex, onLight } from './ground';
+import { behind, legible, legibleHex, onLight } from './ground';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
-import { accent, drawTexName, GRID_MS, nameWidth } from './renderer';
+import { accent, AXIS_ALPHA, drawTexName, GRID_MS, nameWidth } from './renderer';
 import { KeyRing } from './keyMoves';
 import { EDGE as DISSOLVE } from './edgeFade';
 import { Stack } from './layers';
@@ -11,7 +11,7 @@ import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
 import { runsOf, type CopyGroup, type SpaceCopies } from './spaceCopies';
-import { embedded, scrollsPage } from './embed';
+import { embedded, pixelRatio, scrollsPage } from './embed';
 import { isManim, smooth as manimSmooth } from './theme';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
@@ -34,6 +34,14 @@ export type SpaceItem = {
   detail?: number;
   /** How large its strokes and points are beside the usual ones: a small copy in a kaleidoscope has fine ones. */
   size?: number;
+  /** A crease of a sheet of paper, and its dashes when they are not the usual ones. */
+  dashed?: boolean;
+  dashes?: number[];
+  /** How much is seen of what is only shown at times, such as a crease; all of it while it is chosen. */
+  share?: number;
+  /** A part of a sheet of paper: its front and its back, as `r,g,b`, and how much of a stroke is seen through it. */
+  paper?: [string, string];
+  shows?: number;
   kind:
     | { type: 'point'; data: { position: Vec3 } }
     | { type: 'label'; data: { position: Vec3 } }
@@ -68,14 +76,33 @@ function facesOf(item: SpaceItem): SpaceItem[] {
 interface Mesh { at: ArrayLike<number>; sizes: number[]; tones?: number[] }
 export interface SpaceData { items: SpaceItem[]; /** What a kaleidoscope makes of them. */ copies?: SpaceCopies; }
 
+/** How the plane is seen in its own view: where its origin is on the screen, and how large its unit. It lies on the ground,
+ *  or stands `upright` and is looked at from the x-axis (1), as a rectangle that is rolled up, or from the y-axis (2), where it
+ *  turns in its own plane before the eye leaves it. With `flat` the bodies rise out
+ *  of it; without, the surface is bent by the engine. */
+export interface TableView { x: number; y: number; unit: number; upright?: number; flat?: boolean; /** It grows to a ball out of the plane it is projected to. */ round?: boolean }
+/** How far a plane has bent at a `time` of the way between its flat picture (1) and space (0): it lies still while the one picture takes over from the other. */
+export const risen = (time: number): number => smooth(Math.max(0, RISES - time) / RISES);
+/** How long the exchange of the pictures and the way of the eye take together, and at which times of it these change over: above
+ * `EXCHANGE` the eye stands straight above the plane, and the bodies begin to rise at `RISES`. */
+const TILT_MS = 1260;
+export const EXCHANGE = .84;
+const RISES = .78;
+/** When the eye leaves a picture that first turns in its own plane, and how much longer that takes. */
+const TURNED = .59, TURN_MS = 300;
+/** How far the axes go, as a part of the room. */
+const AXES = 1.1;
 interface Camera { yaw: number; pitch: number; zoom: number; perspective: boolean; }
 /** As in the engine: numbers from here on are of what only comes along with an object, and cannot be picked on a globe. */
 export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** A point of a curve of a finite plane. */ hollow?: boolean; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; shows?: number; /** That part is a fan of triangles about its first corner. */ fan?: boolean; }
 
+const DASHES = [6, 5];
+/** How much of a stroke is seen through a sheet of paper. */
+export const PAPER_SHOWS = .16;
 /** How solid the ball of hyperbolic space is on the Space stage. */
 const BALL_GLASS = 0.21;
 /** A skin less solid than this is glass: seen through, it hides only its own grid, and it is lit like glass. */
@@ -232,7 +259,7 @@ class SkinLayer {
     const gl = this.gl, corners: number[] = [];
     // Along each border, two bands between places as far from it as `from` and `to`, where `was` and `is` is left of what is there.
     for (const across of [true, false]) for (const side of [1, -1]) for (const [from, to, was, is] of [[0, .35, 0, .4], [.35, 1, .4, 1]]) {
-      const d = Math.min(DISSOLVE, width / 3, height / 3) * 2 / (across ? width : height);
+      const d = Math.min(DISSOLVE, width / 8, height / 8) * 2 / (across ? width : height);
       for (const [far, along] of [[from, -1], [to, -1], [from, 1], [from, 1], [to, -1], [to, 1]]) {
         const at = side * (far * d - 1);
         corners.push(across ? at : along, across ? along : at, 0, 0, 0, 0, far === from ? was : is);
@@ -253,7 +280,7 @@ type Place = [number, number];
 export interface Flat {
   width: number; height: number;
   faces: { rings: Place[][]; color: string; strength: number }[];
-  lines: { points: Place[]; color: string; strength: number; dashed: boolean }[];
+  lines: { points: Place[]; color: string; strength: number; dashed: boolean; dashes?: number[] }[];
   dots: { at: Place; color: string; label: string }[];
   /** Lines of words, centred on their place or beginning there; `of` is the text with formulas one belongs to, and its corner. */
   words: { of: [number, Place] | null; text: string; at: Place; from_left: boolean; size: number; color: string; strength: number }[];
@@ -307,7 +334,9 @@ const bornMs = () => (isManim() ? 1000 : BORN_MS);
 
 export class Viewer3D {
   private ctx: CanvasRenderingContext2D;
-  private camera: Camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: true };
+  /** Where the eye is at first. */
+  private home = { yaw: 0.9, pitch: 0.45 };
+  private camera: Camera = { ...this.home, zoom: 1, perspective: true };
   private data: SpaceData = { items: [] };
   private extent = 5;
   /** That size as it is shown, on its way there. */
@@ -452,11 +481,14 @@ export class Viewer3D {
 
   /** `animate` false (a freshly opened document) shows everything at once; otherwise new objects draw themselves in.
    *  `still` keeps the size of the scene, whatever is shown now. */
+  /** Whether a sheet of paper is shown: its lines are parted where a layer hides them, so all of them can lie over its faces. */
+  private onPaper = false;
   setData(data: SpaceData, animate = true, still = false): void {
     const before = this.data;
     this.data = data;
     this.cone = data.items.some((item) => item.body === 'cone');
     this.turned = data.items.some((item) => item.body === 'turned');
+    this.onPaper = data.items.some((item) => item.paper);
     this.version++;
     const now = performance.now();
     this.takeCopies(data, now);
@@ -491,7 +523,8 @@ export class Viewer3D {
     this.known = live;
     if (live.size) this.spin = false; // never orbit by itself while someone is building
     if (this.held !== null) this.extent = this.held;
-    else if (still) { /* as it was */ }
+    // On the way between the plane and space things are where they are for a moment only: a figure on the flat globe reaches far out.
+    else if (still || this.table.time !== this.table.to) { /* as it was */ }
     else if (this.snug || (this.sheet && veil)) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     // A scene of another size is reached step by step; one that is folded, held or opened has its size at once.
@@ -638,7 +671,7 @@ export class Viewer3D {
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'snug' | 'foot' | 'head' | 'aside' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'snug' | 'foot' | 'head' | 'aside' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent' | 'finite'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -964,6 +997,8 @@ export class Viewer3D {
   globe = false;
   /** Whether a hyperbolic plane is shown on a surface (not the globe of a spherical document). */
   surface = false;
+  /** Whether it is a finite plane: there the points a curve is made of are open rings, and those of the figure are filled. */
+  finite = false;
   /** Whether what is shown is hyperbolic space, where planes and faces are bent and come in small flat pieces. */
   bent = false;
   /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain.
@@ -1019,7 +1054,13 @@ export class Viewer3D {
   setGuide(guide: { kind: 'plane' | 'axis'; at: Vec3 } | null): void { this.guide = guide; this.kick(); }
   setSpin(on: boolean): void { this.spin = on; this.kick(); }
   togglePerspective(): boolean { this.camera.perspective = !this.camera.perspective; this.kick(); return this.camera.perspective; }
-  reset(): void { this.camera = { yaw: 0.9, pitch: 0.45, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.onview(1); this.kick(); }
+  /** Where the eye is at first for what is shown now; it goes there when that is another place than before. */
+  rest(yaw: number, pitch: number): void {
+    if (this.home.yaw === yaw && this.home.pitch === pitch) return;
+    this.home = { yaw, pitch };
+    this.setOrbit(yaw, pitch, this.camera.zoom);
+  }
+  reset(): void { this.camera = { ...this.home, zoom: 1, perspective: this.camera.perspective }; this.spin = false; this.onview(1); this.kick(); }
 
   /** World units per screen pixel on the ground plane near the origin (for drag speeds). */
   get unitsPerPixel(): number {
@@ -1219,7 +1260,7 @@ export class Viewer3D {
       if (d.kind === 'polygon') {
         out.faces.push({ rings: (d.rings ?? [d.pts]).map((ring) => ring.map(at)), color, strength: Math.min(.3, d.opacity * .5) });
         if (!d.clear && !d.turned && !d.bare) out.lines.push({ points: [...d.pts, d.pts[0]].map(at), color, strength: .5, dashed: false });
-      } else if (d.kind === 'line') out.lines.push({ points: d.pts.map(at), color, strength: Math.max(.05, d.opacity) * strength, dashed: !!d.dashed });
+      } else if (d.kind === 'line') out.lines.push({ points: d.pts.map(at), color, strength: Math.max(.05, d.opacity) * strength, dashed: !!d.dashed, dashes: d.dashes });
       else if (d.textOnly) {
         const p = d.pts[0], lines = (d.label ?? '').split('\n'), t = typeset.get(d.id!), h = t?.h ?? 1.25 * lines.length;
         const of: [number, Place] | null = d.label?.includes('$') ? [d.id!, at({ ...p, x: p.x - 12 * (t?.w ?? 0) / 2, y: p.y + 6 * h })] : null;
@@ -1250,7 +1291,7 @@ export class Viewer3D {
       body.push(`<path d="${`M${d}`.replace(/M+/g, 'M').replace(/M$/, '')}" fill="none" stroke="${ink(NET_INK)}" stroke-width="1.4" stroke-opacity="${NET_ALPHA * level.dim}"/>`);
     }
     for (const { rings, color, strength } of faces) body.push(`<path d="${rings.map((ring) => `M${pts(ring)}Z`).join('')}" fill="${color}" fill-opacity="${strength}"/>`);
-    for (const { points, color, strength, dashed } of lines) body.push(`<polyline points="${pts(points)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${strength}"${dashed ? ' stroke-dasharray="6 5"' : ''}/>`);
+    for (const { points, color, strength, dashed, dashes } of lines) body.push(`<polyline points="${pts(points)}" fill="none" stroke="${color}" stroke-width="1.4" stroke-opacity="${strength}"${dashed ? ` stroke-dasharray="${(dashes ?? DASHES).join(' ')}"${dashes ? ' stroke-linecap="round"' : ''}` : ''}/>`);
     for (const { at: [x, y], color, label } of dots) body.push(`<circle cx="${x}" cy="${y}" r="3.5" fill="${color}"/>${label ? `<text x="${x + 7}" y="${y - 7}" font-size="12" font-family="sans-serif">${plain(label)}</text>` : ''}`);
     const laid = new Set<number>();
     for (const { of, text, at: [x, y], from_left, size, color, strength } of written) {
@@ -1300,15 +1341,69 @@ export class Viewer3D {
     return { width: this.canvas.clientWidth || 800, height: this.canvas.clientHeight || 600 };
   }
 
+  /** How far the eye is from the middle, for a run on the screen. */
+  private get away(): number { return this.pc.perspective ? this.pc.distance : Infinity; }
+  /** The picture of the plane in its own view, how much of it there is in this one, and where to that is on its way. */
+  private table: { at: TableView; share: number; /** The time of that way: first the pictures are exchanged, seen from straight above, and then the eye goes. */ time: number; to: 0 | 1 } = { at: { x: 0, y: 0, unit: 1 }, share: 0, time: 0, to: 0 };
+  /** Told in each frame of that way how far it is, both ways of counting. */
+  onpass: ((time: number, share: number) => void) | null = null;
+  /** The view rises out of the picture of the plane (`to` 0), or goes back into it. It may turn round halfway. */
+  pass(at: TableView, to: 0 | 1): void {
+    if (this.table.time === this.table.to) {
+      this.last = 0;
+      this.table.time = this.table.share = 1 - to;
+    }
+    if (!to) this.born.clear(); // what is on the plane has been drawn there already
+    this.table = { ...this.table, at, to };
+    this.prepare();
+    this.kick();
+  }
+  /** Ends that way at once. */
+  arrive(): void {
+    if (this.table.time === this.table.to) return;
+    this.table.time = this.table.share = this.table.to;
+    this.prepare();
+    this.onpass?.(this.table.time, this.table.share);
+    this.kick();
+  }
+  /** How far the axes go in the picture `at` of the plane, in its pixels. */
+  axesIn(at: TableView): number { return this.room * AXES * at.unit; }
+  /** Draws the floor as it is seen from straight above that picture. */
+  floorIn(at: TableView, ctx: CanvasRenderingContext2D): void {
+    const { table } = this;
+    this.table = { at, share: 1, time: 1, to: 1 };
+    this.prepare();
+    this.drawGround(ctx, 1);
+    this.table = table;
+    this.prepare();
+  }
+  /** The plane as this view sees it, for a picture of it in its own view: a transform of CSS from the upper left corner. */
+  planeTransform(): string {
+    const c = this.pc, { x, y, unit } = this.table.at, by = c.unit / unit;
+    // What one step across and one step up the picture are to the eye: right, up and away from it.
+    const seen = (p: Vec3): number[] => { const y1 = -p.x * c.sy + p.y * c.cy; return [p.x * c.cy + p.y * c.sy, y1 * c.sp + p.z * c.cp, y1 * c.cp - p.z * c.sp]; };
+    const u = seen({ x: 1, y: 0, z: 0 }), v = seen({ x: 0, y: 1, z: 0 });
+    const far = c.perspective ? 1 / (unit * c.distance) : 0, wu = u[2] * far, wv = -v[2] * far, w = 1 - wu * x - wv * y;
+    const row = (a: number, b: number, middle: number): number[] => [a + middle * wu, b + middle * wv, middle * w - a * x - b * y];
+    const [a, b, e] = row(u[0] * by, -v[0] * by, c.centre), [d, g, f] = row(-u[1] * by, v[1] * by, c.middle);
+    return `matrix3d(${[a, d, 0, wu, b, g, 0, wv, 0, 0, 1, 0, e, f, 0, w].map((n) => +n.toFixed(9)).join()})`;
+  }
+
   /** Camera constants for one frame, so projecting thousands of points does no trig or layout reads. */
-  private pc = { width: 800, height: 600, centre: 400, middle: 300, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true };
+  private pc = { width: 800, height: 600, centre: 400, middle: 300, sy: 0, cy: 1, sp: 0, cp: 1, unit: 1, distance: 1, perspective: true, /** How far the bodies have risen out of the plane, 1 when all the way. */ rise: 1 };
 
   private prepare(): void {
     const { width, height } = this.size();
     const { yaw, pitch, zoom, perspective } = this.camera, free = height - this.taken, across = width - this.moved;
+    // On the way from the plane or back to it the eye is partly above it, where the plane looks as it does in its own view.
+    const { at, share } = this.table, whole = 2 * Math.PI, mix = (from: number, to: number) => from + (to - from) * share;
+    const face = (at.upright ?? 0) * Math.PI / 2, turn = mix(yaw, face + whole * Math.round((yaw - face) / whole)), tilt = mix(pitch, at.upright ? 0 : Math.PI / 2);
     this.pc = {
-      width, height, centre: across / 2, middle: (free + this.above) / 2, sy: Math.sin(yaw + this.swing), cy: Math.cos(yaw + this.swing), sp: Math.sin(pitch), cp: Math.cos(pitch),
-      unit: (Math.min(across, free) * 0.42 / this.room) * zoom, distance: this.room * 3.2, perspective,
+      width, height, centre: mix(across / 2, at.x), middle: mix((free + this.above) / 2, at.y), sy: Math.sin(turn), cy: Math.cos(turn), sp: Math.sin(tilt), cp: Math.cos(tilt),
+      // A sheet of paper also stands clear of the words under the tools.
+      unit: (Math.min(across, free - (this.onPaper ? this.above : 0)) * 0.42 / this.room * zoom) ** (1 - share) * at.unit ** share, distance: this.room * 3.2, perspective,
+      // A trace of the heights is left, by which what lies on top is told.
+      rise: at.flat ? Math.max(1 - share, .005) : 1,
     };
   }
 
@@ -1361,7 +1456,7 @@ export class Viewer3D {
   /** +1 when the side of a surface with normal `n` (in space) faces the camera, else -1. */
   private facing(n: Vec3): number {
     const c = this.pc;
-    const y1 = -n.x * c.sy + n.y * c.cy;
+    const y1 = (-n.x * c.sy + n.y * c.cy) * c.rise;
     return -(y1 * c.cp - n.z * c.sp) < 0 ? -1 : 1;
   }
 
@@ -1391,6 +1486,14 @@ export class Viewer3D {
   private ballSkin: { of: string; first: SpaceItem | undefined; list: Drawable[] } | null = null;
   /** Where the skin is drawn: WebGL, made when first needed; null where there is none (then the 2D canvas draws it). */
   private skinLayer: SkinLayer | null | undefined;
+  private makeCurveLayer(): CurveLayer | null { return this.curveLayer === undefined ? (this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); })) : this.curveLayer; }
+  /** Makes the layers ready before they are needed, which would otherwise hold up the first way into space. */
+  warm(): void {
+    if (this.curveLayer !== undefined || this.skinLayer !== undefined) return;
+    this.makeCurveLayer()?.rehearse();
+    this.skinLayer = SkinLayer.make();
+    this.skinLayer?.fill(new Float32Array([-1, -1, 0, 1, 1, 1, 1, 1, -1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1]), new Uint16Array([0, 1, 2]), 64, 64, 1);
+  }
   /** Where the faces of glass of the frame being drawn are gathered if the graphics card fills them under the lines:
    *  corners and triangles as `SkinLayer.fill` takes them. */
   private panes: { at: Float32Array; faces: Uint16Array } | null = null;
@@ -1455,14 +1558,16 @@ export class Viewer3D {
   }
 
   /** In the Manim theme what a solid hides is always dashed, as in the videos; elsewhere only in a technical drawing. */
-  private get hiddenDashed(): boolean { return this.technical || isManim(); }
+  private get hiddenDashed(): boolean { return (this.technical || isManim()) && !this.onPaper; } // on paper dashes are creases
 
+  /** Where a place is on the screen. */
+  place(p: Vec3): { x: number; y: number } | null { return this.project(p); }
   private project(p: Vec3): Screen | null {
-    const c = this.pc;
+    const c = this.pc, z = p.z * c.rise;
     const x1 = p.x * c.cy + p.y * c.sy;
     const y1 = -p.x * c.sy + p.y * c.cy;
-    const depth = y1 * c.cp - p.z * c.sp;
-    const up = y1 * c.sp + p.z * c.cp;
+    const depth = y1 * c.cp - z * c.sp;
+    const up = y1 * c.sp + z * c.cp;
     let k = 1;
     if (c.perspective) {
       const toward = c.distance + depth;
@@ -1476,7 +1581,7 @@ export class Viewer3D {
   private ahead(p: Vec3): number {
     const c = this.pc;
     if (!c.perspective) return 1;
-    const depth = (-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.sp;
+    const depth = (-p.x * c.sy + p.y * c.cy) * c.cp - p.z * c.rise * c.sp;
     return c.distance + depth - c.distance * 0.01 - 1e-6;
   }
 
@@ -1534,7 +1639,7 @@ export class Viewer3D {
    *  outside of all that is seen, so none reaches behind it. */
   private meshOf(faces: Float64Array, map?: (v: Vec3) => Vec3): Mesh & { whole: boolean } {
     const at = new Float64Array(4 * faces.length / 3), sizes: number[] = [], veil = this.veil;
-    const { sy, cy, sp, cp, unit, distance, perspective, centre, middle } = this.pc;
+    const { sy, cy, sp, cp, unit, distance, perspective, centre, middle, rise } = this.pc;
     let i = 0, whole = true;
     const tones: number[] | undefined = isManim() ? [] : undefined, out = tones && wayOut(faces);
     eachCorner(faces, (x, y, z) => {
@@ -1544,9 +1649,9 @@ export class Viewer3D {
         tones.push(ballTone(litPart(side * (n.x * cy + n.y * sy), side * (n1 * sp + n.z * cp))));
       }
       if (map) ({ x, y, z } = map({ x, y, z }));
-      const y1 = y * cy - x * sy, depth = y1 * cp - z * sp, k = perspective ? unit * distance / Math.max(distance + depth, distance * .01) : unit;
+      const high = z * rise, y1 = y * cy - x * sy, depth = y1 * cp - high * sp, k = perspective ? unit * distance / Math.max(distance + depth, distance * .01) : unit;
       at[i++] = centre + (x * cy + y * sy) * k;
-      at[i++] = middle - (y1 * sp + z * cp) * k;
+      at[i++] = middle - (y1 * sp + high * cp) * k;
       at[i++] = depth;
       const seen = at[i++] = veil ? this.seen({ x, y, z }) : 1;
       if (seen < 1) whole = false;
@@ -1666,17 +1771,19 @@ export class Viewer3D {
     // The Manim stage shows the globe as a plain grey ball: its wireframe (the pieces with no object) is left out, the
     // figure's far side is dashed, and the ball is drawn first, behind everything.
     const stage = manim && this.globe && !this.surface;
-    /** The unit ball as one disc behind everything. */
-    const unitBall = (opacity: number, color?: string) => {
-      const c = this.project({ x: 0, y: 0, z: 0 });
+    /** The unit ball as one disc behind everything, or a ball about another place of the vertical axis. */
+    const unitBall = (opacity: number, color?: string, z = 0, size = 1) => {
+      const c = this.project({ x: 0, y: 0, z });
       let r = 0;
       for (let i = 0; i < 48; i++) {
-        const a = i * Math.PI / 24, cs = Math.cos(a), sn = Math.sin(a);
-        for (const v of [{ x: cs, y: sn, z: 0 }, { x: cs, y: 0, z: sn }, { x: 0, y: cs, z: sn }]) { const p = this.project(v); if (c && p) r = Math.max(r, Math.hypot(p.x - c.x, p.y - c.y)); }
+        const a = i * Math.PI / 24, cs = size * Math.cos(a), sn = size * Math.sin(a);
+        for (const v of [{ x: cs, y: sn, z }, { x: cs, y: 0, z: z + sn }, { x: 0, y: cs, z: z + sn }]) { const p = this.project(v); if (c && p) r = Math.max(r, Math.hypot(p.x - c.x, p.y - c.y)); }
       }
       if (c && r > 0) list.push({ kind: 'polygon', pts: [c, c, c], depth: Infinity, fade: 1, opacity, color, bare: true, ball: { x: c.x, y: c.y, r } });
     };
-    if (stage) unitBall(1);
+    // It comes as the plane rounds out to it.
+    const rise = stage ? risen(this.table.time) : 1, root = this.table.at.round ? Math.sqrt(rise) : 1;
+    if (stage && rise > .05) unitBall(Math.min(1, (rise - .05) / .6), undefined, (root - 1 / root) / 2, (root + 1 / root) / 2);
     // Manim: a surface the plane is shown on (or the ball's sphere) comes with a skin of small faces, shaded grey
     // like a solid; its grid lines are then drawn dark on it, and its rim light grey, as in the videos.
     const skinned = manim && items.some((item) => item.label === 'skin');
@@ -1689,20 +1796,23 @@ export class Viewer3D {
     const keptSkin = firstSkin && this.ballSkin?.first === firstSkin && this.ballSkin.of === skinOf ? this.ballSkin.list : null;
     const meshT = this.meshStep(performance.now());
     const meshShown = this.mesh || meshT < 1;
+    /** How deep the last part of a sheet of paper was. */
+    let sheet: number | null = null;
     for (const item of items) {
       if (item.hidden && !this.showHidden) continue;
       if (item.label === 'skin' && (!manim || keptSkin)) continue;
       // The ball of hyperbolic space: glass like that of any sphere, and on the Manim stage its skin.
       if (item.label === 'ball') { if (!manim) unitBall(item.opacity, item.color); continue; }
       if (stage && item.id === undefined && item.kind.type !== 'point' && item.kind.type !== 'label' && !(meshShown && item.opacity < 0.3)) continue;
-      let fade = 1;
-      if (item.id !== undefined && this.dying.has(item.id)) fade = 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
+      let fade = item.share === undefined || (item.id !== undefined && (item.id === this.selected || item.id === this.hover)) ? 1 : item.share;
+      if (fade <= 0) continue;
+      if (item.id !== undefined && this.dying.has(item.id)) fade *= 1 - rate(Math.min(1, (now2 - this.dying.get(item.id)!.t0) / DIE_MS));
       let t = 1;
       if (animated && item.id !== undefined && this.born.has(item.id)) t = rate(Math.min(1, (now - this.born.get(item.id)!) / bornMs()));
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
         const p = this.project(k.data.position), dim = this.seen(k.data.position) * (k.type === 'label' ? this.nearer(k.data.position) : 1) * (p ? this.through(p) : 1);
-        if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
+        if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label', hollow: this.finite && item.id != null && item.label == null });
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
       } else if (k.type === 'faces') {
@@ -1775,15 +1885,15 @@ export class Viewer3D {
             // Lines, rays and segments are cut to the screen, so they can be as long as they like.
             const cut = this.visibleSegment(run[0], run[1]);
             if (!cut) continue;
-            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t) : cut.pts, open: cut.open, depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: lineColor, opacity: lineOpacity, thin });
+            list.push({ kind: 'line', pts: t < 1 ? truncate(cut.pts, t, this.away) : cut.pts, open: dissolving(cut.open), depth: (cut.pts[0].depth + cut.pts[1].depth) / 2, fade: fade * showing, id: item.id, color: lineColor, opacity: lineOpacity, thin, size, dashed: item.dashed, dashes: item.dashes });
             continue;
           }
           const pts = run.map(place);
           if (pts.some((p) => !p)) continue;
           let ok = pts as Screen[];
-          if (t < 1 && !sw) ok = truncate(ok, t);
+          if (t < 1 && !sw) ok = truncate(ok, t, this.away);
           if (ok.length < 2) continue;
-          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size });
+          for (const part of this.dimmed(ok)) list.push({ kind: 'line', ...part, depth: ok.reduce((a, p) => a + p.depth, 0) / ok.length, fade: shown, id: item.id, color: lineColor, opacity: lineOpacity, thin, size, dashed: item.dashed, dashes: item.dashes });
         }
       } else {
         const sw = swell(item.id, t, fade);
@@ -1793,6 +1903,15 @@ export class Viewer3D {
         if (!ok || dim <= 0) continue;
         // Whatever faces away on a solid is behind it: small pieces sorted by their depth would show through at its edges.
         if ((item.body === 'hull' || item.body === 'turned') && manim && this.facing(newell(k.data.ring)) < 0) continue;
+        if (item.paper) {
+          // Lit by how it is turned to the light above, so that a part on its way over is told from the one that lies.
+          const n = newell(k.data.ring), tilt = Math.abs(n.z) / (Math.hypot(n.x, n.y, n.z) || 1), side = item.paper[this.facing(n) < 0 ? 1 : 0];
+          const color = `#${side.split(',').map((v) => Math.round(Number(v) * (.72 + .28 * tilt)).toString(16).padStart(2, '0')).join('')}`;
+          // A part that is folded up stands over the one that lies: the eye sees it in front from above, and behind it from below.
+          sheet = sheet === null ? ok.reduce((a, p) => a + p.depth, 0) / ok.length : sheet - Math.sign(this.pc.sp) * 1e-6 * this.room;
+          list.push({ kind: 'polygon', dim, pts: ok, depth: sheet, fade, color, opacity: 1, bare: true, paper: true, shows: item.shows, fan: fans(k.data.ring, n) });
+          continue;
+        }
         const skin = item.label === 'skin';
         const grey = manim && (skin || item.label === 'face' || solid(item.id)), clear = item.body === 'cone';
         // Manim: a solid's faces are near opaque, so what is behind them is hidden (and dashed, see `hiddenDashed`).
@@ -1824,7 +1943,7 @@ export class Viewer3D {
     if (occlude) list = this.dimBehindFaces(list);
     if (this.turned && !manim && (bundle || !animated)) list = roundFaces(list);
     if (bundle && !manim && !this.panes) list = this.mergedFigures(list);
-    if (bundle && (this.veil || this.sheet)) list = this.bundled(list);
+    if (bundle && (this.veil || this.sheet || this.onPaper)) list = this.bundled(list);
     list.forEach(visit);
   }
 
@@ -1843,7 +1962,7 @@ export class Viewer3D {
       // What goes with an object of a surface is lit with it.
       const of = d.id !== undefined && d.id > FADING_SOLIDS ? d.id - FADING_SOLIDS : d.id;
       const lit = of !== undefined && (of === this.selected || of === this.hover || this.marked.has(of));
-      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}|${d.dashed}`;
+      const key = `${lit ? d.id : ''}|${d.color}|${this.curveLayer ? '' : d.dim}|${d.fade}|${d.opacity}|${d.thin}|${d.size}|${d.dashed}|${d.dashes}`;
       const strand = { pts: d.pts, dim: d.dim ?? 1, phase: d.dashPhase };
       const strands = bundles.get(key);
       if (strands) { strands.push(strand); continue; }
@@ -1907,7 +2026,7 @@ export class Viewer3D {
     const add = (d: Drawable, pts: Screen[]): void => {
       const alpha = Math.min(0.28, d.opacity * 0.5) * d.fade;
       // The fan below is only right for a convex outline.
-      if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || pts.length < 3 || pts.length > 8 || !convex(pts)) return;
+      if (alpha < (this.hiddenDashed ? 0.005 : 0.02) || pts.length < 3 || (pts.length > 8 && !d.paper) || !convex(pts)) return;
       const tris: number[][] = [];
       const first = pts[0];
       for (let i = 1; i + 1 < pts.length; i++) {
@@ -1927,7 +2046,7 @@ export class Viewer3D {
       // by up to about half the face's own depth, and is not hidden by it.
       // A see-through skin (the hyperboloid, the ball's sphere) hides only its own grid behind it, so it reads as one
       // sheet of glass; the figure shows through it.
-      faces.push({ minX, maxX, minY, maxY, tris, keep: 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin || this.bent ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
+      faces.push({ minX, maxX, minY, maxY, tris, keep: d.paper ? d.shows ?? PAPER_SHOWS : 1 - 1.4 * alpha, src: d, stamp: 0, nmax, slack: d.skin || this.bent ? 0.5 * (nmax - nmin) : 0, glass: !!d.skin && d.opacity < GLASS });
     };
     for (const d of list) {
       if (d.kind !== 'polygon') items += d.pts.length;
@@ -2008,7 +2127,7 @@ export class Viewer3D {
       }
       if (d.kind === 'point') {
         const f = factor(d.pts[0].x, d.pts[0].y, near(d.pts[0]));
-        out.push(f < 1 ? { ...d, fade: d.fade * f } : d);
+        if (f > .003) out.push(f < 1 ? { ...d, fade: d.fade * f } : d);
         continue;
       }
       if (d.pts.length === 2) {
@@ -2039,12 +2158,13 @@ export class Viewer3D {
         const parts = pieces(covers, this.hiddenDashed && !d.thin, d.thin ? 0.5 : undefined).filter((part) => !(skinned && d.thin && part.level < 1));
         if (parts.length === 1 && parts[0].level === 1) { out.push(d); continue; }
         for (const part of parts) {
+          if (part.level <= .003) continue;
           const at = (t: number): Screen => {
             const n = na + (nb - na) * t;
             return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, depth: c.perspective ? 1 / n - c.distance : -n };
           };
           const hidden = this.hiddenDashed && !d.thin && part.level < 0.5;
-          const ends: [boolean, boolean] | undefined = d.open ? [part.t0 <= 0 && d.open[0], part.t1 >= 1 && d.open[1]] : undefined;
+          const ends = d.open && dissolving([part.t0 <= 0 && d.open[0], part.t1 >= 1 && d.open[1]]);
           out.push({ ...d, pts: [at(part.t0), at(part.t1)], fade: hidden ? d.fade : d.fade * part.level, open: ends, dashed: hidden || d.dashed, dashPhase: part.t0 * len });
         }
         continue;
@@ -2058,7 +2178,7 @@ export class Viewer3D {
         const piece = pts.slice(start, i < pts.length ? i + 1 : i);
         if (piece.length >= 2 && !(skinned && d.thin && f[start] < 1)) {
           const level = f.slice(start, i).reduce((s, v) => s + v, 0) / (i - start);
-          const ends: [boolean, boolean] | undefined = d.open && d.pts.length === 2 ? [start === 0 && d.open[0], i >= pts.length && d.open[1]] : d.open;
+          const ends = d.open && d.pts.length === 2 ? dissolving([start === 0 && d.open[0], i >= pts.length && d.open[1]]) : d.open;
           const hidden = this.hiddenDashed && !d.thin && level < 0.5;
           out.push({ ...d, pts: d.pts.length === 2 ? [piece[0], piece[piece.length - 1]] : piece, fade: hidden ? d.fade : d.fade * level, open: ends, dashed: hidden || d.dashed });
         }
@@ -2101,16 +2221,16 @@ export class Viewer3D {
     this.frame = 0;
     noteFrame(now);
     const { width, height } = this.size();
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const dpr = Math.min(1.5, pixelRatio());
     if (this.canvas.width !== Math.round(width * dpr) || this.canvas.height !== Math.round(height * dpr)) {
       this.canvas.width = Math.round(width * dpr);
       this.canvas.height = Math.round(height * dpr);
     }
     const ctx = this.ctx;
-    if (this.swingT0) {
-      const p = Math.min(1, (now - this.swingT0) / 1100);
-      this.swing = -0.7 * (1 - smooth(p));
-      if (p >= 1) this.swingT0 = 0;
+    const { table } = this, passing = table.time !== table.to;
+    if (passing) {
+      table.time = Math.max(0, Math.min(1, table.time + (table.to ? 1 : -1) * Math.min(48, this.last ? now - this.last : 16) / (TILT_MS + (table.at.upright === 2 ? TURN_MS : 0))));
+      table.share = smooth(Math.min(1, table.time / (table.at.upright === 2 ? TURNED : EXCHANGE)));
     }
     if (this.turn) {
       const { yaw, pitch, byYaw, byPitch, t0 } = this.turn, p = smooth(Math.min(1, (now - t0) / 600));
@@ -2128,6 +2248,7 @@ export class Viewer3D {
     this.netP = Math.min(1, this.netP + passed / GRID_MS);
     this.room = Math.abs(gap) < .002 ? this.extent : this.room * Math.exp(gap * (1 - Math.exp(-passed / 110)));
     this.prepare();
+    if (passing) this.onpass?.(table.time, table.share);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
     if (this.spin) this.camera.yaw += Math.min(48, this.last ? now - this.last : 16) * 0.00035;
@@ -2142,16 +2263,18 @@ export class Viewer3D {
     this.gridP = Math.max(0, Math.min(1, floor));
     if (floor > 0 && floor < 1) moving = true;
     this.axesP = ease(this.axesP, this.axes);
-    const layered = this.veil || this.sheet || this.copies.length;
-    if (layered && this.curveLayer === undefined) this.curveLayer = CurveLayer.make(() => { this.curveLayer = undefined; this.kick(); });
+    const layered = this.veil || this.sheet || this.copies.length || this.onPaper;
+    if (layered) this.makeCurveLayer();
     const layer = layered && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
     layer?.begin(width, height, dpr);
     // Back to front: the ground, the skin of a surface, the lines on the graphics card, and the canvas itself with the rest.
     const skinned = !!this.sheet || (isManim() && this.data.items.some((item) => item.label === 'skin')), stack = Stack.of(this.canvas);
     stack.begin(width, height, dpr);
     const ground = layer || skinned ? stack.back() : ctx;
-    if (this.gridP > 0) this.drawGround(ground, this.gridP);
-    if (this.axesP > 0) this.drawAxes(ground, smooth(this.axesP));
+    // Where the plane bends, what stands in space comes after it.
+    const settledIn = table.at.flat ? 1 : 1 - Math.min(1, table.time / .4);
+    if (this.gridP * settledIn > 0) this.drawGround(ground, this.gridP * settledIn);
+    if (this.axesP * settledIn > 0) this.drawAxes(ground, smooth(this.axesP * settledIn));
     this.drawGuide(ground);
     /** Whether the lines of the layer may stay on it, under the canvas, and whether something on the canvas lies over them. */
     let under = !!layer, covered = false;
@@ -2243,11 +2366,12 @@ export class Viewer3D {
       }
       layDown();
       if (d.kind !== 'polygon') layCopies();
-      const glass = panes && d.kind === 'polygon' && !d.head && (d.ball || d.mesh || d.unseen || (!manim && convex(d.pts)));
+      const glass = panes && d.kind === 'polygon' && !d.head && (d.ball || d.mesh || d.unseen || (d.paper ? d.fan : !manim && convex(d.pts)));
       if (!glass && (d.kind !== 'line' || (d.dashed && !layer) || d.open)) layLines();
       const strong = d.id !== undefined && (d.id === this.selected || this.marked.has(d.id));
       const lit = strong || (d.id !== undefined && d.id === this.hover);
-      const rgb = manim && lit ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : WHITE);
+      // A body that is picked keeps its shades, by which its faces are told, and its edges turn orange.
+      const rgb = manim && lit && !(d.kind === 'polygon' && d.bare) ? MANIM_GOLD : hexToRgb(d.color) ?? (manim ? MANIM_INK : WHITE);
       const shown = d.fade * (d.dim ?? 1);
       ctx.globalAlpha = shown;
       // Round ends would overlap where the stretches of a fading line meet and show as beads.
@@ -2344,7 +2468,7 @@ export class Viewer3D {
         return;
       }
       if (glass) {
-        glaze(d.mesh ?? pane(d.pts), manim && d.bare && !lit ? BODY : rgb, shown * (manim ? d.opacity : Math.min(.28, d.opacity * .5) * (lit ? 1.6 : 1)));
+        glaze(d.mesh ?? pane(d.pts), manim && d.bare && !d.paper && !lit ? BODY : rgb, shown * (manim || d.paper ? d.opacity : Math.min(.28, d.opacity * .5) * (lit ? 1.6 : 1)));
         if (d.mesh || d.bare || d.opacity < .3) return;
         moreLines();
         layer!.beginPath();
@@ -2380,7 +2504,7 @@ export class Viewer3D {
           pts.forEach((p, i) => (i === 0 ? layer.moveTo(p.x, p.y, phase) : layer.lineTo(p.x, p.y)));
         }
         layer.stroke({
-          dash: d.dashed ? [6, 5] : undefined, rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
+          dash: d.dashed ? d.dashes ?? DASHES : undefined, rgb, core: lineWidth(d, lit), coreAlpha: Math.max(.05, d.opacity), halo: lit ? 9 : 6 * (d.size ?? 1),
           haloAlpha: (!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit) ? (lit ? .3 : .12) * Math.max(.2, d.opacity) * light : 0,
         }, d.fade);
       } else if (d.kind === 'line') {
@@ -2399,7 +2523,7 @@ export class Viewer3D {
           g.addColorStop(1, `rgba(${rgb},${d.open[1] ? 0 : alpha})`);
           return g;
         };
-        if (d.dashed) { ctx.setLineDash([6, 5]); ctx.lineDashOffset = d.dashPhase ?? 0; }
+        if (d.dashed) { ctx.setLineDash(d.dashes ?? DASHES); ctx.lineDashOffset = d.dashPhase ?? 0; }
         if ((!crowded || lit) && light > .01 && !d.dashed && !(d.thin && !lit)) {
           ctx.strokeStyle = ink((lit ? .3 : .12) * Math.max(.2, d.opacity) * light);
           ctx.lineWidth = lit ? 9 : 6 * (d.size ?? 1);
@@ -2425,15 +2549,20 @@ export class Viewer3D {
         if (d.id !== undefined && d.id === this.ring.id) this.ringed = p;
         const size = (lit ? 40 : 26) * (d.size ?? 1);
         ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity));
-        if (light > .01) {
+        if (light > .01 && (lit || d.label != null || !this.finite)) {
           ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity)) * light * (d.size === undefined ? 1 : .45);
           ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         }
         ctx.globalAlpha = shown;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, (d.size ?? 1) * (manim ? (strong ? 6.4 : 5.5) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
+        ctx.arc(p.x, p.y, (d.hollow ? .75 : d.size ?? 1) * (manim ? (strong ? 6.4 : 5.5) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${d.hollow ? behind(manim ? '17,17,17' : '6,9,15') : rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
+        if (d.hollow) {
+          ctx.strokeStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
         if (d.fade < 1 && !manim) {
           // Like in 2D, a point exhales a ring as it goes.
           ctx.beginPath();
@@ -2473,20 +2602,10 @@ export class Viewer3D {
     if (under) layer!.fadeEdges(DISSOLVE);
     skin?.fadeEdges(width, height);
     stack.end([...(skin ? [skin.canvas] : []), ...(under ? [layer!.canvas] : [])]);
-    if (naming || ringing || laid || this.turn || this.spin || this.born.size || this.dying.size || moving || this.swingT0 || glowMoving() || this.meshStep(now) < 1 || (this.net.length && this.netP < 1)) this.kick();
+    if (naming || ringing || laid || this.turn || this.spin || this.born.size || this.dying.size || moving || table.time !== table.to || glowMoving() || this.meshStep(now) < 1 || (this.net.length && this.netP < 1)) this.kick();
   }
 
   private lastP = 0;
-  private swing = 0;
-  private swingT0 = 0;
-  /** Entering 3D from 2D: the camera swings in and every object draws itself again. */
-  intro(): void {
-    const now = performance.now();
-    this.swingT0 = now;
-    this.swing = -0.7;
-    for (const id of this.known) this.born.set(id, now);
-    this.kick();
-  }
   private halos = new Map<string, HTMLCanvasElement>();
   /** One soft glow sprite per colour, drawn with drawImage instead of building a gradient per point per frame. */
   private halo(rgb: string): HTMLCanvasElement {
@@ -2616,7 +2735,7 @@ export class Viewer3D {
   }
 
   private drawAxes(ctx: CanvasRenderingContext2D, grow: number): void {
-    const length = this.room * 1.1 * grow;
+    const length = this.room * AXES * grow, ink = isManim() ? MANIM_INK : WHITE;
     const origin = this.project({ x: 0, y: 0, z: 0 });
     if (!origin) return;
     const axes: [Vec3, string][] = [[{ x: length, y: 0, z: 0 }, 'x'], [{ x: 0, y: length, z: 0 }, 'y'], [{ x: 0, y: 0, z: length }, 'z']];
@@ -2629,14 +2748,18 @@ export class Viewer3D {
       ctx.beginPath();
       ctx.moveTo(origin.x, origin.y);
       ctx.lineTo(p.x, p.y);
-      ctx.strokeStyle = `rgba(${WHITE},${.28 * grow})`;
+      ctx.strokeStyle = `rgba(${ink},${AXIS_ALPHA * grow})`;
       ctx.stroke();
-      ctx.fillStyle = `rgba(${WHITE},${.45 * grow})`;
+      // From straight above the third one is only a point.
+      ctx.fillStyle = `rgba(${ink},${.45 * grow * (name === 'z' ? this.pc.rise : 1)})`;
       ctx.fillText(name, p.x + 4, p.y - 4);
     }
     ctx.restore();
   }
 }
+
+/** Which ends of a line dissolve, and nothing when neither does: such a line is drawn on the graphics card with the others. */
+function dissolving(ends: [boolean, boolean]): [boolean, boolean] | undefined { return ends[0] || ends[1] ? ends : undefined; }
 
 /** Whether the outline of a face turns one way only, so that it is a fan of triangles about any of its corners. */
 function convex(ring: Screen[]): boolean {
@@ -2648,6 +2771,15 @@ function convex(ring: Screen[]): boolean {
     if (sign === 0) sign = Math.sign(cross); else if (Math.sign(cross) !== sign) return false;
   }
   return true;
+}
+
+/** The same of a part of the paper, told in space: seen from its edge it has no shape on the screen. What a fan would add is too small to be seen. */
+function fans(ring: Vec3[], n: Vec3): boolean {
+  const least = -1e-3 * (n.x * n.x + n.y * n.y + n.z * n.z);
+  return ring.every((a, i) => {
+    const b = ring[(i + 1) % ring.length], e = ring[(i + 2) % ring.length], u = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, v = { x: e.x - b.x, y: e.y - b.y, z: e.z - b.z };
+    return (u.y * v.z - u.z * v.y) * n.x + (u.z * v.x - u.x * v.z) * n.y + (u.x * v.y - u.y * v.x) * n.z >= least;
+  });
 }
 
 /** The way out of a sphere or a plane given by its faces, at any place on it: between two faces it turns as evenly as the place moves. */
@@ -2692,7 +2824,8 @@ function segDistance(px: number, py: number, a: Screen, b: Screen): number {
 }
 
 /** The first `fraction` of a polyline by length. */
-function truncate(pts: Screen[], fraction: number): Screen[] {
+/** The first part of a run on the screen; `away` is how far the eye is from the middle, so that the end is as deep as the line is there. */
+function truncate(pts: Screen[], fraction: number, away: number): Screen[] {
   if (fraction >= 1) return pts;
   let total = 0;
   for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
@@ -2701,8 +2834,8 @@ function truncate(pts: Screen[], fraction: number): Screen[] {
   for (let i = 1; i < pts.length && left > 0; i++) {
     const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     if (seg <= left) { out.push(pts[i]); left -= seg; continue; }
-    const t = left / seg;
-    out.push({ x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t, depth: pts[i].depth });
+    const t = left / seg, [a, b] = [pts[i - 1].depth, pts[i].depth], near = (1 - t) / (away + a) + t / (away + b);
+    out.push({ x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t, depth: away === Infinity ? a + (b - a) * t : 1 / near - away });
     break;
   }
   return out;

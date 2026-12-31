@@ -24,7 +24,7 @@ impl ObjectKind {
     pub(crate) fn written_formulas(&mut self) -> Vec<&mut String> {
         match self {
             Self::Function { expression } | Self::Implicit { expression, .. } => vec![expression],
-            Self::Parametric { x, y, .. } => vec![x, y],
+            Self::Parametric { x, y, .. } | Self::PointAt { x, y, .. } => vec![x, y],
             Self::Dilate { by: Some(by), .. } => vec![by],
             Self::GraphArea(area) => area.formulas_mut(),
             _ => Vec::new(),
@@ -53,6 +53,13 @@ impl Construction {
                 let mut scope = scope.clone();
                 scope.params.push(parameter.clone());
                 [x, y].iter().filter_map(|s| read(s, &scope)).collect()
+            }
+            ObjectKind::PointAt { x, y, refs } => {
+                if refs.is_empty() {
+                    [x, y].iter().filter_map(|s| read(s, scope)).collect()
+                } else {
+                    self.named_numbers(object.id, scope)
+                }
             }
             ObjectKind::GraphArea(area) => {
                 let mut all: Vec<Expr> = if area.refs.is_empty() {

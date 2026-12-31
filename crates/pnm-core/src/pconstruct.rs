@@ -1015,7 +1015,9 @@ impl Construction {
         // In the Euclidean plane circles have poles and polars too.
         let suits = match self.geometry.family {
             GeometryFamily::Projective => object.kind.is_conic(),
-            GeometryFamily::Euclidean => object.kind.is_conic() || object.kind.is_circle(),
+            GeometryFamily::Euclidean | GeometryFamily::Origami => {
+                object.kind.is_conic() || object.kind.is_circle()
+            }
             _ => {
                 return Err(GeometryError::InvalidProject(
                     "poles and polars of conics belong to the plane and the projective plane"
@@ -1368,6 +1370,7 @@ mod tests {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         bad.next_id = 100;
         assert!(Construction::from_json(&bad.to_json().unwrap()).is_err());

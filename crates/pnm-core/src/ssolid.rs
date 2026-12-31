@@ -178,6 +178,17 @@ fn among(points: &[V4]) -> Option<V4> {
     fit.then_some(middle)
 }
 
+/// The place above the middle of the corners of a flat polygon, as far from there as they are on the average. All of them are
+/// given and found as seen.
+pub(crate) fn above(ring: &[Vec3]) -> Option<Vec3> {
+    let ring: Vec<V4> = ring.iter().map(|p| lift(*p)).collect();
+    let middle = among(&ring)?;
+    let up = (2..ring.len()).find_map(|i| pole(ring[0], ring[i - 1], ring[i]))?;
+    let up = if up[2] < 0.0 { scale(up, -1.0) } else { up };
+    let far = ring.iter().map(|p| distance(middle, *p)).sum::<f64>() / ring.len() as f64;
+    Some(chart(mix(far.cos(), middle, far.sin(), up)))
+}
+
 /// The area of a flat polygon: what the angles of its triangles have more than flat ones.
 fn polygon_area(corners: &[V4]) -> Option<f64> {
     fan(corners).try_fold(0.0, |sum, [a, b, c]| {
@@ -2655,6 +2666,9 @@ mod tests {
         assert!(space.is_sphere_space());
         assert_eq!(space.spherical_items(), globe.spherical_items());
         assert_eq!(space.positions(), globe.positions());
+        // The flat picture is as large in it as under the globe.
+        assert!(space.flat_in_space().is_some());
+        assert_eq!(space.flat_in_space(), globe.flat_in_space());
         assert_eq!(space.as_sphere_space(false, false).unwrap(), Ok(globe));
     }
 

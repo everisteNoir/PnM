@@ -404,6 +404,17 @@ impl Glue {
         }
     }
 
+    /// The same place while the surface is rolled up out of the flat picture, 0, to what it is, 1 (see `rise`).
+    pub fn risen(self, p: Vec2, rise: f64) -> Vec3 {
+        if rise >= 1.0 {
+            self.embed(p)
+        } else if self.strip {
+            self.wound(p, HALF_BAND, rise)
+        } else {
+            self.rolled(p, TUBE, rise)
+        }
+    }
+
     /// The point of the surface under the ray from `origin` along `direction`, found on a fine mesh of the
     /// embedded surface.
     pub fn under(self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
@@ -1583,17 +1594,19 @@ impl Construction {
         scene
     }
 
-    /// The torus or the strip as 3D items: a grid of the rectangle laid on it and the figure drawn there.
-    pub fn glued_surface_items(&self) -> Vec<Item> {
+    /// The torus or the strip as 3D items: a grid of the rectangle laid on it and the figure drawn there, all of it `rise` of
+    /// the way from the flat picture.
+    pub fn glued_surface_items(&self, rise: f64) -> Vec<Item> {
         let (glue, positions, _) = self.glued_parts();
+        let place = |p: Vec2| glue.risen(p, rise);
         let lay = |run: &[Vec2]| -> Vec<Vec3> {
             let mut out = Vec::new();
             for pair in run.windows(2) {
                 let d = pair[1] - pair[0];
                 let steps = (d.length() * 8.0).ceil().max(1.0) as usize;
-                out.extend((0..steps).map(|i| glue.embed(pair[0] + d * (i as f64 / steps as f64))));
+                out.extend((0..steps).map(|i| place(pair[0] + d * (i as f64 / steps as f64))));
             }
-            out.extend(run.last().map(|p| glue.embed(*p)));
+            out.extend(run.last().map(|p| place(*p)));
             out
         };
         let (w, h) = (glue.width / 2.0, glue.height / 2.0);
@@ -1613,8 +1626,13 @@ impl Construction {
         lines.color = Some("#8aa0b8".into());
         out.push(lines);
         if glue.strip {
-            // The one edge of the strip goes round twice.
-            let rim = vec![lay(&[Vec2::new(-w, h), Vec2::new(w + glue.width, h)])];
+            // The one edge of the strip goes round twice; it is two while the strip is not closed.
+            let rim = if rise < 1.0 {
+                let side = |y: f64| lay(&[Vec2::new(-w, y), Vec2::new(w, y)]);
+                vec![side(h), side(-h)]
+            } else {
+                vec![lay(&[Vec2::new(-w, h), Vec2::new(w + glue.width, h)])]
+            };
             let mut edge = Item::polyline(Some("boundary".into()), rim);
             edge.opacity = 0.5;
             edge.color = Some("#d8e1ee".into());
@@ -1650,7 +1668,7 @@ impl Construction {
                     .collect();
                 Item::polyline(None, runs)
             } else if let Some(at) = positions.get(&object.id) {
-                let mut point = Item::point(Some(format!("P{}", object.id.0)), glue.embed(*at));
+                let mut point = Item::point(Some(format!("P{}", object.id.0)), place(*at));
                 point.label = object.label.clone().or(point.label);
                 point
             } else {
@@ -1689,7 +1707,7 @@ impl Construction {
                     opacity: opacity.map_or(0.16, |o| o * 0.5),
                     detail: 0,
                     kind: ItemKind::Polygon {
-                        ring: ring.iter().map(|p| glue.embed(*p)).collect(),
+                        ring: ring.iter().map(|p| place(*p)).collect(),
                     },
                 });
             }
@@ -1730,7 +1748,7 @@ impl Construction {
                 opacity: 1.0,
                 detail: 0,
                 kind: ItemKind::Label {
-                    position: glue.embed(m.anchor),
+                    position: place(m.anchor),
                 },
             });
         }
@@ -1750,7 +1768,7 @@ impl Construction {
                 opacity: 1.0,
                 detail: 0,
                 kind: ItemKind::Label {
-                    position: glue.embed(*at),
+                    position: place(*at),
                 },
             });
         }
@@ -1882,7 +1900,7 @@ mod tests {
             c.move_point(text, Vec2::new(7.0, 1.0)).unwrap();
             let back = g.wrap(Vec2::new(7.0, 1.0)).unwrap().0;
             assert_eq!(c.text_positions()[&text], back);
-            let labels = c.glued_surface_items();
+            let labels = c.glued_surface_items(1.0);
             assert!(labels.iter().any(|i| i.label.as_deref() == Some("side")));
             let read = Construction::from_json(&c.to_json().unwrap()).unwrap();
             assert_eq!(read.text_positions(), c.text_positions());
@@ -2140,11 +2158,14 @@ mod tests {
                 .map(|p| signed_area(p).abs())
                 .sum();
             assert!((inside - r * r * sweep / 2.0).abs() < 1e-3);
-            assert!(c.glued_surface_items().iter().all(|item| match &item.kind {
-                ItemKind::Polyline { runs } => runs.iter().flatten().all(|p| p.x.is_finite()),
-                ItemKind::Polygon { ring } => ring.iter().all(|p| p.x.is_finite()),
-                _ => true,
-            }));
+            assert!(c
+                .glued_surface_items(1.0)
+                .iter()
+                .all(|item| match &item.kind {
+                    ItemKind::Polyline { runs } => runs.iter().flatten().all(|p| p.x.is_finite()),
+                    ItemKind::Polygon { ring } => ring.iter().all(|p| p.x.is_finite()),
+                    _ => true,
+                }));
             assert_eq!(Construction::from_json(&c.to_json().unwrap()).unwrap(), c);
         }
     }
@@ -2356,10 +2377,13 @@ mod tests {
         assert!(line.iter().all(|p| p.x.is_nan() || p.x.abs() <= 6.0 + 1e-9));
         assert!(measured.anchor.x.abs() <= 6.0);
         // On the embedded surface every part of it is a real place.
-        assert!(c.glued_surface_items().iter().all(|item| match &item.kind {
-            ItemKind::Polyline { runs } => runs.iter().flatten().all(|p| p.x.is_finite()),
-            _ => true,
-        }));
+        assert!(c
+            .glued_surface_items(1.0)
+            .iter()
+            .all(|item| match &item.kind {
+                ItemKind::Polyline { runs } => runs.iter().flatten().all(|p| p.x.is_finite()),
+                _ => true,
+            }));
     }
 
     #[test]
@@ -2385,7 +2409,7 @@ mod tests {
             assert!(svg.contains("words"), "{family:?}");
             assert!(to_tikz(&c, &options).unwrap().contains("\\draw"));
             assert!(to_pdf(&c, &options).unwrap().starts_with(b"%PDF"));
-            assert!(!c.glued_surface_items().is_empty());
+            assert!(!c.glued_surface_items(1.0).is_empty());
             // A conic does not close up round a surface.
             let mut conic = c.clone();
             assert!(conic.add_ellipse(a, b, d).is_err() || conic.validate().is_err());

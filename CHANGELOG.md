@@ -6,6 +6,57 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool
+  for each of the seven axioms, **O1** to **O7**, on the keys F and 2 to 7: drag what is to land to where it lands, or tap the one and then the other,
+  and the paper is folded under the hand. Every fold there is gets found, up to three; each can be tried before it is taken. So paper can cut an
+  angle in three and double a cube, which ruler and compass cannot. The sheet is a square, A4, golden, a strip, any rectangle, a triangle, a pentagon,
+  a hexagon, an octagon, a circle or one of your own, with a colour on each side. Creases are dashed, in 2D, in 3D and in exports; the sheet tilts
+  from the flat view into space and is folded there too. **Where it lands** gives the image of a point. **Show why** draws the parabolas, ellipses and
+  hyperbolas that a crease has to touch, with the two equal lengths at the place it touches, and **Trace** makes every fold that brings a point onto a
+  line or a circle, with the curve they sweep out. A sheet has no coordinates, so there is no grid, there are no axes and nothing is typed as a
+  formula. See `docs/ORIGAMI.md`.
+- **Creases drawn by hand.** With **O1** drag across the paper or tap two places. The ends are caught by corners, points, crossings, midpoints and
+  edges, with a word that says by what; Alt lets them lie anywhere. Then click the side that is to fold over: as you point at it, it lifts a little,
+  and a small arrow shows where it goes. A crease through a crossing or a midpoint follows it when the figure changes. In 2D, in 3D, and through the
+  layers of folded paper.
+- **A slider for the crease you have just made.** The slider **Fold** is there with the first crease, and folds the last one as far as you like.
+  Choose a crease, and it folds that one, whatever else is on the paper; with none chosen it folds everything that is marked at once.
+- **Folded paper without its creases.** When the paper is folded its creases hide, and only its edges and faces are seen. The switch **Creases** shows
+  or hides them, and is remembered separately for the flat sheet and for folded paper.
+- **Mountains, valleys, and the whole pattern folded.** **Mountain / valley** marks a line, or the part of it between two others, and the
+  slider then folds all that is marked at once, in 2D with its layers and in 3D. **Vertex check** says whether the paper can lie flat round a point:
+  every other angle makes 180° (Kawasaki), mountains and valleys differ by two (Maekawa), and what fails is red until one button puts it
+  right. **Two colours** paints the faces so that none is like its neighbour. A presentation can fold the paper as one of its steps.
+- **Paper that stays folded, repeated and cut.** With **Keep folded** the next fold goes through all the layers, or as many as you say, over or under
+  the rest, and the slider opens it fold by fold; paper that would tear is not folded. **Repeat a cell of creases** fills the sheet with what is
+  marked in one cell, so that eight short creases make a Miura fold. **Cut** cuts the folded paper along a line, the smaller part falls off, and what
+  is left opens to a star. SVG, PDF, TikZ and PNG show the sheet as it was cut.
+- **Crease patterns as `.fold` files.** The menu opens and writes the format that other origami programs share, and says what could not be kept. A
+  pattern whose tips are turned inside out, as the neck and the tail of a crane, folds those after the rest, as hands do.
+- **Six examples of folding**: three folds that solve a cubic, an angle cut in three, thirds after Haga, four creases round a point, Miura-ori and a crane.
+- **More solids, and any of them opened to its net.** In flat space there are tools for the tetrahedron, octahedron, dodecahedron, icosahedron,
+  cuboctahedron and truncated octahedron on an edge of your own, and **Polyhedron on chosen points** makes the solid that four or more points
+  span; move a point and its faces follow. A solid with flat faces that is selected has a slider **Unfold**, which turns its faces about their edges until they lie
+  flat, none on another, and back; the right-click menu does it too. A cube or one of these solids stands on the plane of its points,
+  whichever way round they are chosen. The geometry **Polyhedra** has the surfaces of nine solids now instead of three.
+- **A figure of any geometry on a web page or a slide, with one line of HTML.** **Copy embed code** in the menu copies an `<iframe>` whose address holds
+  the whole figure, so no file has to lie on a server. It opens as it was seen: in 2D or 3D, in the same theme, with or without grid and
+  axes. Paper with creases has its slider **Fold** in the frame. `scale` keeps the lines sharp on slides that are enlarged to the screen, and `fold`
+  says how far paper is folded. `docs/EMBEDDING.md` has a part on Slidev.
+- **From the plane into space and back without a break.** It takes about a second and a half. First the plane is seen from straight above: its axes
+  and its grid become those of space, the negative halves of the axes going back into the origin, and one picture takes over from the other in its
+  place. Then the view tilts, the z-axis grows out of the origin, and what is curved rises: the torus and the Möbius strip are rolled up from their
+  rectangle, the globe grows out of the plane it is projected to, pottery, wormhole and the hyperbolic surfaces bend up, and a solid is folded from
+  its net. In the six lower planes of the table of nine, where each point is two opposite ones in space, one half of the surface bends out of the
+  picture, and then the other spreads from the rim they share, or from its middle where they share none. Anti-de Sitter and co-Euclidean make a
+  quarter turn in their own plane before that. The way back is the exact reverse. Until the view has changed it can only be watched: mouse, touch,
+  wheel and keys do nothing. What the graphics card needs is made ready beforehand, so the first way into space no longer stops for up to half a
+  second.
+- **Points by their coordinates.** `(1, 2)` or `P = (c - a, b)` in the formula bar makes a point whose coordinates are formulas: of sliders, and of
+  what they name in the figure, as `(x(A), 0)`. Properties shows both formulas and takes others. It goes into and out of `.ggb` files. Euclidean plane
+  only.
+- **A presentation goes on step by step.** While presenting, → plays the next step and stops, ← goes back; Page Down and Page Up do the same,
+  so a clicker works, and there are two buttons for it.
 - **Inner angles.** The Angle tool gives the angle between two rays, from 0° to 180°, whichever ray is clicked first; Properties
   turns it into the angle that opens anticlockwise, up to 360°, as all were before. The arc, the number beside it and `{α}` in a text
   say the same in every geometry and on the sphere in 3D. Angles of older drawings and of `.ggb` files stay as they are, and an
@@ -189,6 +240,14 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **The geometry button is always there,** in 3D and in the curved planes too, and so is the list of all geometries behind it. From space the
+  figure is laid flat first and then takes on the geometry that is chosen.
+- **Pyramids and prisms are easier to make.** The base ends when its first corner is chosen again; then choose the apex, or click beside it, and it is
+  raised over the middle of the base and can be dragged up and down at once. In spherical space, where every click falls on one plane, this used to give a flat one.
+- **In a finite plane the points that a line or a circle is made of are open rings** in the colour of the curve, those of a circle larger than those of
+  a line. Filled and bright are only the points you place. It is the same in 3D and in exports.
+- **The panel of the polyhedra is as small as that of the paper.** The solids and the edges of the box are unfolded from the name of the solid, in the
+  place of the slider **Fold**.
 - **One toolbar for every geometry.** It is the toolbar of the Euclidean plane with what has no meaning in a geometry taken out and what only
   that geometry has put in: at the end of a family, below a thin line, or, for black holes, in a family of its own at the end. A tool that two
   geometries share is in the same place in both. Each page of the guide starts with one line that says what is missing and what is new.
@@ -252,6 +311,8 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- **Folding paper is lighter.** What of the figure lies on which part of the paper is found once and kept until the drawing changes, and creases that
+  are hidden are not worked out. The engine takes about a quarter of the time for each frame of a fold, and the picture is the same.
 - **Dragging K and choosing a geometry are smoother in Firefox.** Every grid is drawn by the graphics card now, with the wave it comes and goes
   with, instead of being cut into thousands of pieces on the processor for each frame. In a window as large as the screen, frames lost in a drag
   of K fell from about 27% to 8%, and those in the second after a geometry is chosen from about 45% to 20%. The picture is the same.
@@ -278,6 +339,12 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- The row **Examples** of the menu had a switch beside its number, which switched nothing.
+- The globe opened in 3D while the copies of a figure were still spreading, or their tiles fading, came out tiny in the middle of the
+  screen. It now has its full size at once.
+- In 3D the buttons **Done** and **Cancel** of a tool stand above the panel at the bottom instead of over it.
+- A folder in the list of geometries that is opened near the end of the list is brought into sight; its rows used to open below the edge, so that nothing
+  seemed to happen.
 - **The words under the sliders no longer run into each other.** A name stands under its number, not beside it: *0 Minkowski* used to touch
   *Anti-de Sitter +1*, and *0 Newtonian* touched *+1 rotation*.
 - **A phone held sideways has its own arrangement.** The panel of the geometry stands at the right and the figure is centred beside it; it used

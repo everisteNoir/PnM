@@ -159,7 +159,7 @@ impl Constraint {
     /// sphere or the elliptic plane; the glued surfaces have no conics; the projective plane has no solver.
     pub(crate) fn applies_in(&self, family: GeometryFamily) -> bool {
         match family {
-            GeometryFamily::Euclidean => true,
+            GeometryFamily::Euclidean | GeometryFamily::Origami => true,
             GeometryFamily::Hyperbolic => !matches!(
                 self,
                 Self::Horizontal { .. }
@@ -915,7 +915,7 @@ impl System {
                     let points = self.parts[*part].points.iter();
                     points.map(|i| slot[*i]).collect()
                 });
-                Normal::new(piece.points.len(), &joined.collect::<Vec<_>>())
+                Normal::new(piece.points.len(), 2, &joined.collect::<Vec<_>>())
             });
             normal.set(rows.iter().map(|(_, row)| row));
             let mut b = vec![0.0; 2 * piece.points.len()];

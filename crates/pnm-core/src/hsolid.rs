@@ -390,6 +390,21 @@ fn facing(p: Vec3, normal: Vec3, offset: f64) -> Option<Vec3> {
     heading(p, from_klein(k.add(up.scale(high / 2.0))))
 }
 
+/// The place above the middle of the corners of a flat polygon, as far from there as they are on the average.
+pub(crate) fn above(ring: &[Vec3]) -> Option<Vec3> {
+    let sum = |sum: Vec3, p: &Vec3| sum.add(to_klein(*p));
+    let middle = (ring.iter())
+        .fold(Vec3::new(0.0, 0.0, 0.0), sum)
+        .scale(1.0 / ring.len() as f64);
+    let middle = from_klein(middle);
+    let (normal, offset) =
+        (2..ring.len()).find_map(|i| klein_plane(ring[0], ring[i - 1], ring[i]))?;
+    let up = facing(middle, normal, offset)?;
+    let up = if up.z < 0.0 { up.scale(-1.0) } else { up };
+    let far = ring.iter().map(|p| distance(middle, *p)).sum::<f64>() / ring.len() as f64;
+    Some(add(middle, up.scale((far / 2.0).tanh())))
+}
+
 /// The whole line through `a` in the direction `along` of the Klein model.
 fn whole(a: Vec3, along: Vec3) -> Option<HValue> {
     let b = a.add(along);

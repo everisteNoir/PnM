@@ -1,5 +1,8 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
+  import { slide } from 'svelte/transition';
+  import MathText from './lib/MathText.svelte';
+  import { foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
   import { glide } from './lib/motion';
   import { scrolls } from './lib/scroll';
   import Slider from './Slider.svelte';
@@ -23,6 +26,11 @@
   export let turnsRound: boolean;
   /** Why the selected text shows a `?` in the place of a value. */
   export let textProblem: string | undefined;
+  /** What is said of the corner of creases whose check is selected. */
+  export let corner: CornerCheck | undefined;
+  export let flattenCorner: (point: number) => void;
+  export let repeatCell: (id: number, columns: number, rows: number) => void;
+  export let turnCut: (id: number) => void;
   export let selectedId: number | null;
   export let marqueeIds: number[];
   export let status: string;
@@ -65,6 +73,19 @@
     else status = 'A coordinate is a number, such as 1.5';
     // Shows where the point is, whatever was typed; on its way it is followed.
     input.value = at[axis].toFixed(3);
+  }
+
+  /** Gives a point another formula for one of its coordinates; one that means nothing is put back. */
+  function typeFormula(input: HTMLInputElement, axis: 'x' | 'y'): void {
+    if (selectedObject?.kind.type !== 'point_at') return;
+    const { x, y } = selectedObject.kind.data, typed = input.value.trim();
+    input.value = axis === 'x' ? x : y;
+    if (!typed || typed === input.value) return;
+    try {
+      startMorph(selectedObject.id);
+      engine!.set_point_at(selectedObject.id, axis === 'x' ? typed : x, axis === 'y' ? typed : y);
+      refresh();
+    } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
   const DASH_LABELS: [DashKind, string][] = [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['dash_dot', 'Dash-dot']];
@@ -204,7 +225,7 @@
                 {#each group.rows.slice(0, limit) as row (row.object.id)}
                   <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
                     onclick={() => { selectedId = row.object.id; redraw(); }} oncontextmenu={(e) => { e.preventDefault(); selectedId = row.object.id; marqueeIds = []; redraw(); openObjectMenu([row.object.id], e.clientX, e.clientY); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
-                    <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints)}>{objectSymbol(row.object)}</span>
+                    <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints, !!snapshot.geometry?.finite)}>{objectSymbol(row.object)}</span>
                     <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
                     <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
                     <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
@@ -299,6 +320,12 @@
           {#each ['x', 'y'] as const as axis (axis)}
             <div class="property-row"><span>{axis} coordinate</span>{#if shownPosition && !still}<input class="name-input" type="text" inputmode="decimal" aria-label="{axis} coordinate" value={shownPosition[axis].toFixed(3)} onchange={(event) => typeCoordinate(event.currentTarget, axis)} />{:else}<strong>{shownPosition ? shownPosition[axis].toFixed(3) : '—'}</strong>{/if}</div>
           {/each}
+        {:else if selectedObject.kind.type === 'point_at'}
+          {@const formulas = selectedObject.kind.data}
+          {@const now = positions.get(selectedObject.id)}
+          {#each ['x', 'y'] as const as axis (axis)}
+            <div class="property-row"><span>{axis} = {now ? now[axis].toFixed(3) : '?'}</span><input class="name-input" type="text" maxlength="512" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="{axis} coordinate" value={formulas[axis]} onchange={(event) => typeFormula(event.currentTarget, axis)} /></div>
+          {/each}
         {:else if isPointObject(selectedObject)}
           {@const derivedPosition = positions.get(selectedObject.id)}
           {#if derivedPosition}
@@ -310,6 +337,34 @@
           <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
         {:else}
           <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
+        {/if}
+        {#if corner}
+          {@const point = selectedObject.kind.type === 'measure' ? selectedObject.kind.data.targets[0] : 0}
+          <div class="corner-card" class:wrong={!foldsFlat(corner.verdict) && corner.verdict !== 'border'} transition:slide={{ duration: 220 }}>
+            <strong>{VERDICTS[corner.verdict]}</strong>
+            {#if corner.rays.length > 1 && corner.verdict !== 'border'}
+              <dl>
+                <dt><MathText text="$\alpha_1 + \alpha_3 + \dots$" /></dt><dd>{corner.sums[0].toFixed(1)}°</dd>
+                <dt><MathText text="$\alpha_2 + \alpha_4 + \dots$" /></dt><dd>{corner.sums[1].toFixed(1)}°</dd>
+                <dt><MathText text="$M - V$" /></dt><dd>{corner.mountains} − {corner.valleys} = {String(corner.mountains - corner.valleys).replace('-', '−')}</dd>
+              </dl>
+            {/if}
+            {#if !foldsFlat(corner.verdict) && corner.verdict !== 'border' && corner.verdict !== 'nothing'}<button class="mini-toggle wide" onclick={() => flattenCorner(point)}>Make it fold flat</button>{/if}
+          </div>
+        {/if}
+        {#if selectedObject.kind.type === 'repeat'}
+          {@const { id, kind: { data: { columns, rows } } } = selectedObject}
+          <div class="corner-card" transition:slide={{ duration: 220 }}>
+            <strong>Repeats the creases inside its cell</strong>
+            <label class="slider-row"><span>Columns · {columns || 'fill'}</span><Slider min={0} max={16} value={columns} label="How many columns of the cell there are, 0 to fill the paper" said={columns ? String(columns) : 'fill the paper'} begin={() => engine?.begin_action()} put={(to) => repeatCell(id, to, rows)} /></label>
+            <label class="slider-row"><span>Rows · {rows || 'fill'}</span><Slider min={0} max={16} value={rows} label="How many rows of the cell there are, 0 to fill the paper" said={rows ? String(rows) : 'fill the paper'} begin={() => engine?.begin_action()} put={(to) => repeatCell(id, columns, to)} /></label>
+          </div>
+        {:else if selectedObject.kind.type === 'cut'}
+          {@const { id } = selectedObject}
+          <div class="corner-card" transition:slide={{ duration: 220 }}>
+            <strong>One side of this line is cut off</strong>
+            <button class="mini-toggle wide" onclick={() => turnCut(id)}>Keep the other part</button>
+          </div>
         {/if}
         <div class="style-box">
           <div class="style-title">Style{#if styleTargets.length > 1} · {styleTargets.length} objects{/if}</div>

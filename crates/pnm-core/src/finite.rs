@@ -18,7 +18,7 @@ use crate::geometry::{FiniteConfig, GeometryConfig, GeometryFamily};
 use crate::measure::{Measurement, Quantity};
 use crate::quotient::{Glue, NEXT_RUN};
 use crate::space::{Item, ItemKind, Vec3};
-use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
+use crate::{Construction, Dash, GeometryError, ObjectId, ObjectKind, Style, Vec2};
 
 /// The prime a new finite plane counts by.
 pub const DEFAULT_MODULUS: i64 = 7;
@@ -28,11 +28,33 @@ const MOST_MEETINGS: usize = 4;
 const GRID_COLOR: &str = "#8aa0b8";
 const GRID_LINES: f64 = 0.22;
 const GRID_POINTS: f64 = 0.5;
-/// The width of an export, whose pixels the sizes in it are in, and the corners of a dot in it.
+/// The width of an export, whose pixels the sizes in it are in.
 const EXPORT_PX: f64 = 1200.0;
-const DOT_CORNERS: u8 = 12;
 /// How many straight pieces a line has in 3D for each time round the torus.
 const ROUND: f64 = 96.0;
+
+/// What there is of a straight piece outside the rings of a radius round some points.
+fn outside([a, b]: [Vec2; 2], points: &[Place], radius: f64) -> Vec<Vec<Vec2>> {
+    let (long, mut runs, mut from) = (a.distance(b), Vec::new(), 0.0);
+    let way = (b - a) * (1.0 / long);
+    let mut inside: Vec<(f64, f64)> = (points.iter())
+        .filter_map(|p| {
+            let to = vec2(*p) - a;
+            let (along, off) = (to.x * way.x + to.y * way.y, to.x * way.y - to.y * way.x);
+            let half = (radius * radius - off * off).sqrt();
+            (half > 0.0).then_some((along - half, along + half))
+        })
+        .collect();
+    inside.sort_by(|x, y| x.0.total_cmp(&y.0));
+    inside.push((long, long));
+    for (enters, leaves) in inside {
+        if enters.min(long) > from {
+            runs.push(vec![a + way * from, a + way * enters.min(long)]);
+        }
+        from = leaves.max(from);
+    }
+    runs
+}
 
 /// Whether a finite plane may count by `p`: the primes from 3 to 23. Mod 2 there are no midpoints, and more points than
 /// 23 × 23 are too close to be told apart.
@@ -54,7 +76,7 @@ enum Curve {
 
 /// The integers mod a prime.
 #[derive(Debug, Clone, Copy)]
-struct Residues(i64);
+pub(crate) struct Residues(i64);
 
 impl Residues {
     /// The residue of `n` from 0 to `p - 1`.
@@ -253,7 +275,7 @@ impl Residues {
     }
 
     /// The square as a torus.
-    fn glue(self) -> Glue {
+    pub(crate) fn glue(self) -> Glue {
         Glue {
             width: self.0 as f64,
             height: self.0 as f64,
@@ -342,7 +364,7 @@ impl Construction {
         }
     }
 
-    fn residues(&self) -> Residues {
+    pub(crate) fn residues(&self) -> Residues {
         Residues(self.geometry.finite.map_or(DEFAULT_MODULUS, |f| f.p))
     }
 
@@ -526,27 +548,19 @@ impl Construction {
             .collect()
     }
 
-    /// The square as it is exported: its points small, those of the figure larger, and the lines thin through theirs.
+    /// The square as it is exported: its points small, those of a curve open rings with thin lines from one to the next, and
+    /// those of the figure filled.
     pub(crate) fn finite_scene(&self) -> Scene {
         let residues = self.residues();
         let side = residues.0 as f64 / 2.0;
         let corner = Vec2::new(side, side);
         let (min, max) = with_texts(self, corner * -1.1, corner * 1.1);
-        // Dots of a radius in pixels, as what every export fills in its colour and strength.
+        // Dots and rings of a radius in pixels, as what every export fills or draws in its colour and strength.
         let pixel = (max.x - min.x) / EXPORT_PX;
-        let dots = |at: Vec<Place>, radius: f64, style: Style| SceneRegion {
-            rings: at
-                .into_iter()
-                .map(|at| {
-                    let ring =
-                        (0..DOT_CORNERS).map(|i| TAU * f64::from(i) / f64::from(DOT_CORNERS));
-                    ring.map(|t| vec2(at) + Vec2::new(t.cos(), t.sin()) * (radius * pixel))
-                        .collect()
-                })
-                .collect(),
-            whole: true,
-            strength: style.opacity.unwrap_or(1.0),
-            style,
+        let ring = |at: Place, radius: f64, corners: u8| -> Vec<Vec2> {
+            let turn = |i: u8| TAU * f64::from(i % corners) / f64::from(corners);
+            let corner = |t: f64| vec2(at) + Vec2::new(t.cos(), t.sin()) * (radius * pixel);
+            (0..=corners).map(|i| corner(turn(i))).collect()
         };
         let faint = Style {
             width: Some(1.0),
@@ -558,7 +572,12 @@ impl Construction {
         let mut scene = Scene {
             min,
             max,
-            regions: vec![dots(residues.places().collect(), 2.0, faint.clone())],
+            regions: vec![SceneRegion {
+                rings: residues.places().map(|at| ring(at, 2.0, 12)).collect(),
+                whole: true,
+                strength: 0.35,
+                style: faint.clone(),
+            }],
             textures: Vec::new(),
             points: Vec::new(),
             lines: Vec::new(),
@@ -576,18 +595,31 @@ impl Construction {
         for object in self.objects.iter().filter(|o| !o.hidden) {
             let style = object.style.clone().unwrap_or_default();
             if let Some(curve) = figure.curves.get(&object.id) {
-                if let Curve::Line { at, along } = curve {
-                    let pieces = residues.pieces(*at, *along);
+                let (on, mut radius) = (residues.on(*curve), 5.0);
+                let mut drawn = |runs: Vec<Vec<Vec2>>, style: Style| {
                     scene.paths.push(ScenePath {
-                        runs: pieces.iter().map(|piece| piece.to_vec()).collect(),
+                        runs,
                         filled: false,
-                        style: Style {
-                            width: Some(style.width.unwrap_or(2.0) / 2.0),
-                            ..style.clone()
-                        },
+                        style,
                     });
+                };
+                if let Curve::Line { at, along } = curve {
+                    radius = 2.8;
+                    let pieces = residues.pieces(*at, *along).into_iter();
+                    let thin = Style {
+                        width: Some(style.width.unwrap_or(2.0) / 2.0),
+                        ..style.clone()
+                    };
+                    let runs = pieces.flat_map(|piece| outside(piece, &on, radius * pixel));
+                    drawn(runs.collect(), thin);
                 }
-                scene.regions.push(dots(residues.on(*curve), 4.0, style));
+                let rings = on.iter().map(|at| ring(*at, radius, 32)).collect();
+                let solid = Style {
+                    width: Some(style.width.unwrap_or(2.0) * 0.8),
+                    dash: Dash::default(),
+                    ..style
+                };
+                drawn(rings, solid);
             } else if let Some(at) = figure.points.get(&object.id) {
                 let label = object.label.clone();
                 scene.points.push(ScenePoint {
@@ -602,14 +634,16 @@ impl Construction {
     }
 
     /// The plane on a torus in space as 3D items: its points, the closed lines `x = c` and `y = c` through them, and the
-    /// figure. The points of a line, circle or conic are point items with its number.
-    pub fn finite_items(&self) -> Vec<Item> {
+    /// figure, all of it `rise` of the way from the flat picture. The points of a line, circle or conic are point items with
+    /// its number.
+    pub fn finite_items(&self, rise: f64) -> Vec<Item> {
         let (residues, figure) = (self.residues(), self.finite_figure());
         let glue = residues.glue();
+        let place = |p: Vec2| glue.risen(p, rise);
         let lay = |a: Vec2, b: Vec2| -> Vec<Vec3> {
             let steps = (a.distance(b) / glue.width * ROUND).ceil().max(1.0);
-            let place = |i: i32| glue.embed(a + (b - a) * (f64::from(i) / steps));
-            (0..=steps as i32).map(place).collect()
+            let at = |i: i32| place(a + (b - a) * (f64::from(i) / steps));
+            (0..=steps as i32).map(at).collect()
         };
         let (half, side) = (residues.half(), glue.width / 2.0);
         let across = (-half..=half).flat_map(|c| {
@@ -624,7 +658,7 @@ impl Construction {
         grid.opacity = GRID_LINES;
         let mut out = vec![grid];
         out.extend(residues.places().map(|at| {
-            let mut point = Item::point(None, glue.embed(vec2(at)));
+            let mut point = Item::point(None, place(vec2(at)));
             point.color = Some(GRID_COLOR.into());
             point.opacity = GRID_POINTS;
             point
@@ -637,7 +671,7 @@ impl Construction {
         let (texts, live) = (self.text_positions(), self.live_texts());
         for object in self.objects.iter().filter(|o| !o.hidden) {
             let written = |label: String, at: Vec2| {
-                let position = glue.embed(at);
+                let position = place(at);
                 Item {
                     label: Some(label),
                     kind: ItemKind::Label { position },
@@ -652,11 +686,11 @@ impl Construction {
                     items.push(Item::polyline(None, runs));
                 }
                 let on = residues.on(*curve).into_iter();
-                items.extend(on.map(|at| Item::point(None, glue.embed(vec2(at)))));
+                items.extend(on.map(|at| Item::point(None, place(vec2(at)))));
             } else if let Some(at) = figure.points.get(&object.id) {
                 let label = object.label.clone();
                 let label = label.unwrap_or_else(|| format!("P{}", object.id.0));
-                items.push(Item::point(Some(label), glue.embed(vec2(*at))));
+                items.push(Item::point(Some(label), place(vec2(*at))));
             } else if let Some((value, at)) = numbers.get(&object.id) {
                 let text = format!("{} = {value}", Quantity::Quadrance.symbol());
                 items.push(written(text, *at));
@@ -1200,18 +1234,31 @@ mod tests {
             let svg = to_svg(&c, &options).unwrap();
             assert!(svg.contains(">Q = 1</text>") && svg.contains(">mod p</text>"));
             assert!(svg.contains(">g</text>") && svg.contains(">a</text>"));
-            // The points of the plane and those of each curve are one shape, of a corner of which each begins with M.
+            // The points of the plane are one shape, and those of a curve are open rings, at which its thin line ends.
             let shapes: Vec<&str> = svg.lines().filter(|l| l.contains("fill-rule")).collect();
-            let many: Vec<usize> = shapes.iter().map(|l| l.matches('M').count()).collect();
-            let of = |i: usize| dots[i].1.len() / 2;
-            assert_eq!(many, [(p * p) as usize, of(0), of(1), of(2), of(3)]);
+            assert_eq!(shapes.len(), 1);
+            assert_eq!(shapes[0].matches('M').count(), (p * p) as usize);
+            let scene = c.finite_scene();
+            let round = |path: &&ScenePath| path.runs.iter().all(|run| run.len() == 33);
+            let rings: Vec<usize> = (scene.paths.iter().filter(round))
+                .map(|path| path.runs.len())
+                .collect();
+            let many: Vec<usize> = dots.iter().map(|(_, at)| at.len() / 2).collect();
+            assert_eq!(rings, many);
+            let places: Vec<Vec2> = (dots[0].1.chunks(2))
+                .map(|at| Vec2::new(at[0], at[1]))
+                .collect();
+            let thin = &scene.paths[1].runs;
+            assert!(thin.len() as i64 >= p);
+            assert!((thin.iter().flatten())
+                .all(|end| places.iter().all(|at| at.distance(*end) > 0.005)));
             assert_eq!(svg.matches("<circle").count(), 5);
             assert!(!to_pdf(&c, &options).unwrap().is_empty());
             assert!(!to_tikz(&c, &options).unwrap().is_empty());
 
-            let items = c.finite_items();
+            let items = c.finite_items(1.0);
             let points = |i: &&Item| matches!(i.kind, ItemKind::Point { .. });
-            let marks = many.iter().sum::<usize>() + 5;
+            let marks = (p * p) as usize + many.iter().sum::<usize>() + 5;
             assert_eq!(items.iter().filter(points).count(), marks);
             assert!(items.iter().all(|i| i.validate().is_ok()));
             let named = |text: &str| items.iter().any(|i| i.label.as_deref() == Some(text));

@@ -1223,6 +1223,15 @@ They go into the folders of the Geometry list, by the larger kind they belong to
 | **Installed as an app, and used offline** | Opens at once and is loaded only one time | Small |
 | **STL files** | Pottery, polyhedra and solids of revolution for a 3D printer | Small |
 
+### Origami, further on
+
+What the folding of paper leaves out for now (`docs/ORIGAMI.md` has what there is).
+
+- Folds made by hand that are more than one crease: the inside reverse fold, the squash and the petal fold; so a crane is folded from its pattern and not step by step.
+- Curved creases.
+- Finding by itself how to cut any polygon out with one straight cut.
+- Several creases at once, which would construct the eleven-sided polygon.
+
 ### Still open in what there is
 
 - Envelopes and graphs of functions in the hyperbolic plane; cones, and what planes cut from them, in hyperbolic space.

@@ -8,8 +8,8 @@ pub(crate) type Row = Vec<(usize, f64)>;
 
 const NONE: usize = usize::MAX;
 
-/// The normal equations `(JᵀJ + λI) δ = b` of a Jacobian whose rows always name the same unknowns. Point `i` owns the
-/// unknowns `2i` and `2i + 1`.
+/// The normal equations `(JᵀJ + λI) δ = b` of a Jacobian whose rows always name the same unknowns. With `each` unknowns to a
+/// point, point `i` owns those from `each · i` on.
 pub(crate) struct Normal {
     /// Where each unknown stands in the order of elimination.
     place: Vec<usize>,
@@ -24,22 +24,20 @@ pub(crate) struct Normal {
 
 impl Normal {
     /// `joined` lists the points that each constraint names.
-    pub(crate) fn new(points: usize, joined: &[Vec<usize>]) -> Self {
+    pub(crate) fn new(points: usize, each: usize, joined: &[Vec<usize>]) -> Self {
+        let of = |point: usize| each * point..each * (point + 1);
         let mut near = vec![BTreeSet::new(); points];
         for group in joined {
             for a in group {
                 near[*a].extend(group.iter().copied().filter(|b| b != a));
             }
         }
-        let place: Vec<usize> = least_first(near.clone())
-            .into_iter()
-            .flat_map(|at| [2 * at, 2 * at + 1])
-            .collect();
-        let n = 2 * points;
+        let place: Vec<usize> = least_first(near.clone()).into_iter().flat_map(of).collect();
+        let n = each * points;
         let mut columns: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (a, others) in near.iter().enumerate() {
-            for p in [2 * a, 2 * a + 1] {
-                for q in others.iter().chain([&a]).flat_map(|b| [2 * b, 2 * b + 1]) {
+            for p in of(a) {
+                for q in others.iter().chain([&a]).flat_map(|b| of(*b)) {
                     if place[q] <= place[p] {
                         columns[place[p]].push(place[q]);
                     }
@@ -262,7 +260,7 @@ mod tests {
     fn the_sparse_solution_satisfies_the_normal_equations() {
         let points = 24;
         let (joined, rows) = rows(points);
-        let mut normal = Normal::new(points, &joined);
+        let mut normal = Normal::new(points, 2, &joined);
         normal.set(rows.iter());
         let b: Vec<f64> = (0..2 * points).map(|i| (i as f64 * 0.9).sin()).collect();
         for lambda in [1.0, 1e-3] {

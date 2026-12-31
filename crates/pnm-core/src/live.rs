@@ -312,6 +312,7 @@ impl<'a> Reader<'a> {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         id
     }
@@ -352,7 +353,9 @@ impl<'a> Reader<'a> {
     /// The value of a single object: the length of a segment, a measurement, an angle.
     fn value(&mut self, id: ObjectId, name: &str) -> Result<String, String> {
         match self.kind(id) {
-            ObjectKind::Segment { .. } => self.measure(Quantity::Length, vec![id]),
+            ObjectKind::Segment { .. } | ObjectKind::PaperEdge { .. } => {
+                self.measure(Quantity::Length, vec![id])
+            }
             ObjectKind::Measure { .. } | ObjectKind::GraphArea(_) => {
                 Ok(self.ask(Ask::Measured(id)))
             }
@@ -855,7 +858,9 @@ impl Construction {
     /// The equations and the areas with a formula that names the object `id`.
     fn formulas_with(&self, id: ObjectId) -> Vec<ObjectId> {
         let named = |kind: &ObjectKind| match kind {
-            ObjectKind::Implicit { refs, .. } => refs.iter().any(|(_, of)| *of == id),
+            ObjectKind::Implicit { refs, .. } | ObjectKind::PointAt { refs, .. } => {
+                refs.iter().any(|(_, of)| *of == id)
+            }
             ObjectKind::GraphArea(area) => area.refs.iter().any(|(_, of)| *of == id),
             _ => false,
         };

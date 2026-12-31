@@ -1,4 +1,4 @@
-//! The surface of a box, a regular tetrahedron or a regular octahedron, drawn as the net it folds out of.
+//! The surface of a box or of a solid with equal edges, such as the regular ones, drawn as the net it folds out of.
 //!
 //! The plane of the document is the net: the surface cut open along some of its edges and laid flat, as it is seen from
 //! inside. A free point keeps its place there. A place on a cut edge is twice in the net, and one at a corner more often;
@@ -21,6 +21,7 @@ use crate::bend::Blockers;
 use crate::geometry::{GeometryConfig, GeometryFamily, PolyhedronConfig, PolyhedronKind};
 use crate::marks::angle_mark;
 use crate::measure::{lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX};
+use crate::net::{self, turned};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::surfaces::{ANGLE_ARC, ANGLE_WORDS, DIMENSION_OFFSET};
 use crate::{
@@ -39,6 +40,17 @@ pub const MAX_EDGE: f64 = 6.0;
 /// The edges of the regular solids.
 const TETRAHEDRON_EDGE: f64 = 4.0;
 const OCTAHEDRON_EDGE: f64 = 3.0;
+/// The edge of another solid, so that all of them have about as much surface.
+fn edge_of(kind: PolyhedronKind) -> f64 {
+    match kind {
+        PolyhedronKind::Dodecahedron => 1.5,
+        PolyhedronKind::Icosahedron => 2.2,
+        PolyhedronKind::Cuboctahedron => 2.0,
+        PolyhedronKind::TruncatedOctahedron => 1.2,
+        PolyhedronKind::Pyramid => 3.6,
+        _ => 3.0,
+    }
+}
 
 /// How far a line or a ray is followed each way, in sides of a square as large as the surface.
 const REACH: f64 = 3.0;
@@ -149,6 +161,8 @@ struct Side {
     motion: Motion,
     /// Whether they are next to each other in the net already.
     fold: bool,
+    /// How far the face there is turned against this one on the closed solid.
+    turn: f64,
 }
 
 /// A face as it lies in the net, anticlockwise; side `i` goes from corner `i` to the next.
@@ -178,8 +192,6 @@ impl Face {
 #[derive(Debug, Clone)]
 pub(crate) struct Solid {
     faces: Vec<Face>,
-    /// How far a face is turned against its neighbour on the closed solid; all edges of these solids are alike in that.
-    turn: f64,
     area: f64,
 }
 
@@ -461,24 +473,35 @@ type Stroke = (usize, Vec<Vec2>);
 
 /// The faces laid out in space: where the origin of the net would be if all of it moved with the face, and its axes.
 #[derive(Debug, Clone, Copy)]
-struct Frame {
-    origin: Vec3,
-    x: Vec3,
-    y: Vec3,
+pub(crate) struct Frame {
+    pub origin: Vec3,
+    pub x: Vec3,
+    pub y: Vec3,
 }
+
+/// A face that is where the net has it.
+const FLAT: Frame = Frame {
+    origin: Vec3::new(0.0, 0.0, 0.0),
+    x: Vec3::new(1.0, 0.0, 0.0),
+    y: Vec3::new(0.0, 1.0, 0.0),
+};
 
 impl Frame {
-    fn lay(&self, p: Vec2) -> Vec3 {
+    pub fn lay(&self, p: Vec2) -> Vec3 {
         self.origin.add(self.x.scale(p.x)).add(self.y.scale(p.y))
     }
-}
 
-/// `v` turned by `angle` about the unit vector `axis`.
-fn turned(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
-    let (sin, cos) = angle.sin_cos();
-    v.scale(cos)
-        .add(axis.cross(v).scale(sin))
-        .add(axis.scale(axis.dot(v) * (1.0 - cos)))
+    /// Where a ray meets the plane of the face, and how far along it.
+    pub fn met(&self, origin: Vec3, direction: Vec3) -> Option<(f64, Vec2)> {
+        let normal = self.x.cross(self.y);
+        let speed = normal.dot(direction);
+        if speed.abs() <= RELATIVE_TOLERANCE * direction.length() {
+            return None;
+        }
+        let t = normal.dot(self.origin.sub(origin)) / speed;
+        let hit = origin.add(direction.scale(t)).sub(self.origin);
+        (t > 0.0).then(|| (t, Vec2::new(hit.dot(self.x), hit.dot(self.y))))
+    }
 }
 
 /// Strokes one after another as runs, a new one wherever the next does not go on where the last ended.
@@ -516,10 +539,54 @@ fn in_net(strokes: &[Stroke], mark: f64) -> Vec<Vec2> {
     out
 }
 
+/// The net of a solid whose edges are all equal, with the names of the corners of its faces.
+fn opened(kind: PolyhedronKind) -> (Option<net::Net>, Vec<Vec<(usize, Vec2)>>) {
+    let points: Vec<Vec3> = (net::corners(kind).iter())
+        .map(|p| p.scale(edge_of(kind)))
+        .collect();
+    let mut faces = net::hull(&points).unwrap_or_default();
+    // Seen from inside, and laid out round a largest face.
+    for ring in &mut faces {
+        ring.reverse();
+    }
+    faces.sort_by_key(|ring| std::cmp::Reverse(ring.len()));
+    let rings: Vec<Vec<Vec3>> = (faces.iter())
+        .map(|ring| ring.iter().map(|i| points[*i]).collect())
+        .collect();
+    let net = net::Net::of(&rings);
+    let flat = net.as_ref().map(net::Net::flat).unwrap_or_default();
+    let named = (faces.into_iter().zip(flat))
+        .map(|(names, at)| names.into_iter().zip(at).collect())
+        .collect();
+    (net, named)
+}
+
+thread_local! {
+    /// The solid asked for last.
+    static LAID_OUT: RefCell<Option<(PolyhedronConfig, Rc<Solid>)>> = const { RefCell::new(None) };
+}
+
 impl Solid {
-    pub(crate) fn of(config: PolyhedronConfig) -> Self {
+    /// The solid with its net, kept until another is asked for: many faces take a while to lay out.
+    pub(crate) fn of(config: PolyhedronConfig) -> Rc<Self> {
+        LAID_OUT.with(|kept| {
+            let mut kept = kept.borrow_mut();
+            match &*kept {
+                Some((of, solid)) if *of == config => Rc::clone(solid),
+                _ => {
+                    let solid = Rc::new(Self::laid_out(config));
+                    *kept = Some((config, Rc::clone(&solid)));
+                    solid
+                }
+            }
+        })
+    }
+
+    fn laid_out(config: PolyhedronConfig) -> Self {
         let at = Vec2::new;
-        // The faces with the names of their corners. The first one has the middle of the net.
+        // The faces with the names of their corners. The first one has the middle of the net. The faces of these three solids
+        // are turned against each other by the same angle over every edge.
+        let mut net = None;
         let (turn, faces): (f64, Vec<Vec<(usize, Vec2)>>) = match config.kind {
             PolyhedronKind::Box => {
                 let [length, width, height] = config.size.unwrap_or([1.0; 3]);
@@ -573,8 +640,13 @@ impl Solid {
                 ];
                 ((1.0f64 / 3.0).acos(), faces)
             }
+            kind => {
+                let (found, faces) = opened(kind);
+                net = found;
+                (0.0, faces)
+            }
         };
-        let sides = |face: &Vec<(usize, Vec2)>| -> Vec<Side> {
+        let sides = |(f, face): (usize, &Vec<(usize, Vec2)>)| -> Vec<Side> {
             let n = face.len();
             (0..n)
                 .filter_map(|i| {
@@ -594,6 +666,8 @@ impl Solid {
                                 Motion::onto(start, end, to, from)
                             },
                             fold,
+                            // From inside, every face leans the other way.
+                            turn: net.as_ref().map_or(turn, |net| -net.turn(f, i)),
                         })
                     })
                 })
@@ -601,9 +675,10 @@ impl Solid {
         };
         let made: Vec<Face> = faces
             .iter()
-            .map(|face| Face {
+            .enumerate()
+            .map(|(f, face)| Face {
                 corners: face.iter().map(|(_, at)| *at).collect(),
-                sides: sides(face),
+                sides: sides((f, face)),
             })
             .collect();
         let area = made
@@ -611,11 +686,7 @@ impl Solid {
             .flat_map(|f| (0..f.corners.len()).map(|i| f.edge(i)))
             .map(|(a, b)| cross(a, b) / 2.0)
             .sum();
-        Self {
-            faces: made,
-            turn,
-            area,
-        }
+        Self { faces: made, area }
     }
 
     /// Every place of the net that is the same point of the surface as `p`, with its face; none outside the net.
@@ -1241,40 +1312,10 @@ impl Solid {
         kept
     }
 
-    /// Where every face is in space, `fold` of the way from the net to the closed solid, about the middle of the surface. The
-    /// net is seen from above, and its sides fold up from the first face like the walls of a room.
-    fn frames(&self, fold: f64) -> Vec<Frame> {
-        let turn = -self.turn * fold.clamp(0.0, 1.0);
-        let flat = Frame {
-            origin: Vec3::new(0.0, 0.0, 0.0),
-            x: Vec3::new(1.0, 0.0, 0.0),
-            y: Vec3::new(0.0, 1.0, 0.0),
-        };
-        let mut frames = vec![None; self.faces.len()];
-        frames[0] = Some(flat);
-        let mut open = vec![0];
-        while let Some(face) = open.pop() {
-            let frame = frames[face].unwrap_or(flat);
-            for (i, side) in self.faces[face].sides.iter().enumerate() {
-                if !side.fold || frames[side.face].is_some() {
-                    continue;
-                }
-                let (a, b) = self.faces[face].edge(i);
-                let along = (b - a) * (1.0 / a.distance(b));
-                let axis = frame.x.scale(along.x).add(frame.y.scale(along.y));
-                let hinge = frame.lay(a);
-                frames[side.face] = Some(Frame {
-                    origin: hinge.add(turned(frame.origin.sub(hinge), axis, turn)),
-                    x: turned(frame.x, axis, turn),
-                    y: turned(frame.y, axis, turn),
-                });
-                open.push(side.face);
-            }
-        }
-        let mut frames: Vec<Frame> = frames.into_iter().map(|f| f.unwrap_or(flat)).collect();
-        // The faces of one solid need not be equally large.
+    /// The middle of the surface when the faces are where `frames` has them. They need not be equally large.
+    fn middle(&self, frames: impl IntoIterator<Item = Frame>) -> Vec3 {
         let mut middle = Vec3::new(0.0, 0.0, 0.0);
-        for (face, frame) in self.faces.iter().zip(&frames) {
+        for (face, frame) in self.faces.iter().zip(frames) {
             let corners = &face.corners;
             let area: f64 = (0..corners.len())
                 .map(|i| face.edge(i))
@@ -1284,6 +1325,43 @@ impl Solid {
             let centre = frame.lay(sum * (1.0 / corners.len() as f64));
             middle = middle.add(centre.scale(area / self.area));
         }
+        middle
+    }
+
+    /// The place of the net that is in the middle of space when it lies flat there.
+    pub(crate) fn net_middle(&self) -> Vec2 {
+        let middle = self.middle(std::iter::repeat(FLAT));
+        Vec2::new(middle.x, middle.y)
+    }
+
+    /// Where every face is in space, `fold` of the way from the net to the closed solid, about the middle of the surface. The
+    /// net is seen from above, and its sides fold up from the first face like the walls of a room.
+    fn frames(&self, fold: f64) -> Vec<Frame> {
+        let fold = fold.clamp(0.0, 1.0);
+        let mut frames = vec![None; self.faces.len()];
+        frames[0] = Some(FLAT);
+        let mut open = vec![0];
+        while let Some(face) = open.pop() {
+            let frame = frames[face].unwrap_or(FLAT);
+            for (i, side) in self.faces[face].sides.iter().enumerate() {
+                if !side.fold || frames[side.face].is_some() {
+                    continue;
+                }
+                let (a, b) = self.faces[face].edge(i);
+                let along = (b - a) * (1.0 / a.distance(b));
+                let axis = frame.x.scale(along.x).add(frame.y.scale(along.y));
+                let hinge = frame.lay(a);
+                let turn = -side.turn * fold;
+                frames[side.face] = Some(Frame {
+                    origin: hinge.add(turned(frame.origin.sub(hinge), axis, turn)),
+                    x: turned(frame.x, axis, turn),
+                    y: turned(frame.y, axis, turn),
+                });
+                open.push(side.face);
+            }
+        }
+        let mut frames: Vec<Frame> = frames.into_iter().map(|f| f.unwrap_or(FLAT)).collect();
+        let middle = self.middle(frames.iter().copied());
         for frame in &mut frames {
             frame.origin = frame.origin.sub(middle);
         }
@@ -1294,15 +1372,10 @@ impl Solid {
     fn under(&self, origin: Vec3, direction: Vec3, fold: f64) -> Option<Vec2> {
         let mut best: Option<(f64, Vec2)> = None;
         for (face, frame) in self.faces.iter().zip(self.frames(fold)) {
-            let normal = frame.x.cross(frame.y);
-            let speed = normal.dot(direction);
-            if speed.abs() <= RELATIVE_TOLERANCE * direction.length() {
+            let Some((t, at)) = frame.met(origin, direction) else {
                 continue;
-            }
-            let t = normal.dot(frame.origin.sub(origin)) / speed;
-            let hit = origin.add(direction.scale(t)).sub(frame.origin);
-            let at = Vec2::new(hit.dot(frame.x), hit.dot(frame.y));
-            if t > 0.0 && best.is_none_or(|(near, _)| t < near) && face.holds(at) {
+            };
+            if best.is_none_or(|(near, _)| t < near) && face.holds(at) {
                 best = Some((t, at));
             }
         }
@@ -1390,7 +1463,7 @@ struct Corner {
 /// Where everything of a construction is.
 #[derive(Debug, Clone)]
 struct Solution {
-    solid: Solid,
+    solid: Rc<Solid>,
     points: HashMap<ObjectId, Vec2>,
     straights: HashMap<ObjectId, Straight>,
     rounds: HashMap<ObjectId, Round>,
@@ -1525,7 +1598,7 @@ impl Solution {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Net {
     pub kind: PolyhedronKind,
-    /// The three edges of a box; none for the regular solids.
+    /// The three edges of a box; none for the other solids.
     pub size: Option<[f64; 3]>,
     /// The corners of every face, anticlockwise.
     pub faces: Vec<Vec<Vec2>>,
@@ -1780,7 +1853,7 @@ impl Construction {
         Some(Net {
             kind: config.kind,
             size: config.size,
-            faces: solid.faces.into_iter().map(|f| f.corners).collect(),
+            faces: solid.faces.iter().map(|f| f.corners.clone()).collect(),
             folds,
             cuts,
         })
@@ -2170,10 +2243,16 @@ mod tests {
     use super::*;
     use crate::{History, Style};
 
-    const KINDS: [PolyhedronKind; 3] = [
+    const KINDS: [PolyhedronKind; 9] = [
         PolyhedronKind::Box,
         PolyhedronKind::Tetrahedron,
         PolyhedronKind::Octahedron,
+        PolyhedronKind::Dodecahedron,
+        PolyhedronKind::Icosahedron,
+        PolyhedronKind::Cuboctahedron,
+        PolyhedronKind::TruncatedOctahedron,
+        PolyhedronKind::Prism,
+        PolyhedronKind::Pyramid,
     ];
 
     fn a_box(length: f64, width: f64, height: f64) -> PolyhedronConfig {
@@ -2183,7 +2262,7 @@ mod tests {
         }
     }
 
-    fn solids() -> Vec<Solid> {
+    fn solids() -> Vec<Rc<Solid>> {
         let mut all: Vec<PolyhedronConfig> = KINDS.map(PolyhedronConfig::of).to_vec();
         all.extend([
             a_box(1.0, 1.0, 2.0),
@@ -2191,6 +2270,19 @@ mod tests {
             a_box(2.0, 2.0, 2.0),
         ]);
         all.into_iter().map(Solid::of).collect()
+    }
+
+    #[test]
+    fn a_net_lies_flat_in_space_where_its_picture_does() {
+        for solid in solids() {
+            let middle = solid.net_middle();
+            for (face, frame) in solid.faces.iter().zip(solid.frames(0.0)) {
+                for p in &face.corners {
+                    let flat = Vec3::new(p.x - middle.x, p.y - middle.y, 0.0);
+                    assert!(frame.lay(*p).sub(flat).length() < 1e-9, "{p:?}");
+                }
+            }
+        }
     }
 
     /// Small deterministic generator, so that the random tests need no dependency.
@@ -2241,8 +2333,14 @@ mod tests {
                     *best = best.min(v.length());
                 }
             }
+            // Rows through more faces than these are too many to try, and longer.
+            let most = match (solid.faces.len(), solid.faces[0].corners.len()) {
+                (0..=8, _) => 8,
+                (_, 3) => 10,
+                _ => 6,
+            };
             for (i, side) in solid.faces[face].sides.iter().enumerate() {
-                if seen.contains(&side.face) {
+                if seen.len() >= most || seen.contains(&side.face) {
                     continue;
                 }
                 let (a, b) = solid.faces[face].edge(i);
@@ -2438,7 +2536,9 @@ mod tests {
 
     #[test]
     fn the_angles_round_a_corner_fall_short_of_a_full_turn() {
-        for (kind, total) in KINDS.into_iter().zip([270.0f64, 180.0, 240.0]) {
+        // Of the last, the pyramid, not all corners are alike.
+        let totals = [270.0f64, 180.0, 240.0, 324.0, 300.0, 300.0, 330.0, 240.0];
+        for (kind, total) in KINDS.into_iter().zip(totals) {
             let config = PolyhedronConfig::of(kind);
             let solid = Solid::of(config);
             for corner in solid.faces.iter().flat_map(|f| f.corners.clone()) {
@@ -2657,8 +2757,11 @@ mod tests {
                 let solved = c.polyhedron_solution();
                 let (base, up) = (&solved.straights[&line], &solved.straights[&up]);
                 assert!(up.at(0.0).1.distance(c.positions()[&p[2]]) < 1e-9);
+                // Where the line does not come by as far as it is drawn, it stands on the line carried on.
+                let on = solid.carried_on(&base.pieces, true, base.unit);
+                let on = on.filter(|_| !base.closed).unwrap_or(base.clone());
                 let right = up.pieces.iter().any(|p| {
-                    base.pieces.iter().any(|q| {
+                    on.pieces.iter().any(|q| {
                         let det = cross(q.way, p.way);
                         let s = cross(q.from - p.from, q.way) / cross(p.way, q.way);
                         p.face == q.face
@@ -2666,7 +2769,7 @@ mod tests {
                             && (-1e-9..=p.length + 1e-9).contains(&s)
                     })
                 });
-                assert!(right);
+                assert!(right, "{kind:?}");
             }
             assert!(stood > 40, "{kind:?} {stood}");
         }

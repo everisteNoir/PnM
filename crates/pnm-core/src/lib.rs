@@ -2,6 +2,7 @@
 //!
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
+pub mod aim;
 mod bend;
 mod calls;
 pub mod ck;
@@ -9,6 +10,9 @@ mod ckconstruct;
 mod conformal;
 pub mod conic;
 pub mod constraints;
+mod coordinates;
+pub mod creases;
+pub mod cut;
 mod derivative;
 mod drawn;
 mod edit;
@@ -19,6 +23,7 @@ mod export_curved;
 mod export_marks;
 pub mod expr;
 pub mod finite;
+pub mod fold;
 pub mod gconstruct;
 pub mod geometry;
 pub mod graph_area;
@@ -32,6 +37,7 @@ pub mod hyperbolic;
 mod integral;
 pub mod inversive;
 mod kappa;
+mod layers;
 mod live;
 pub mod marks;
 pub mod measure;
@@ -40,7 +46,10 @@ pub mod metadata;
 mod minkowski;
 mod named;
 mod nconstruct;
+mod net;
 pub mod norm;
+pub mod origami;
+pub mod pattern;
 mod pconstruct;
 pub mod pdf_font;
 pub mod picture;
@@ -49,16 +58,20 @@ mod polyhedron;
 pub mod projective;
 mod quotient;
 mod region;
+pub mod repeat;
+mod rise;
 mod round_cone;
 mod scone;
 mod sconic;
 mod sconstruct;
 pub mod shape;
+pub mod simulate;
 pub mod solid;
 pub mod space;
 mod sparse;
 pub mod spherical;
 mod ssolid;
+pub mod stack;
 pub mod style;
 mod surfaces;
 pub mod symmetry;
@@ -82,6 +95,7 @@ pub use metadata::{ImportSource, Metadata, SkippedItem};
 pub use nconstruct::Ruling;
 pub use ssolid::PLANE_FIGURE;
 pub use style::{Dash, Style, MAX_NAME_OFFSET, MAX_PARALLEL};
+pub use surfaces::Pose;
 
 use serde::{Deserialize, Serialize};
 use std::cell::{OnceCell, RefCell};
@@ -225,6 +239,9 @@ pub struct GeometryObject {
     /// Appearance overrides; `None` uses the theme.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
+    /// The parts of a line on a sheet of paper that are folded; see [`pattern`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folds: Vec<pattern::FoldedPart>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -663,6 +680,67 @@ pub enum ObjectKind {
         quantity: measure::Quantity,
         targets: Vec<ObjectId>,
     },
+    /// Origami only: a corner of the sheet, counted anticlockwise from the lower left.
+    PaperCorner {
+        index: u8,
+    },
+    /// Origami only: the side of the sheet from corner `index` to the next.
+    PaperEdge {
+        index: u8,
+    },
+    /// Origami only: the middle of a round sheet.
+    PaperMiddle,
+    /// Origami only: the rim of a round sheet.
+    PaperRim,
+    /// The point whose coordinates are the formulas `x` and `y`; see [`coordinates`]. `refs` are the names of objects in
+    /// them, each with the object it means.
+    PointAt {
+        x: String,
+        y: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refs: Vec<(String, ObjectId)>,
+    },
+    /// The crease left by a fold that brings together what its `conditions` say. There can be several such folds; which
+    /// one `index` means is told in [`origami`].
+    Fold {
+        conditions: Vec<origami::FoldCondition>,
+        index: u8,
+        /// Only on paper that is folded already, or when it stays folded; the crease then ends with its layer. See [`stack`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folded: Option<Box<stack::Folded>>,
+    },
+    /// The crease that a fold through several layers leaves in the one with the number `layer`.
+    FoldLayer {
+        fold: ObjectId,
+        layer: u32,
+    },
+    /// What is folded in the parallelogram with these corners, the first beside the two others, again in every cell of so many
+    /// columns and rows; 0 is as many as the paper takes. See [`repeat`].
+    Repeat {
+        corners: [ObjectId; 3],
+        #[serde(default)]
+        columns: u16,
+        #[serde(default)]
+        rows: u16,
+    },
+    /// A straight cut through the paper as the folds `on` have left it, along the line through two points. What is on its left
+    /// is gone, or with `other` what is on its right. See [`cut`].
+    Cut {
+        from: ObjectId,
+        to: ObjectId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        on: Vec<ObjectId>,
+        #[serde(default)]
+        other: bool,
+    },
+    /// The crease from `point` that lets the paper fold flat there with the other creases that leave it, in the gap `gap`
+    /// between them; see [`pattern`]. Each crease is a line through the point and whether it is the part of it that goes
+    /// against its direction.
+    Completion {
+        point: ObjectId,
+        creases: Vec<(ObjectId, bool)>,
+        gap: u8,
+    },
 }
 
 fn unreadable(error: serde_json::Error) -> GeometryError {
@@ -691,7 +769,26 @@ impl ObjectKind {
     /// Objects this object is defined from.
     pub fn dependencies(&self) -> Vec<ObjectId> {
         match self {
-            Self::Point { .. } | Self::Infinity => Vec::new(),
+            Self::Point { .. }
+            | Self::Infinity
+            | Self::PaperCorner { .. }
+            | Self::PaperEdge { .. }
+            | Self::PaperMiddle
+            | Self::PaperRim => Vec::new(),
+            Self::Fold {
+                conditions, folded, ..
+            } => {
+                let on = folded.iter().flat_map(|f| f.on.iter().copied());
+                let named = conditions.iter().flat_map(|c| c.objects());
+                named.chain(on).collect()
+            }
+            Self::FoldLayer { fold, .. } => vec![*fold],
+            Self::Repeat { corners, .. } => corners.to_vec(),
+            Self::Cut { from, to, on, .. } => [*from, *to].iter().chain(on).copied().collect(),
+            Self::Completion { point, creases, .. } => [*point]
+                .into_iter()
+                .chain(creases.iter().map(|c| c.0))
+                .collect(),
             Self::Orthogonal { to } | Self::Apollonius { to, .. } => to.clone(),
             Self::CurveInversion { curve, circle } => vec![*curve, *circle],
             Self::MobiusCurve {
@@ -753,7 +850,9 @@ impl ObjectKind {
             }
             Self::Semicircle { a, b } => vec![*a, *b],
             Self::Function { .. } | Self::Parametric { .. } => Vec::new(),
-            Self::Implicit { refs, .. } => refs.iter().map(|(_, id)| *id).collect(),
+            Self::Implicit { refs, .. } | Self::PointAt { refs, .. } => {
+                refs.iter().map(|(_, id)| *id).collect()
+            }
             Self::Text { anchor, .. } => anchor.iter().copied().collect(),
             Self::Ellipse { f1, f2, through } | Self::Hyperbola { f1, f2, through } => {
                 vec![*f1, *f2, *through]
@@ -830,6 +929,10 @@ impl ObjectKind {
                 | Self::Polar { .. }
                 | Self::ConicPolar { .. }
                 | Self::NullLine { .. }
+                | Self::PaperEdge { .. }
+                | Self::Fold { .. }
+                | Self::FoldLayer { .. }
+                | Self::Completion { .. }
         )
     }
 
@@ -858,6 +961,7 @@ impl ObjectKind {
                 | Self::Apollonius { .. }
                 | Self::CurveInversion { .. }
                 | Self::MobiusCurve { .. }
+                | Self::PaperRim
         )
     }
 
@@ -888,6 +992,9 @@ impl ObjectKind {
                 | Self::Translate { .. }
                 | Self::Dilate { .. }
                 | Self::PointOn { .. }
+                | Self::PaperCorner { .. }
+                | Self::PaperMiddle
+                | Self::PointAt { .. }
         )
     }
 }
@@ -1354,13 +1461,15 @@ impl Construction {
             return Err(GeometryError::InvalidCoordinate);
         };
         let id = self.allocate_id()?;
+        let label = self.next_letter();
         self.objects.push(GeometryObject {
             id,
             kind: ObjectKind::Point { position },
-            label: None,
+            label,
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         Ok(id)
     }
@@ -1466,13 +1575,15 @@ impl Construction {
             return self.push_derived_point(ObjectKind::Midpoint { a, b });
         }
         let id = self.allocate_id()?;
+        let label = self.next_letter();
         self.objects.push(GeometryObject {
             id,
             kind: ObjectKind::Midpoint { a, b },
-            label: None,
+            label,
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         Ok(id)
     }
@@ -1622,7 +1733,7 @@ impl Construction {
     }
 
     fn require_plane(&self) -> Result<(), GeometryError> {
-        if self.geometry.family == geometry::GeometryFamily::Euclidean {
+        if self.geometry.family.is_euclidean() {
             Ok(())
         } else {
             Err(GeometryError::InvalidProject(
@@ -2058,6 +2169,38 @@ impl Construction {
         }
     }
 
+    /// Where a point at `parameter` of `curve` goes when it runs along it by itself.
+    fn mover_range(&self, curve: ObjectId, parameter: f64) -> Option<(f64, f64)> {
+        match curve_of(&Figure::of(self), curve, &self.positions(), false)? {
+            Curve::Circle { .. } => Some((0.0, std::f64::consts::TAU)),
+            Curve::Straight {
+                origin,
+                direction,
+                min,
+                max,
+            } => {
+                let (min, max) =
+                    Self::stretch_on(self.paper_sheet().as_ref(), (origin, direction), (min, max))?;
+                Some((
+                    if min.is_finite() {
+                        min
+                    } else {
+                        parameter - 10.0
+                    },
+                    if max.is_finite() {
+                        max
+                    } else {
+                        parameter + 10.0
+                    },
+                ))
+            }
+            Curve::Conic(c) => Some(match c.kind {
+                conic::ConicKind::Ellipse => (0.0, std::f64::consts::TAU),
+                _ => (-5.0, 5.0),
+            }),
+        }
+    }
+
     /// Outlines of loci and envelopes: the construction is replayed with the moving point at many
     /// places along its curve. Pieces are separated by a NaN point.
     fn trace_geometries(&self) -> BTreeMap<ObjectId, Vec<Vec2>> {
@@ -2095,7 +2238,6 @@ impl Construction {
             else {
                 continue;
             };
-            let base_positions = self.positions();
             let base_index = Figure::of(self);
             let (lo, hi) = if self.is_curved() {
                 // Curved geometries trace loci only (an envelope of lines or circles needs the Euclidean plane).
@@ -2109,24 +2251,8 @@ impl Construction {
             } else if base_index.is_graph(curve) {
                 (parameter - 10.0, parameter + 10.0)
             } else {
-                match curve_of(&base_index, curve, &base_positions, false) {
-                    Some(Curve::Circle { .. }) => (0.0, std::f64::consts::TAU),
-                    Some(Curve::Straight { min, max, .. }) => (
-                        if min.is_finite() {
-                            min
-                        } else {
-                            parameter - 10.0
-                        },
-                        if max.is_finite() {
-                            max
-                        } else {
-                            parameter + 10.0
-                        },
-                    ),
-                    Some(Curve::Conic(c)) => match c.kind {
-                        conic::ConicKind::Ellipse => (0.0, std::f64::consts::TAU),
-                        _ => (-5.0, 5.0),
-                    },
+                match self.mover_range(curve, parameter) {
+                    Some(range) => range,
                     None => continue,
                 }
             };
@@ -2278,8 +2404,15 @@ impl Construction {
     /// Adds what the user typed: a function `y = f(x)`, an equation of a curve such as
     /// `x^2 + y^2 = 1`, or a system of inequalities such as `x >= 0, x + 2y < 4`, which
     /// becomes one object for each. An equation and an inequality may name objects: `MF` is the
-    /// distance of two points. What the formula language reads by itself names none. Returns the last.
+    /// distance of two points. What the formula language reads by itself names none. `P = (1, 2)` is a point. Returns the
+    /// last.
     pub fn add_formula(&mut self, text: &str) -> Result<ObjectId, GeometryError> {
+        if let Some(point) = self.add_typed_point(text) {
+            return point;
+        }
+        if self.is_origami() {
+            return self.add_line_on_paper(text);
+        }
         let error = match self.check_expression(text) {
             Ok(()) => return self.add_plain_formula(text),
             Err(error) => error,
@@ -2346,14 +2479,22 @@ impl Construction {
 
     /// Checks what [`Construction::add_formula`] would make of a text, for the word that is wrong in it.
     pub fn check_formula(&self, text: &str) -> Result<(), expr::ExprError> {
+        let said = |e: GeometryError| expr::ExprError {
+            message: e.to_string(),
+            position: 0,
+            suggestion: None,
+        };
+        if let Some(point) = coordinates::typed(text) {
+            return self.check_typed_point(&point).map_err(said);
+        }
+        if self.is_origami() {
+            let added = self.clone().add_line_on_paper(text);
+            return added.map(|_| ()).map_err(said);
+        }
         self.check_expression(text)
             .or_else(|error| match self.named_equations(text) {
                 None => Err(error),
-                Some(read) => read.map(|_| ()).map_err(|e| expr::ExprError {
-                    message: e.to_string(),
-                    position: 0,
-                    suggestion: None,
-                }),
+                Some(read) => read.map(|_| ()).map_err(said),
             })
     }
 
@@ -2904,13 +3045,15 @@ impl Construction {
     /// Sets or clears an object's display name.
     fn push_object(&mut self, kind: ObjectKind) -> Result<ObjectId, GeometryError> {
         let id = self.allocate_id()?;
+        let label = kind.is_point().then(|| self.next_letter()).flatten();
         self.objects.push(GeometryObject {
             id,
             kind,
-            label: None,
+            label,
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         self.refuse_if_empty_in_hyperbolic(id)?;
         Ok(id)
@@ -3173,6 +3316,7 @@ impl Construction {
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
         let id = self.allocate_id()?;
+        let label = self.next_letter();
         self.objects.push(GeometryObject {
             id,
             kind: ObjectKind::Intersection {
@@ -3181,10 +3325,11 @@ impl Construction {
                 index,
                 near: None,
             },
-            label: None,
+            label,
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         Ok(id)
     }
@@ -3366,8 +3511,11 @@ impl Construction {
 
     /// Removes an object and any objects that depend on it.
     pub fn remove_object(&mut self, id: ObjectId) -> Result<Vec<ObjectId>, GeometryError> {
-        if self.get(id).is_none() {
-            return Err(GeometryError::UnknownObject(id));
+        let object = self.get(id).ok_or(GeometryError::UnknownObject(id))?;
+        if object.kind.is_paper() {
+            return Err(GeometryError::Refused(
+                "this belongs to the sheet of paper: choose another paper instead".into(),
+            ));
         }
 
         let mut removed: BTreeSet<ObjectId> = self
@@ -3391,6 +3539,7 @@ impl Construction {
                         | timeline::Action::Orbit
                         | timeline::Action::Wait
                         | timeline::Action::Param
+                        | timeline::Action::Fold
                 )
         });
         Ok(removed.into_iter().collect())
@@ -3418,6 +3567,7 @@ impl Construction {
         }
         let positions = self.positions();
         let index = Figure::of(self);
+        let sheet = self.paper_sheet();
         self.objects
             .iter()
             .filter_map(
@@ -3427,15 +3577,20 @@ impl Construction {
                         direction,
                         min,
                         max,
-                    } => Some((
-                        object.id,
-                        StraightGeometry {
-                            origin,
-                            direction,
-                            min,
-                            max,
-                        },
-                    )),
+                    } => {
+                        // On a sheet every line ends where the paper does.
+                        let (min, max) =
+                            Self::stretch_on(sheet.as_ref(), (origin, direction), (min, max))?;
+                        Some((
+                            object.id,
+                            StraightGeometry {
+                                origin,
+                                direction,
+                                min,
+                                max,
+                            },
+                        ))
+                    }
                     Curve::Circle { .. } | Curve::Conic(_) => None,
                 },
             )
@@ -3525,6 +3680,10 @@ impl Construction {
         for object in ordered {
             let position = match &object.kind {
                 ObjectKind::Point { position } => Some(*position),
+                ObjectKind::PaperCorner { .. } | ObjectKind::PaperMiddle => {
+                    self.paper_point(&object.kind)
+                }
+                ObjectKind::PointAt { .. } => self.place_at(object.id, &positions),
                 ObjectKind::Midpoint { a, b } => match (positions.get(a), positions.get(b)) {
                     (Some(a), Some(b)) => Some((*a + *b) * 0.5),
                     _ => None,
@@ -3735,6 +3894,7 @@ impl Construction {
             geometry::GeometryFamily::Inversive => self.validate_inversive()?,
             geometry::GeometryFamily::Polyhedral => self.validate_polyhedral()?,
             geometry::GeometryFamily::Finite => self.validate_finite()?,
+            geometry::GeometryFamily::Origami => self.validate_origami()?,
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,
@@ -3759,6 +3919,12 @@ impl Construction {
                 if !position.is_valid() {
                     return Err(GeometryError::InvalidCoordinate);
                 }
+            }
+            let creased = self.is_origami() && object.kind.is_straight() && !object.kind.is_paper();
+            if object.folds.len() > if creased { pattern::MAX_PARTS } else { 0 } {
+                return Err(GeometryError::InvalidProject(
+                    "only straight lines on a sheet of paper are folded, each in a limited number of parts".into(),
+                ));
             }
         }
 
@@ -3909,7 +4075,7 @@ impl Construction {
                     }
                     (ObjectKind::PointOn { .. }, _) => {}
                     // What an equation asks of the objects it names is checked with its formula.
-                    (ObjectKind::Implicit { .. }, _) => {}
+                    (ObjectKind::Implicit { .. } | ObjectKind::PointAt { .. }, _) => {}
                     (ObjectKind::Parabola { .. }, 1) if !kind.is_straight() => {
                         return Err(GeometryError::ExpectedStraight(dependency));
                     }
@@ -3932,6 +4098,15 @@ impl Construction {
                     (ObjectKind::LineAngle { .. }, _) => {}
                     // What these are made of is checked with the geometry, and with the formulas.
                     (ObjectKind::Measure { .. } | ObjectKind::GraphArea(_), _) => {}
+                    // What a fold brings together is checked with its conditions.
+                    (ObjectKind::Fold { .. } | ObjectKind::FoldLayer { .. }, _) => {}
+                    // So are the folds that lie under a cut.
+                    (ObjectKind::Cut { .. }, slot) if slot > 1 => {}
+                    (ObjectKind::Completion { .. }, slot) if slot > 0 => {
+                        if !kind.is_straight() {
+                            return Err(GeometryError::ExpectedStraight(dependency));
+                        }
+                    }
                     (kind, _) if Self::only_inversive(kind) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
@@ -3946,6 +4121,38 @@ impl Construction {
             match &object.kind {
                 // Its mass and its place are checked with the geometry.
                 ObjectKind::Point { .. } | ObjectKind::Hole { .. } => {}
+                ObjectKind::PaperCorner { .. }
+                | ObjectKind::PaperEdge { .. }
+                | ObjectKind::PaperMiddle
+                | ObjectKind::PaperRim => {
+                    if !self.is_origami() {
+                        return Err(GeometryError::InvalidProject(
+                            "the corners and sides of a sheet exist only in origami".into(),
+                        ));
+                    }
+                }
+                ObjectKind::Completion { creases, .. } => {
+                    self.require_plane()?;
+                    if creases.is_empty() || creases.len() > pattern::MAX_CORNER {
+                        return Err(GeometryError::InvalidProject(
+                            "a corner of a crease pattern has too many creases, or none".into(),
+                        ));
+                    }
+                }
+                ObjectKind::Fold {
+                    conditions, folded, ..
+                } => {
+                    self.require_plane()?;
+                    self.check_fold(conditions)?;
+                    if let Some(folded) = folded {
+                        self.check_folded(folded, conditions)?;
+                    }
+                }
+                ObjectKind::FoldLayer { fold, layer } => {
+                    self.check_fold_layer(*fold, *layer)?;
+                }
+                ObjectKind::Repeat { columns, rows, .. } => self.check_repeat(*columns, *rows)?,
+                ObjectKind::Cut { on, .. } => self.check_cut(on)?,
                 ObjectKind::Line { .. }
                 | ObjectKind::Beam { .. }
                 | ObjectKind::Segment { .. }
@@ -4021,6 +4228,9 @@ impl Construction {
                     self.check_named(object.id)?;
                 }
                 ObjectKind::GraphArea(area) => self.check_graph_area(object.id, area)?,
+                ObjectKind::PointAt { refs, .. } => {
+                    self.check_point_at(object.id, !refs.is_empty())?;
+                }
                 ObjectKind::Implicit { expression, .. } => {
                     let (scope, _) = self.expr_context(Some(object.id));
                     expr::Expr::parse_relation(expression, &scope)?;
@@ -4115,7 +4325,7 @@ impl Construction {
                     self.require_centre_geometry()?;
                 }
                 ObjectKind::ConicPolar { .. } | ObjectKind::ConicPole { .. }
-                    if self.geometry.family == geometry::GeometryFamily::Euclidean => {}
+                    if self.geometry.family.is_euclidean() => {}
                 ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
                 | ObjectKind::ConicTangents { .. }
@@ -4300,6 +4510,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         self.refuse_if_empty_in_hyperbolic(id)?;
         Ok(id)
@@ -4333,6 +4544,7 @@ impl Construction {
             hidden: false,
             layer: 0,
             style: None,
+            folds: Vec::new(),
         });
         if (self.is_curved() && !self.curved_curve_defined(id))
             || (self.is_minkowski() && !self.minkowski_object_defined(id))
@@ -4388,6 +4600,9 @@ impl Construction {
                         | ObjectKind::Ray { .. }
                         | ObjectKind::Circle { .. }
                         | ObjectKind::PerpendicularBisector { .. }
+                        | ObjectKind::Fold { .. }
+                        | ObjectKind::FoldLayer { .. }
+                        | ObjectKind::Completion { .. }
                         | ObjectKind::AngleBisector { .. }
                         | ObjectKind::CircleThroughThree { .. }
                         | ObjectKind::CircleRadius { .. }
@@ -4700,6 +4915,10 @@ struct Figure<'a> {
     objects: HashMap<ObjectId, &'a GeometryObject>,
     graphs: OnceCell<Vec<(ObjectId, Option<String>, expr::Expr)>>,
     lines: RefCell<HashMap<ObjectId, Option<region::Linear>>>,
+    folds: OnceCell<Vec<ObjectId>>,
+    creases: RefCell<Vec<Option<origami::Crease>>>,
+    /// The folded paper after each fold that is made on such paper or stays folded.
+    stacks: RefCell<HashMap<ObjectId, Option<std::rc::Rc<stack::After>>>>,
 }
 
 impl<'a> Figure<'a> {
@@ -4709,6 +4928,31 @@ impl<'a> Figure<'a> {
             objects: document.objects.iter().map(|o| (o.id, o)).collect(),
             graphs: OnceCell::new(),
             lines: RefCell::default(),
+            folds: OnceCell::new(),
+            creases: RefCell::default(),
+            stacks: RefCell::default(),
+        }
+    }
+
+    /// The crease of the fold `id`. Folds are often made with the creases of older ones, so they are worked out in the
+    /// order they were made in, each once. Everything older than `id` has its `positions` by then.
+    fn crease(&self, id: ObjectId, positions: &HashMap<ObjectId, Vec2>) -> Option<origami::Crease> {
+        let folds = self.folds.get_or_init(|| {
+            let mut folds: Vec<ObjectId> = (self.document.objects.iter())
+                .filter(|o| matches!(o.kind, ObjectKind::Fold { .. }))
+                .map(|o| o.id)
+                .collect();
+            folds.sort_unstable();
+            folds
+        });
+        let at = folds.binary_search(&id).ok()?;
+        loop {
+            let next = self.creases.borrow().len();
+            if next > at {
+                return self.creases.borrow()[at];
+            }
+            let found = origami::crease_of(self, folds[next], positions);
+            self.creases.borrow_mut().push(found);
         }
     }
 
@@ -4841,6 +5085,16 @@ impl<'a> Figure<'a> {
     }
 }
 
+/// A crease from one end to the other.
+fn crease_in([from, to]: [Vec2; 2]) -> Option<Curve> {
+    Some(Curve::Straight {
+        origin: from,
+        direction: to - from,
+        min: 0.0,
+        max: 1.0,
+    })
+}
+
 fn curve_of(
     index: &Figure,
     id: ObjectId,
@@ -4866,6 +5120,53 @@ fn curve_of(
         ObjectKind::Line { start, end } => straight(start, end, f64::NEG_INFINITY, f64::INFINITY),
         ObjectKind::Segment { start, end } => straight(start, end, 0.0, 1.0),
         ObjectKind::Ray { start, through } => straight(start, through, 0.0, f64::INFINITY),
+        ObjectKind::PaperEdge { index: side } => {
+            let (origin, end) = index.document.paper_side(*side)?;
+            Some(Curve::Straight {
+                origin,
+                direction: end - origin,
+                min: 0.0,
+                max: 1.0,
+            })
+        }
+        ObjectKind::PaperRim => {
+            let (center, radius) = index.document.paper_rim()?;
+            Some(Curve::Circle { center, radius })
+        }
+        ObjectKind::Fold {
+            folded: Some(folded),
+            ..
+        } => crease_in(index.mark(id, folded.layer, positions)?),
+        ObjectKind::FoldLayer { fold, layer } => crease_in(index.mark(*fold, *layer, positions)?),
+        ObjectKind::Fold { .. } => {
+            let crease = index.crease(id, positions)?;
+            Some(Curve::Straight {
+                origin: crease.foot(Vec2::ZERO),
+                direction: crease.along(),
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            })
+        }
+        ObjectKind::Completion {
+            point,
+            creases,
+            gap,
+        } => {
+            let origin = *positions.get(point)?;
+            let lines =
+                (creases.iter()).map(|(id, back)| match curve_of(index, *id, positions, mink)? {
+                    Curve::Straight { direction, .. } => {
+                        Some(direction * if *back { -1.0 } else { 1.0 })
+                    }
+                    _ => None,
+                });
+            Some(Curve::Straight {
+                origin,
+                direction: pattern::completion(&lines.collect::<Option<Vec<_>>>()?, *gap)?,
+                min: 0.0,
+                max: f64::INFINITY,
+            })
+        }
         ObjectKind::Implicit { .. } => {
             let (origin, direction) = region::border(index.line(id, positions)?)?;
             Some(Curve::Straight {
@@ -5092,6 +5393,22 @@ fn straight_direction(
             }
             ObjectKind::TangentAt { point } => {
                 return rotate(tangent_at(index, *point, positions, mink)?.1, quarter_turns);
+            }
+            ObjectKind::PaperEdge { index: side } => {
+                let (start, end) = index.document.paper_side(*side)?;
+                return rotate(end - start, quarter_turns);
+            }
+            ObjectKind::Fold { folded: None, .. } => {
+                return rotate(index.crease(id, positions)?.along(), quarter_turns);
+            }
+            ObjectKind::Fold { .. }
+            | ObjectKind::FoldLayer { .. }
+            | ObjectKind::Completion { .. } => {
+                let Some(Curve::Straight { direction, .. }) = curve_of(index, id, positions, mink)
+                else {
+                    return None;
+                };
+                return rotate(direction, quarter_turns);
             }
             ObjectKind::Parallel { reference, .. } => id = *reference,
             ObjectKind::Perpendicular { reference, .. } => {
@@ -6493,6 +6810,7 @@ y"
                 hidden: false,
                 layer: 0,
                 style: None,
+                folds: Vec::new(),
             });
             previous = id;
         }

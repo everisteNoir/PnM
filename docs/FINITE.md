@@ -25,6 +25,8 @@ Another `p` keeps every free point at its two numbers as long as the square has 
 
 The plane is a square of dots, one unit apart. A line leaves the square on one side and comes back on the opposite one. Its points are joined along the shortest of its directions, with thin strokes that help the eye and hold no points of their own. Circles and conics are only their points: nothing says in what order to join them.
 
+The points a curve is made of are open rings in its colour, small ones on a line and larger ones on a circle or a conic, so that both are seen where they share a point. The points of the figure, placed or constructed, are filled.
+
 With its sides glued the square is a torus, and the 3D view shows it as one. There every line is one closed curve.
 
 ## What is not there

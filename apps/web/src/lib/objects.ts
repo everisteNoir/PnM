@@ -15,6 +15,7 @@ export function objectTitle(object: GeometryObject): string {
   switch (object.kind.type) {
     case 'point': return `Point P${object.id}`;
     case 'midpoint': return `Midpoint P${object.id}`;
+    case 'point_at': return `Point P${object.id}`;
     case 'center': return `Centre P${object.id}`;
     case 'antipode': return `Antipode P${object.id}`;
     case 'pole': return `Pole P${object.id}`;
@@ -56,7 +57,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'parabola': return `Parabola ${object.id}`;
     case 'tangent_at': return `Tangent ${object.id}`;
     case 'angle': case 'line_angle': return `Angle ${object.id}`;
-    case 'measure': return `Measurement ${object.id}`;
+    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'Vertex check' : 'Measurement'} ${object.id}`;
     case 'text': return `Text ${object.id}`;
     case 'parametric': return `Curve ${object.id}`;
     case 'locus': return `Locus ${object.id}`;
@@ -67,6 +68,14 @@ export function objectTitle(object: GeometryObject): string {
     case 'rotate': return `Rotated point P${object.id}`;
     case 'boost': return `Boosted point P${object.id}`;
     case 'null_line': return `Light line ${object.id}`;
+    case 'paper_edge': return `Side ${object.kind.data.index + 1} of the paper`;
+    case 'paper_corner': return `Corner ${object.kind.data.index + 1} of the paper`;
+    case 'paper_middle': return 'Middle of the paper';
+    case 'paper_rim': return 'Rim of the paper';
+    case 'fold': return `Fold ${object.id}`;
+    case 'fold_layer': return `Crease ${object.id}`;
+    case 'repeat': return `Repeated cell ${object.id}`;
+    case 'cut': return `Cut ${object.id}`;
     case 'hole': return `${strings ? 'Cosmic string' : 'Black hole'} ${object.id}`;
     case 'beam': return `Light fan ${object.id}`;
     case 'infinity': return 'The point at infinity';
@@ -87,7 +96,7 @@ export function objectTitle(object: GeometryObject): string {
 export function objectSymbol(object: GeometryObject): string {
   switch (object.kind.type) {
     case 'point': return '•';
-    case 'midpoint': return '◦';
+    case 'midpoint': case 'point_at': return '◦';
     case 'center': return '◦';
     case 'antipode': return '⊗';
     case 'pole': return '⊙';
@@ -104,7 +113,12 @@ export function objectSymbol(object: GeometryObject): string {
     case 'offset': return '◦';
     case 'intersection': return '×';
     case 'line': return '／';
-    case 'segment': return '⎯';
+    case 'segment': case 'paper_edge': return '⎯';
+    case 'paper_corner': return '⌞';
+    case 'paper_middle': return '◦';
+    case 'fold': case 'fold_layer': return '┄';
+    case 'repeat': return '⊞';
+    case 'cut': return '✂';
     case 'ray': return '↗';
     case 'perpendicular': return '⊥';
     case 'parallel': return '∥';
@@ -128,6 +142,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
       const at = shown ? shown.get(object.id) : object.kind.data.position;
       return at ? `x ${at.x.toFixed(3)} · y ${at.y.toFixed(3)}` : 'On the far hemisphere';
     }
+    case 'point_at': return `(${object.kind.data.x}, ${object.kind.data.y})`;
     case 'midpoint': return `Midpoint of P${object.kind.data.a} and P${object.kind.data.b}`;
     case 'center': return `Centre of #${object.kind.data.of}`;
     case 'antipode': return `Opposite P${object.kind.data.of}`;
@@ -173,7 +188,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
     case 'text': return object.kind.data.content.replaceAll('\n', ' ').slice(0, 48);
     case 'parametric': return `(${object.kind.data.x}, ${object.kind.data.y}) for ${object.kind.data.parameter} from ${object.kind.data.from.toFixed(2)} to ${object.kind.data.to.toFixed(2)}`;
-    case 'measure': return `${object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
+    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'angles and creases' : object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
     case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
     case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
     case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;
@@ -185,6 +200,11 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'reflect': return `P${object.kind.data.point} mirrored in #${object.kind.data.mirror}`;
     case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
     case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
+    case 'paper_corner': case 'paper_edge': case 'paper_middle': case 'paper_rim': return 'Part of the sheet';
+    case 'fold_layer': return `Fold #${object.kind.data.fold} in another layer`;
+    case 'repeat': return `The creases between ${object.kind.data.corners.map((id) => `P${id}`).join(' ')}, over and over`;
+    case 'cut': return `Through P${object.kind.data.from} and P${object.kind.data.to}${object.kind.data.on?.length ? ` · ${object.kind.data.on.length === 1 ? '1 fold' : `${object.kind.data.on.length} folds`} deep` : ''}`;
+    case 'fold': return object.kind.data.conditions.map((c) => (c.type === 'through' ? `through #${c.point}` : c.type === 'onto' ? `#${c.point} onto #${c.target}` : c.type === 'align' ? `#${c.line} onto #${c.target}` : `#${c.line} onto itself`)).join(' · ');
     case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
     case 'hole': return `At P${object.kind.data.center} · ${strings ? `${degreesOf(object.kind.data.mass)} missing` : `mass ${+object.kind.data.mass.toFixed(3)}`}`;
     case 'beam': return `Light from P${object.kind.data.source} towards P${object.kind.data.toward}`;

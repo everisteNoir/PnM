@@ -276,7 +276,8 @@ impl<'a> Drawn<'a> {
     pub fn name(&self, id: ObjectId, half: Vec2, moved: [f64; 2]) -> Option<NamePlace> {
         let kind = &self.construction.get(id)?.kind;
         let runs = self.runs(id);
-        let inside = if let ObjectKind::Segment { start, end } = *kind {
+        let ends = self.construction.segment_ends(kind);
+        let inside = if let Some((start, end)) = ends {
             self.inner_corner(start, end).map(|(_, at)| at)
         } else {
             // The outer side of an arc is the one its ends are not on.
@@ -288,7 +289,7 @@ impl<'a> Drawn<'a> {
         let name = Name {
             half,
             moved: [moved[0], moved[1] + thick],
-            middle: kind.is_arc() || matches!(kind, ObjectKind::Segment { .. }),
+            middle: kind.is_arc() || ends.is_some(),
             inside,
         };
         name.beside(&runs, self.frame, self.pixels_per_unit)
@@ -441,7 +442,7 @@ impl Construction {
     /// Whether straight lines are drawn straight and the page works from their ends, and not from polylines.
     pub fn is_drawn_straight(&self) -> bool {
         match self.geometry.family {
-            GeometryFamily::Euclidean | GeometryFamily::Minkowski => true,
+            GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami => true,
             GeometryFamily::Projective => self.geometry.model != GeometryModel::ProjectiveDisk,
             _ => false,
         }
@@ -458,10 +459,7 @@ impl Construction {
         let frame = (Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0));
         let drawn = Drawn::new(self, self.view_map(), frame, 1.0, &[]);
         let named = |o: &GeometryObject| {
-            let ends = match o.kind {
-                ObjectKind::Segment { start, end } => Some((start, end)),
-                _ => None,
-            };
+            let ends = self.segment_ends(&o.kind);
             Some(SpaceName {
                 id: o.id.0,
                 plane: true,

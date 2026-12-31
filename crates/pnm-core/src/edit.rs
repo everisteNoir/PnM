@@ -25,8 +25,36 @@ impl ObjectKind {
             | Self::Infinity
             | Self::Parametric { .. }
             | Self::Function { .. }
-            | Self::ConicMatrix { .. } => {}
-            Self::Implicit { refs, .. } => {
+            | Self::ConicMatrix { .. }
+            | Self::PaperCorner { .. }
+            | Self::PaperEdge { .. }
+            | Self::PaperMiddle
+            | Self::PaperRim => {}
+            Self::Fold {
+                conditions, folded, ..
+            } => {
+                if let Some(folded) = folded {
+                    folded.on.iter_mut().for_each(|id| *id = new(*id));
+                    folded.pieces.iter_mut().for_each(|p| p.0 = new(p.0));
+                }
+                for condition in conditions {
+                    condition
+                        .objects_mut()
+                        .into_iter()
+                        .for_each(|id| *id = new(*id));
+                }
+            }
+            Self::FoldLayer { fold, .. } => *fold = new(*fold),
+            Self::Repeat { corners, .. } => corners.iter_mut().for_each(|id| *id = new(*id)),
+            Self::Cut { from, to, on, .. } => {
+                (*from, *to) = (new(*from), new(*to));
+                on.iter_mut().for_each(|id| *id = new(*id));
+            }
+            Self::Completion { point, creases, .. } => {
+                *point = new(*point);
+                creases.iter_mut().for_each(|c| c.0 = new(c.0));
+            }
+            Self::Implicit { refs, .. } | Self::PointAt { refs, .. } => {
                 for (_, id) in refs {
                     *id = new(*id);
                 }
@@ -319,7 +347,7 @@ impl Construction {
         let originals: Vec<GeometryObject> = self
             .objects
             .iter()
-            .filter(|o| wanted.contains(&o.id))
+            .filter(|o| wanted.contains(&o.id) && !o.kind.is_paper())
             .cloned()
             .collect();
         let holes = |objects: &[GeometryObject]| {
@@ -353,18 +381,29 @@ impl Construction {
             offset
         };
         let offset = self.usable_offset(&originals, offset);
-        let mut renamed: HashMap<ObjectId, ObjectId> = HashMap::new();
+        // There is one sheet of paper: a copy is folded from the same corners and sides.
+        let mut renamed: HashMap<ObjectId, ObjectId> = self
+            .objects
+            .iter()
+            .filter(|o| o.kind.is_paper())
+            .map(|o| (o.id, o.id))
+            .collect();
         let mut objects = Vec::with_capacity(originals.len());
         for original in originals {
             let mut copy = original.clone();
             copy.id = self.allocate_id()?;
-            copy.label = None;
+            copy.label = (copy.kind.is_point().then(|| self.next_letter())).flatten();
             copy.style = copy.style.map(|style| crate::Style {
                 name_shown: false,
                 ..style
             });
             copy.style = copy.style.filter(|style| !style.is_default());
             copy.kind.map_dependencies(&|id| renamed[&id]);
+            for part in &mut copy.folds {
+                for end in [&mut part.from, &mut part.to].into_iter().flatten() {
+                    *end = renamed.get(end).copied().unwrap_or(*end);
+                }
+            }
             if let Some(moved) = copy.kind.shifted(offset) {
                 copy.kind = moved;
             }
@@ -392,7 +431,7 @@ impl Construction {
         let mut seen = BTreeSet::new();
         let copies = ids
             .iter()
-            .filter(|id| seen.insert(**id))
+            .filter(|id| seen.insert(**id) && renamed[id] != **id)
             .map(|id| renamed[id])
             .collect();
         Ok(Duplicated { objects, copies })

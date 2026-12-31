@@ -66,14 +66,21 @@ export function saveGeogebra(engine: PnmEngine, filename: string): string[] {
   return skipped;
 }
 
-/** Loads a PnM project (.json) or imports a GeoGebra file (.ggb) into the engine. */
+/** Saves the creases of the sheet of paper as a `.fold` file; returns what could not be written. */
+export function saveFold(engine: PnmEngine, filename: string): string[] {
+  const { text, skipped } = JSON.parse(engine.export_fold()) as { text: string; skipped: string[] };
+  downloadFile(text, 'application/json', `${bare(filename)}.fold`);
+  return skipped;
+}
+
+/** Loads a PnM project (.json), or imports a GeoGebra file (.ggb) or a crease pattern (.fold), into the engine. */
 export async function readFile(engine: PnmEngine, file: File): Promise<{ report: ImportReport | null; filename: string; status: string }> {
-  if (/\.ggb$/i.test(file.name)) {
-    const xml = await readGeogebraXml(await file.arrayBuffer());
-    const report = JSON.parse(engine.import_geogebra(xml, file.name)) as ImportReport;
+  if (/\.(ggb|fold)$/i.test(file.name)) {
+    const report = JSON.parse(/\.fold$/i.test(file.name) ? engine.import_fold(await file.text(), file.name)
+      : engine.import_geogebra(await readGeogebraXml(await file.arrayBuffer()), file.name)) as ImportReport;
     return {
       report,
-      filename: `${file.name.replace(/\.ggb$/i, '')}.pnm.json`,
+      filename: `${file.name.replace(/\.(ggb|fold)$/i, '')}.pnm.json`,
       status: report.skipped === 0
         ? `Imported ${report.imported} objects from ${file.name}`
         : `Imported ${report.imported} of ${report.total} objects — ${report.skipped} not supported`,

@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -14,6 +14,8 @@ export interface Knowledge {
   /** What is different from the flat plane, in one paragraph. */
   summary: string;
   ideas: Idea[];
+  /** A comparison, the first row its heads. */
+  table?: string[][];
   /** What does not exist in this geometry, so the missing tools are explained. */
   missing: string;
   /** Where to read the implementation. */
@@ -177,7 +179,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'The wormhole', body: 'Two planes joined by a neck, the catenoid: $\\lambda = 1 + a^2/r^2$. The bright circle $r = a$ is the neck, and what is drawn inside it lies on the other plane. A line can go through, turn back, or circle the neck. In 3D, Twist opens it into a helicoid, a spiral staircase, without changing one length or angle on it.' },
       { title: 'The potter’s wheel', body: 'An outline turned about an axis. Drag the dots on it, in the panel or on the rim of the body in 3D; pull the small ones between them out to make more, and push one onto its neighbour to be rid of it. The picture keeps angles: a circle of the length $2\\pi r$ round the axis is drawn with the radius $\\rho$, where $d\\ln\\rho = ds / r$ along the outline, so $\\lambda = r / \\rho$. A line keeps $r \\sin\\alpha$ the same all along, with $\\alpha$ its angle to the outline (Clairaut), so it turns back where $r$ is too small for it. Over a bulge ($K > 0$) lines come together again; at a neck ($K < 0$) they drift apart, and the circle round the neck is itself a line. The slider rolls the surface out into the flat plane.' },
       { title: 'Cosmic strings', body: 'A straight string of very dense matter, seen from its end, leaves space flat but takes a part $\\delta$ of the full turn away round it, as when a wedge is cut out of paper and its edges are joined to a cone. On the picture $\\lambda = \\prod_i r_i^{-\\delta_i}$, which is exact in general relativity for any number of parallel strings. Nothing pulls: rays stay straight. But two that start side by side and pass a string on either side of it meet at the angle that is missing, so a thing behind a string is seen twice, and a triangle round it has $180^\\circ$ and what is missing inside. The mark of a string is a ring that is open by that angle.' },
-      { title: 'A solid unfolded', body: 'Polyhedra: the canvas shows the net of a box, a tetrahedron or an octahedron, and that is all there is. Dashed edges are folds; along the others it is cut, and pointing at one lights up the edge it is glued to. A line goes straight on over every edge, as on paper, and ends when it hits a corner. A segment takes the shortest way of all, found by unfolding every row of faces it might cross: the riddle of the ant on the box. In 3D, Fold closes the net to the solid without changing a length.' },
+      { title: 'A solid unfolded', body: 'Polyhedra: the canvas shows the net of a box, a prism, a pyramid or one of six solids with equal corners, and that is all there is. Dashed edges are folds; along the others it is cut, and pointing at one lights up the edge it is glued to. A line goes straight on over every edge, as on paper, and ends when it hits a corner. A segment takes the shortest way of all, found by unfolding every row of faces it might cross: the riddle of the ant on the box. In 3D, Fold closes the net to the solid without changing a length.' },
       { title: 'Curved only at the corners', body: 'A face is flat, and so is an edge, since it can be unfolded. All the curvature sits in the corners: at a corner of a box the three right angles leave $90^\\circ$ of the full turn out, at one of the tetrahedron $180^\\circ$ are missing, at one of the octahedron $120^\\circ$. For every solid without holes it adds up to $720^\\circ$ (Descartes). A triangle has $180^\\circ$ and what is missing at the corners inside it.' },
       { title: 'Glued sides', body: 'The canvas shows the rectangle, which is all there is: what leaves one side comes in on the one it is glued to. Torus: $(x, y)$ is the same point as $(x + 12, y)$ and $(x, y + 8)$. Möbius strip: $(x, y)$ is $(x + 12, -y)$, and the other two sides are its edge. Klein bottle: $(x + 12, -y)$ and $(x, y + 8)$. All three are flat, $\\lambda = 1$ and $K = 0$ everywhere, so near any point they are the ordinary plane. Going from one to another leaves every point in its place in the rectangle.' },
       { title: 'The torus, flat or round', body: 'The same rectangle, measured in two ways. The flat torus cannot sit in space without stretching, so its picture in 3D keeps which point is where but not lengths. The round one is the torus of space, with a true size at every place: its outside is curved like a ball ($K > 0$) and its inside like a saddle ($K < 0$), and the two balance exactly, so that the curvature adds up to $0$, as on the flat one. The middle line of the rectangle is the outer rim.' },
@@ -258,7 +260,7 @@ export const KNOWLEDGE: Knowledge[] = [
     tools: 'The tools of the Euclidean plane, less whatever needs one point to be between two others: segments, rays, polygons, angles, lengths and areas; and less transformations, constraints and functions. More the quadrance, which takes the place of the distance.',
     summary: 'The coordinates are the whole numbers mod a prime, so after $p - 1$ comes 0 again, the way 1 o\'clock comes after 12. The dots of the square are all the points there are, and there is nothing between them. Yet the rules of the school plane hold: two points have one line through them, two lines meet once or are parallel, and the three heights of a triangle meet in one point. The slider chooses the prime, from 3 to 23.',
     ideas: [
-      { title: 'A line comes back', body: 'A line is $ax + by = c$, worked out mod $p$. It has exactly $p$ points, as many as a row of the square. Where it leaves the square it comes back on the opposite side, for $x$ and $x + p$ are one number. The thin strokes only lead the eye from one point to the next: no point lies on them in between.' },
+      { title: 'A line comes back', body: 'A line is $ax + by = c$, worked out mod $p$. It has exactly $p$ points, as many as a row of the square. Where it leaves the square it comes back on the opposite side, for $x$ and $x + p$ are one number. Its points are open rings, and filled are only those you place. The thin strokes only lead the eye from one point to the next: no point lies on them in between.' },
       { title: 'Parallels', body: 'There are $p + 1$ directions, and $p$ lines in each. Those of one direction share no point, and together they have every point of the plane once. Two lines of different directions meet exactly once, even where their strokes seem to cross elsewhere.' },
       { title: 'Quadrance', body: 'A length would need a square root, and only half of the numbers have one here. Its square needs none: $Q = (\\Delta x)^2 + (\\Delta y)^2$ mod $p$. The midpoint is $(A + B)/2$, and since 2 can be divided by, it is always a point of the plane, though rarely one that looks to be halfway.' },
       { title: 'Circles', body: 'A circle is every point with the same quadrance from the centre: a pattern of dots with the mirrors of a square. It has $p + 1$ points, or $p - 1$ when $p$ leaves 1 on division by 4. A line still meets it in two points, one or none.' },
@@ -267,5 +269,40 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No order, so no segments, rays, polygons, angles, lengths, areas or arcs. No transformations, constraints or functions, and a point goes from place to place in whole steps. GeoGebra export is not offered.',
     code: 'crates/pnm-core: finite.rs. Every number in it is a whole one, so nothing is rounded.',
+  },
+  {
+    id: 'origami',
+    name: 'Origami',
+    model: 'A flat sheet of paper · lines are made by folding it',
+    tools: 'The tools of the Euclidean plane, less those a fold replaces: lines, perpendiculars, parallels, bisectors, feet, centres, mirror images and other motions; and less constraints, formulas, the grid and the axes. More the seven folds O1 to O7, which leave a crease or keep the paper folded; Mountain / valley, which says how each part of a crease goes; Vertex check, which says whether it can lie flat; Repeat, for a cell of creases over and over; Cut, for scissors through the folded paper; and Where it lands for the mirror image across a crease. Segments, circles, polygons and measurements are the pencil.',
+    summary: 'The paper is an ordinary piece of the Euclidean plane, but lines are not drawn with a ruler: each one is the crease that a fold leaves. Draw the crease and choose the side that folds over, or say what has to meet, and every fold that does it is found. One fold can bring two points onto two lines at once, and that solves equations of the third degree, which ruler and compass cannot.',
+    ideas: [
+      { title: 'Draw a crease', body: 'Take O1 and drag across the paper or tap two places. The ends are caught by corners, points, crossings, midpoints and edges; hold Alt to put them anywhere. Then click the side of the line that is to fold over. Esc drops the line. The paper opens again and keeps the crease; with Keep folded it stays folded, and the next fold goes through its layers.' },
+      { title: 'One crease or all of them', body: 'Choose a crease with Move, and the slider Fold folds the paper along it. To fold several at once, as the examples do, mark them with Mountain / valley, let go of the chosen one with Esc, and move the slider. Repeat fills the sheet with a cell of marked creases.' },
+      { title: 'A fold is a reflection', body: 'Folding along a crease takes every point $P$ to its mirror image $P\'$. So the crease that brings $P$ onto $Q$ is the perpendicular bisector of $PQ$, and the one that brings a line onto another is a bisector of their angle.' },
+      { title: 'Seven axioms, seven tools', body: 'O1: through two points. O2: a point onto a point. O3: a line onto a line. O4: through a point, a line onto itself. O5: through a point, a point onto a line. O6: two points onto two lines. O7: a point onto a line, another line onto itself. There are no others for one fold. Each has its tool under Fold: drag what is to land to where it lands, or tap the one and then the other, and it says how many creases there are.' },
+      { title: 'A point onto a line', body: 'The creases that bring $P$ onto the line $d$ are the tangents of the parabola with focus $P$ and directrix $d$. So O5 asks for the tangents of a parabola through a point: two, one or none.' },
+      { title: 'Why the third degree', body: 'O6 asks for a common tangent of two parabolas, and there can be three of them. With $P_1 = (0, 1)$ onto $y = -1$ and $P_2 = (c - a, b)$ onto $x = -a - c$ their slopes are the roots of $t^3 + at^2 + bt + c = 0$ (Beloch, 1936). So an angle can be cut in three and a cube doubled.' },
+      { title: 'What folding can reach', body: 'From two points, one fold at a time gives every number that comes from the four operations, square roots and the real roots of equations of the third degree. They make up a field, $\\mathbb{O}$, larger than the one of ruler and compass. The degree of such a number over the fractions is always $2^a 3^b$, so a root of an equation of the fifth degree that cannot be taken apart is out of reach, and so is $\\pi$.' },
+      { title: 'Regular polygons', body: 'A polygon of $n$ equal sides can be folded just when $n = 2^a 3^b p_1 \\cdots p_k$, with different primes of the form $2^u 3^v + 1$ (Pierpont, 1895). For ruler and compass it is $2^a$ times different primes of the form $2^u + 1$. So 7, 9, 13, 14, 18 and 19 sides need folding, and 11 is the first that neither can do.' },
+      { title: 'Folded flat round a point', body: 'Where creases meet inside the paper it can only lie flat when every other angle adds up to $180^\\circ$ (Kawasaki) and the mountains and valleys differ by two, $M - V = \\pm 2$ (Maekawa). Mark the creases, check the point, and slide Fold to see it.' },
+      { title: 'The whole sheet is harder', body: 'When every point passes, the sheet may still not fold: faces far apart can get in each other\'s way. No quick way to tell is known, and the question is NP-hard (Bern and Hayes, 1996). So the check is for one point at a time, and the rest is shown by folding it.' },
+      { title: 'Two colours are enough', body: 'The faces of any pattern that folds flat can be painted in two colours so that no two along a crease are alike: each crease turns the paper over, so one colour is the faces that end up with their backs up.' },
+      { title: 'Creases that hide', body: 'Folded paper hides its creases, so that only its edges and faces are seen. The switch Creases in the panel shows or hides them, and is remembered separately for the flat sheet and for folded paper.' },
+      { title: 'Paper has an edge', body: 'A crease is only as long as the paper, and a fold that misses the sheet is not offered. The corners and sides are there to fold from and onto, but they belong to the sheet: another sheet has others.' },
+      { title: 'Who found it', body: 'T. Sundara Row wrote a book of constructions on paper in 1893, and Margherita Beloch solved the equation of the third degree with one fold in 1936. Jacques Justin and Humiaki Huzita wrote down what a fold can do in the 1980s, Koshiro Hatori added the last case in 2001, and Robert Lang showed that there are no more. The way to cut an angle in three is by Hisashi Abe, the one to double a cube by Peter Messer.' },
+    ],
+    table: [
+      ['', 'Ruler, compass', 'Folding'],
+      ['Equations', 'degree 2', 'degree 2 and 3'],
+      ['$\\sqrt2$, golden ratio', 'yes', 'yes'],
+      ['$\\sqrt[3]2$', 'no', 'yes'],
+      ['A third of any angle', 'no', 'yes'],
+      ['Sides, up to 20', '3–6, 8, 10, 12, 15–17, 20', 'also 7, 9, 13, 14, 18, 19'],
+      ['11 sides', 'no', 'no'],
+      ['$\\pi$', 'no', 'no'],
+    ],
+    missing: 'One crease at a time: folds that need two creases at once (the eleven-sided polygon) and curved creases are not there. No solids and no constraints. A sheet has no coordinates: no grid, no axes, and no points, lines or sliders by their formulas.',
+    code: 'crates/pnm-core: origami.rs (the sheet and the folds), aim.rs (a crease that is drawn), fold.rs (the paper on its way over), stack.rs (paper that stays folded, in layers), pattern.rs (mountains, valleys and what holds round a point) and simulate.rs (all of it folded at once).',
   },
 ];
