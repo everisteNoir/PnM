@@ -518,8 +518,11 @@ const contrast = (ink, ground) => {
   const [one, other] = [light([r, g, b].map((v, i) => v * a + ground[i] * (1 - a))), light(ground)];
   return (Math.max(one, other) + .05) / (Math.min(one, other) + .05);
 };
-/** Moves the slider `name` to a part of its way. */
-const slide = async (page, name, part) => page.click(...await page.evaluate(`(() => { const b = document.querySelector('input[type="range"][aria-label="Parameter ${name}"]').getBoundingClientRect(), r = 8; return [b.x + r + (b.width - 2 * r) * ${part}, b.y + b.height / 2]; })()`));
+/** Moves the slider `name` to a part of its way. In a frame it is only there once the mouse has been at the foot. */
+const slide = async (page, name, part) => {
+  if (await page.evaluate(`document.documentElement.hasAttribute('data-embed')`)) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 20, y: await page.evaluate('innerHeight - 12') });
+  await page.click(...await page.evaluate(`(() => { const b = document.querySelector('input[type="range"][aria-label="Parameter ${name}"]').getBoundingClientRect(), r = 8; return [b.x + r + (b.width - 2 * r) * ${part}, b.y + b.height / 2]; })()`));
+};
 /** Where a place of the triangle is on the screen, framed as the app frames it on opening (its middle is the origin). */
 const framed = (page, x, y, frame = 'window') => page.evaluate(`(() => {
   const { width, height: whole } = ${frame}.document.querySelector('canvas[aria-label="Geometry construction canvas"]').getBoundingClientRect();
@@ -4158,16 +4161,99 @@ const TESTS = [
       await page.until(`!!window.eng && !document.querySelector('.canvas-overlay') && !!document.querySelector('.zoom-pill')`, `“${title}” in the frame`);
       expect(await page.evaluate('eng.to_json()') === was, `“${title}” is another figure in the frame`);
       expect(await page.evaluate(`!!document.querySelector('.mode-3d')`) === (view === '3D'), `“${title}” is not in ${view}`);
-      const fold = await page.evaluate(`document.querySelector('.params input[type="range"][aria-label^="Fold"]')?.value`);
+      const fold = await page.evaluate(`document.querySelector('.paper-fold input[type="range"]')?.value`);
       expect(fold === (title === 'Miura-ori' ? '1' : undefined), `the slider Fold of “${title}” is at ${fold}`);
+      expect(await page.evaluate(`!!document.querySelector('.bend-panel')`) === src.includes('controls=1'), `“${title}”: the panel of the geometry does not follow the line`);
       expect(await page.evaluate('stored.join()') === '', `“${title}” used localStorage`);
     }
     // The paper of the last one is opened with the slider in its frame.
-    await page.evaluate(`(() => { const s = document.querySelector('.params input[type="range"]'); s.value = 0; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await page.until(`document.querySelector('.params input.num').value === '0'`, 'the paper to open');
+    await page.evaluate(`(() => { const s = document.querySelector('.paper-fold input'); s.value = 0; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.until(`document.querySelector('.paper-fold .time-name b').textContent === '0.00'`, 'the paper to open');
+    // The panel of the geometry is there if the address asks for it, and for paper unless it says no.
+    const folded = await page.evaluate('location.href');
+    for (const [figure, more, there] of [['triangle.pnm.json', '', false], ['triangle.pnm.json', '&controls=1', true], ['miura', '', true], ['miura', '&controls=0', false]]) {
+      await page.load(figure === 'miura' ? folded.slice(page.origin.length).replace(/&controls=\d/, more) : link(page, figure, `&embed=1${more}`));
+      await page.until(`!!window.eng && !document.querySelector('.canvas-overlay') && !!document.querySelector('.zoom-pill')`, `${figure} with “${more}”`);
+      expect(await page.evaluate(`!!document.querySelector('.bend-panel')`) === there, `${figure} with “${more}”: the panel of the geometry is ${there ? 'missing' : 'there'}`);
+    }
     // A line that has lost its end says so.
     await page.load('/?embed=1#figure=7VZNb9s4EP0rBk8t');
     await page.until(`document.querySelector('.canvas-overlay')?.textContent.includes('is not whole')`, 'a broken line to say so');
+  })],
+  ['shows the bars of a frame only while the pointer is at its foot, and folds paper there', (page) => watched(page, async () => {
+    const paper = await sheet(page);
+    await paper.fold(1, () => paper.drag([4, -4], [-4, 4]));
+    await paper.fold(1, () => paper.drag([-4, 0], [4, 0]));
+    const note = (said) => page.until(`document.querySelector('.fold-note:last-of-type')?.textContent === '${said}'`, `the slider to say “${said}”`);
+    const [first] = (await paper.folds()).map(({ id }) => id);
+    await page.key('v');
+    await page.key('Escape');
+    // The first crease is folded a quarter of the way, with its arrow, and copied like that.
+    await paper.tap(2, 2);
+    await note('The chosen crease');
+    const put = (value) => page.evaluate(`(() => { const s = document.querySelector('.paper-fold input'); s.value = ${value}; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const at = (value) => page.until(`document.querySelector('.paper-fold .time-name b')?.textContent === '${value}'`, `the paper at ${value}`);
+    await put(.25);
+    await at('0.25');
+    await page.press('button[aria-label="Arrows"]');
+    await page.evaluate(`navigator.clipboard.write = async ([item]) => { window.copied = await (await item.getType('text/plain')).text(); }`);
+    await page.press('button[aria-label="Menu"]');
+    await page.press('[role="menuitem"]', 'Copy embed code');
+    await page.until('!!window.copied', 'the line');
+    const src = await page.evaluate(`new DOMParser().parseFromString(window.copied, 'text/html').querySelector('iframe').src`);
+    expect(['fold=0.25', `crease=${first}`, 'arrows=1', 'controls=1'].every((part) => src.includes(part)), `the line says ${src.slice(0, src.indexOf('#'))}`);
+    await page.load(src.slice(page.origin.length));
+    await page.until(`!!window.eng && !document.querySelector('.canvas-overlay') && !!document.querySelector('.paper-fold')`, 'the frame');
+    const mouse = (x, y) => page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }), [wide, high] = await page.evaluate('[innerWidth, innerHeight]');
+    const bars = `['.zoom-pill', '.bend-panel'].map((q) => getComputedStyle(document.querySelector(q)))`;
+    const hidden = () => page.until(`${bars}.every((s) => s.filter === 'opacity(0)' && s.pointerEvents === 'none')`, 'the bars to go'), shown = () => page.until(`${bars}.every((s) => s.filter === 'none' && s.pointerEvents !== 'none')`, 'the bars to come');
+    await mouse(wide / 2, high / 3);
+    await hidden();
+    // They come little by little, and stay while the mouse is on its way to them and at them.
+    await page.evaluate(`(() => { window.seen = new Set(); const look = () => { seen.add(getComputedStyle(document.querySelector('.bend-panel')).filter); requestAnimationFrame(look); }; look(); })()`);
+    await mouse(wide / 2, high - 12);
+    await shown();
+    expect(await page.evaluate('seen.size > 3'), `the panel comes at once: ${await page.evaluate('[...seen].join()')}`);
+    await at('0.25');
+    await note('The chosen crease');
+    const [x, y, w] = await page.evaluate(`(() => { const b = document.querySelector('.paper-fold input').getBoundingClientRect(); return [b.x, b.y + b.height / 2, b.width]; })()`);
+    await mouse(x + w / 4, y);
+    await shown();
+    // Held, the slider goes on wherever the mouse is.
+    const hold = (type, u, v) => page.send('Input.dispatchMouseEvent', { type, x: u, y: v, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    await hold('mousePressed', x + w / 4, y);
+    for (const part of [.3, .5, .7]) await hold('mouseMoved', x + w * part, y - 200 * part);
+    await page.until(`document.querySelector('.paper-fold .time-name b').textContent > .6`, 'the paper to follow the slider');
+    await shown();
+    await hold('mouseReleased', x + w * .7, y - 140);
+    await hidden();
+    // The figure goes into space and back, and the arrow on the page is there again after a reset.
+    await mouse(wide / 2, high - 12);
+    await shown();
+    await page.press('.zoom-pill button[aria-label="Switch to 3D"]');
+    await page.until(`!!document.querySelector('.mode-3d') && !document.querySelector('.passing')`, 'the sheet in space');
+    await mouse(wide / 2, high - 12);
+    await shown();
+    await page.press('.zoom-pill button[aria-label="Reset"]');
+    await page.until(`!document.querySelector('.mode-3d') && !document.querySelector('.passing')`, 'the page');
+    await at('0.25');
+    // A crease that is tapped is the one the slider folds, once the paper is open.
+    await put(0);
+    await at('0.00');
+    await note('The last crease');
+    await mouse(wide / 2, high / 3);
+    await hidden();
+    // The sheet has room for names above it and for the buttons under it.
+    const strip = Math.min(96, high / 8), foot = Math.min(await page.evaluate(`document.querySelector('.zoom-pill').offsetTop - 24`), high - strip), middle = (strip + foot) / 2, unit = (foot - strip) / 8;
+    await page.click(wide / 2 + 2 * unit, middle - 2 * unit);
+    await note('The chosen crease');
+    // A finger at the foot shows them as well, and one elsewhere sends them away.
+    const tap = async (u, v) => { await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: u, y: v }] }); await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
+    await tap(wide / 2, high - 30);
+    await shown();
+    await tap(wide / 2, 60);
+    await hidden();
+    expect(await page.evaluate('stored.join()') === '', 'the frame used localStorage');
   })],
   ['tells on the canvas what is wrong with a link, and keeps the draft', (page) => watched(page, async () => {
     const wrong = [['missing.json', 'error 404'], ['javascript:alert(1)', 'Only https'], ['http://example.com/a.json', 'Only https'], ['broken.json', ''], ['huge.json', 'too large'], ['closed.json', 'CORS']];

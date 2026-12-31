@@ -3,12 +3,12 @@ import type { Theme } from './theme';
 
 /**
  * What the address asks for: a figure to open (`src`, or `#figure=` with all of it packed), the bare page for an iframe
- * (`embed=1`) and how the figure is first shown (`view`, `grid`, `axes`, `theme`, `fold`, `dual`, and `bg` and `scale` in an
- * iframe). Read once, as the page loads. See docs/EMBEDDING.md.
+ * (`embed=1`) and how the figure is first shown (`view`, `grid`, `axes`, `theme`, `fold`, `crease`, `arrows`, `dual`, and `bg`,
+ * `scale` and `controls` in an iframe). Read once, as the page loads. See docs/EMBEDDING.md.
  */
 const query = new URLSearchParams(window.location.search);
 
-/** Shown inside another page: only the figure, its sliders and three buttons; nothing is kept on the device. */
+/** Shown inside another page: only the figure, its sliders and a few buttons; nothing is kept on the device. */
 export const embedded = query.get('embed') === '1';
 /** The address of the figure to open. */
 export const source = query.get('src');
@@ -28,8 +28,12 @@ export const asked = {
   grid: onOff('grid'),
   axes: onOff('axes'),
   theme: look === 'space' || look === 'manim' ? (look as Theme) : null,
-  /** How far paper with creases is folded. */
+  /** How far paper with creases is folded, along which crease if it is one alone, and whether arrows show the way. */
   fold: within('fold', 0, 1) ?? 0,
+  crease: within('crease', 1, 2 ** 32 - 1),
+  arrows: given('arrows') === '1',
+  /** Whether an iframe has the panel of the geometry, with its sliders and switches; without a word paper has it. */
+  controls: embedded ? onOff('controls') : null,
   /** Whether a projective figure has its dual beside it. */
   dual: given('dual') === '1',
   /** The colour of the page around the frame, as `#rrggbb`. The script in index.html paints it before this is there. */
@@ -106,6 +110,6 @@ export function forgetLink(): void {
   const url = new URL(window.location.href);
   if (!url.searchParams.has('src') && packed === null) return;
   url.hash = '';
-  for (const name of ['src', 'view', 'grid', 'axes', 'theme', 'fold', 'dual']) url.searchParams.delete(name);
+  for (const name of ['src', 'view', 'grid', 'axes', 'theme', 'fold', 'crease', 'arrows', 'dual']) url.searchParams.delete(name);
   window.history.replaceState(window.history.state, '', url);
 }

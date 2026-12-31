@@ -1053,7 +1053,7 @@ html[data-ground='light'] .globe-words { color: var(--text); }
 .toolbar-editor-list button:not(:disabled):hover { background: rgba(255, 255, 255, .08); color: var(--text); }
 .toolbar-editor-list button:disabled { opacity: .25; cursor: default; }
 
-/* ---- Embedded in another page (embed=1): the figure, its sliders and three buttons, in a frame of any size. ---- */
+/* ---- Embedded in another page (embed=1): the figure, its sliders and a few buttons, in a frame of any size. ---- */
 html[data-embed], html[data-embed] body, html[data-embed] #app { min-width: 0; min-height: 0; }
 /* The page around the frame scrolls on when the wheel or a finger is over the figure. */
 html[data-embed], html[data-embed] body { overscroll-behavior: auto; }
@@ -1061,8 +1061,23 @@ html[data-embed] .geometry-canvas, html[data-embed] .space3d { touch-action: pan
 /* No toolbar takes room: the sliders stand beside the buttons, or right above them in a narrow frame. */
 html[data-embed] .zoom-pill { left: 10px; bottom: 10px; }
 html[data-embed] .params { right: 10px; bottom: 10px; }
+html[data-embed] .zoom-pill .turn-view { width: auto; padding-inline: 7px; font: 600 12px/1 inherit; }
+html[data-embed] { --bend-bottom: 10px; }
+/* They are seen while the pointer is at the foot of the frame (`reach` in App.svelte) or the keys are at one of them. */
+html[data-embed] :is(.zoom-pill, .bend-panel, .params) { transition: filter .28s var(--ease), bottom .32s var(--ease); }
+html[data-embed] .app-shell:not(.reaching) :is(.zoom-pill, .bend-panel, .params):not(:has(:focus-visible)) { filter: opacity(0); pointer-events: none; }
+/* The panel of the geometry stands at the right too, beside the figure in a wide frame, and the sliders of the figure above it. */
+html[data-embed] .bend-panel { left: auto; right: 10px; translate: none; width: 320px; max-height: calc(100dvh - var(--bend-bottom) - 10px); overflow: hidden auto; }
+html[data-embed] .bend-panel .paper-fold { border-top: 0; }
+html[data-embed] .bending .params { bottom: var(--bend-room); }
+html[data-embed] .bend-panel > * { flex: none; }
 html[data-embed] .globe-words { top: 14px; }
-@media (max-width: 760px) { html[data-embed] .params { left: 10px; bottom: 66px; } }
+@media (max-width: 760px) {
+  html[data-embed] .params { left: 10px; }
+  html[data-embed] .app-shell:not(.bending) .params { bottom: 66px; }
+  html[data-embed] .app-shell { --bend-bottom: 66px; }
+  html[data-embed] .bend-panel { left: 10px; width: auto; }
+}
 /* The page around gives the colour of the ground (bg): the frame has it from edge to edge, and nothing else shows there. */
 html[data-ground] .stage, html[data-ground] .canvas-overlay { background: var(--bg); }
 /* A shadow that ends before the border of the frame, which would cut it off. */

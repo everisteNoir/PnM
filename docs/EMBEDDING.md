@@ -20,7 +20,8 @@ reader's browser unpacks it, and it is not sent anywhere. The page itself may li
 disk. Most figures take less than a thousand letters, a crane of folded paper three thousand.
 
 - The frame shows the figure as you saw it: in 2D or 3D, in the same theme, with or without the grid and the axes, with its dual if that is shown, and
-  the paper folded as far. The view fits itself to the frame, and a figure in 3D is seen from the usual side.
+  the paper folded as far, along the crease you had chosen and with its arrows if they are on. The panel of the geometry comes along if it is open: close it
+  before you copy, and the frame has none. The view fits itself to the frame, and a figure in 3D is seen from the usual side.
 - To change the figure, change it in the app and copy the line again. Save the figure as a file too: that is the one to go on working with.
 - Change `width`, `height` and `title` as you like. A screen reader says the title.
 - Without `embed=1&amp;` the same address opens the whole app with the figure in it, with all the tools. That works in a frame as well, for drawing
@@ -174,12 +175,15 @@ Four figures to try, all from the `examples` folder of the repository:
 | `grid` | `0`, `1` | Hide or show the grid |
 | `axes` | `0`, `1` | Hide or show the axes |
 | `theme` | `space`, `manim` | The look |
+| `controls` | `0`, `1` | With `embed=1` only: leave out or show the panel of the geometry, with its sliders. Left out, paper has it and nothing else |
 | `fold` | `0` to `1` | How far paper with creases is folded at first |
+| `crease` | the number of a crease | The one crease that `fold` folds. Left out, all that are marked, or else the last one. **Copy embed code** writes it |
+| `arrows` | `1` | Show with arrows which way the paper goes |
 | `dual` | `1` | Show the dual of a projective figure beside it |
 | `bg` | six hex digits, `fcfdff` | The colour behind the figure, with `embed=1` only |
 | `scale` | `1` to `3` | How much the page enlarges the frame, as slides do, with `embed=1` only |
 
-`view`, `grid`, `axes`, `theme`, `fold` and `dual` work with `src` and `#figure=`, with or without `embed=1`, and only say how the figure is first shown. Left out, an
+`view`, `grid`, `axes`, `theme`, `fold`, `crease`, `arrows` and `dual` work with `src` and `#figure=`, with or without `embed=1`, and only say how the figure is first shown. Left out, an
 embedded figure has the Space theme with its grid and axes (the Manim theme has neither unless asked), and the whole app
 uses what the reader has set. A figure made only of 3D objects opens in 3D by itself.
 
@@ -191,7 +195,15 @@ yellow on white, and a colour that can be read already stays as it is.
 ## What moves in an embedded figure
 
 The reader can drag the free points and move the sliders, and everything built on them follows. A point can be taken by its name as
-well. Paper with creases that are marked as mountains or valleys, or that is kept folded, has the slider **Fold**, and a figure in 3D can be turned. These tools are made for lessons, and work in a frame as they do in the app.
+well. A figure in 3D can be turned. What else a geometry has to show is moved with the sliders in its panel (`controls=1`):
+
+- **Paper:** the slider **Fold** folds all creases that are marked, or else one. A tap on another crease chooses that one. **Creases**, **Arrows** and **Two
+  colours** can be turned on and off.
+- **The planes of the table of nine:** the curvature *K* and **Time** bend one plane into the next, with the figure in it.
+- **The others:** the unit circle of a norm and the domain of Hilbert's metric can be shaped by hand, the potter's wheel turned and a solid folded from
+  its net. The geometry itself stays the one you chose.
+
+These tools are made for lessons, and work in a frame as they do in the app.
 
 **Values in a text.** Take the **Text** tool, click where the words begin and write them in Properties. What stands between braces is worked out
 from the figure and changes as it is dragged:
@@ -247,9 +259,13 @@ With the keyboard, Tab goes through the points that can be dragged and the arrow
 Shift by 1; Escape lets go of it. A screen reader is told its name and place. No other key does anything in the frame, and while no point
 is selected the arrows scroll your page.
 
-Besides dragging points and moving sliders, the reader can zoom, and press **Reset** to go back to the figure as it was opened. The
-toolbar, the menus, the panels, the keyboard shortcuts and dropping files are off, and so are the stars behind the figure.
+Besides dragging points and moving sliders, the reader can zoom, and press **Reset** to go back to the figure as it was opened. Where the panel of the
+geometry is there, a button beside Reset changes between 2D and 3D. The toolbar, the menus, the keyboard shortcuts and dropping files are off, and
+so are the stars behind the figure.
 
+- **The bars hide themselves.** At first only the figure is seen. The buttons, the sliders and the panel fade in when the mouse comes to the foot of
+  the frame, stay as long as it is at them or holds a slider, and fade away when it leaves. On a touch screen a tap at the foot
+  shows them, and one elsewhere on the figure sends them away. With the keyboard they are there while one of them has the focus.
 - **Scrolling.** The mouse wheel scrolls the page around the frame. It zooms the figure while Ctrl or Cmd is held.
   On a touch screen a finger moved up or down scrolls the page, unless it started on a point; two fingers zoom and move
   the figure.

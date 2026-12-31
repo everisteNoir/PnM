@@ -52,8 +52,11 @@ All notable changes to PnM are documented here.
   whichever way round they are chosen. The geometry **Polyhedra** has the surfaces of nine solids now instead of three.
 - **A figure of any geometry on a web page or a slide, with one line of HTML.** **Copy embed code** in the menu copies an `<iframe>` whose address holds
   the whole figure, so no file has to lie on a server. It opens as it was seen: in 2D or 3D, in the same theme, with or without grid and
-  axes. Paper with creases has its slider **Fold** in the frame. `scale` keeps the lines sharp on slides that are enlarged to the screen, and `fold`
+  axes. `scale` keeps the lines sharp on slides that are enlarged to the screen, and `fold`
   says how far paper is folded. `docs/EMBEDDING.md` has a part on Slidev.
+- **The sliders of a geometry in a frame.** Paper has its slider **Fold** there, and a tap on a crease chooses the one it folds; with `controls=1`, which
+  **Copy embed code** writes while the panel is open, the other geometries have theirs too: *K* and Time, the norm, the surfaces, the solids. A button
+  changes between 2D and 3D. `crease` names the one crease that `fold` folds, and `arrows=1` shows the way it goes.
 - **From the plane into space and back without a break.** It takes about a second and a half. First the plane is seen from straight above: its axes
   and its grid become those of space, the negative halves of the axes going back into the origin, and one picture takes over from the other in its
   place. Then the view tilts, the z-axis grows out of the origin, and what is curved rises: the torus and the Möbius strip are rolled up from their
@@ -251,6 +254,8 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **An embedded figure hides its buttons and sliders** until the mouse comes to the foot of the frame, or a finger taps there. They fade in, stay while
+  they are used, and fade away. This goes for the frames that are on web pages already.
 - **The geometry button is always there,** in 3D and in the curved planes too, and so is the list of all geometries behind it. From space the
   figure is laid flat first and then takes on the geometry that is chosen.
 - **Pyramids and prisms are easier to make.** The base ends when its first corner is chosen again; then choose the apex, or click beside it, and it is
