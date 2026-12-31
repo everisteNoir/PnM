@@ -2647,7 +2647,10 @@ const TESTS = [
     // Only a fold that lands on a line has such a curve.
     expect(await page.evaluate(`!document.querySelector('button[aria-label="Show why"]')`), 'there is a switch with nothing to show');
     await paper.by(5);
+    // The switch slides in with the tool: pressed on its way, it would not be hit.
+    await still(page);
     await page.press('button[aria-label="Show why"]');
+    await page.until(`document.querySelector('button[aria-label="Show why"]').getAttribute('aria-checked') === 'true'`, 'the switch to be on');
     await still(page);
     await drag([0, -2], [1, -4]);
     await drawn(parabola, 'the parabola of a point that is brought onto a side');
@@ -3483,7 +3486,7 @@ const TESTS = [
     await page.key('v');
     await page.press('button[aria-label="Switch to 3D"]');
     const before = (await page.objects())[2].kind.data.position;
-    await sleep(1200);
+    await still3d(page);
     // The third point in its copy to the left of the middle.
     await page.drag([593, 333], [575, 350]);
     await page.until(`(() => { const p = JSON.parse(localStorage.getItem('pnm-autosave')).objects[2].kind.data.position; return Math.hypot(p.x - ${before.x}, p.y - ${before.y}) > .015; })()`, 'the point to follow its copy');
@@ -6287,6 +6290,17 @@ const TESTS = [
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 404 });
     await page.until(`window.rings.size === ${dots.length}`, `${dots.length} rings on the torus`);
   })],
+  ['shows the globe at its full size when it is opened while the tiles of its copies fade', async (page) => {
+    await openDraft(page, { family: 'spherical', model: 'sphere', symmetry: { p: 5, q: 3 } }, [spot(1, .03, .008), spot(2, .14, .024), spot(3, .18, .068), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } }]);
+    await still(page);
+    // On the flat globe some copies lie far out; the size of the scene is not to be taken from there.
+    await page.evaluate(`for (const name of ['Tiles', 'Switch to 3D']) document.querySelector('button[aria-label="' + name + '"]').click()`);
+    await page.until(`!!document.querySelector('.app-shell.passing')`, 'the view to change');
+    await page.until(`!document.querySelector('.app-shell.passing')`, 'the globe');
+    await still3d(page);
+    const wide = await page.evaluate(`(() => { const c = ${drawn('.space3d')}, { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let from = c.width, to = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 110) { const x = (i / 4) % c.width; from = Math.min(from, x); to = Math.max(to, x); } return (to - from) * c.clientWidth / c.width; })()`);
+    expect(wide > 350 && wide < 600, `the globe is ${Math.round(wide)} px wide`);
+  }],
 ];
 
 async function main() {

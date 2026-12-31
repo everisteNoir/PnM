@@ -523,7 +523,8 @@ export class Viewer3D {
     this.known = live;
     if (live.size) this.spin = false; // never orbit by itself while someone is building
     if (this.held !== null) this.extent = this.held;
-    else if (still) { /* as it was */ }
+    // On the way between the plane and space things are where they are for a moment only: a figure on the flat globe reaches far out.
+    else if (still || this.table.time !== this.table.to) { /* as it was */ }
     else if (this.snug || (this.sheet && veil)) this.extent = Math.max(far, this.minExtent);
     else if (this.extent < far * 0.99 || this.extent > far * 2.5 || !animate) this.extent = Math.max(far, this.minExtent);
     // A scene of another size is reached step by step; one that is folded, held or opened has its size at once.

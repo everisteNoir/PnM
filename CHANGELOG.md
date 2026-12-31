@@ -340,6 +340,8 @@ All notable changes to PnM are documented here.
 ### Fixed
 
 - The row **Examples** of the menu had a switch beside its number, which switched nothing.
+- The globe opened in 3D while the copies of a figure were still spreading, or their tiles fading, came out tiny in the middle of the
+  screen. It now has its full size at once.
 - In 3D the buttons **Done** and **Cancel** of a tool stand above the panel at the bottom instead of over it.
 - A folder in the list of geometries that is opened near the end of the list is brought into sight; its rows used to open below the edge, so that nothing
   seemed to happen.
