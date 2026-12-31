@@ -324,15 +324,15 @@ const amid = (page, x, y, size = null) => page.evaluate(`(() => {
 })()`);
 /** The creases that are folds. */
 const creases = (page) => page.evaluate(`eng.snapshot().objects.filter((o) => o.kind.type === 'fold').map((o) => ({ id: o.id, how: o.kind.data.conditions.map((c) => c.type).join(' '), crease: [...eng.crease(o.id)] }))`);
-/** Opens an example of folding from the menu. */
-const example = async (page, title, view) => {
+/** Opens an example from the menu, one of folding unless told otherwise. */
+const example = async (page, title, view, paper = true) => {
   await start(page);
   await page.press('button[aria-label="Menu"]');
   await page.press('[role="menuitem"]', 'Examples');
   await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
   await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)})).scrollIntoView({ block: 'center' })`);
   await page.press('[role="menuitem"]', title);
-  await page.until(`!!document.querySelector('.papers') && !!document.querySelector('button[aria-label="Switch to ${view === '2D' ? '3D' : '2D'}"]')`, `${title} in ${view}`);
+  await page.until(`!!document.querySelector('.papers') === ${paper} && !!document.querySelector('button[aria-label="Switch to ${view === '2D' ? '3D' : '2D'}"]')`, `${title} in ${view}`);
 };
 /** A square sheet of paper with corners at ±4, and what the hand does on it: `Draw crease` or `Bring together`. `at` is where a place of it
  * is on the screen. */
@@ -2884,8 +2884,8 @@ const TESTS = [
     await page.key('f');
     await fold(1, () => paper.drag([-4, -4], [-4, 0]));
     await page.key('n');
-    for (const height of [0, -2]) await tap(2, height);
-    await still(page);
+    // The sheet moves up a little as the slider comes into the panel.
+    for (const height of [0, -2]) { await tap(2, height); await still(page); }
     await page.key('w');
     for (const place of [[-4, -4], [4, -4], [-4, 0]]) await tap(...place);
     // Creases at the heights -2, 0 and 2, and those on the edge of the paper fold nothing.
@@ -3802,6 +3802,39 @@ const TESTS = [
       expect(await page.evaluate(`(() => { const saved = JSON.parse(eng.to_json()), list = saved.objects; return ${changed}; })()`), `the ${what} is lost after a reload`);
     }
   })],
+  ['copies one line of HTML that shows the figure on another page, in any geometry', (page) => watched(page, async () => {
+    // How each opens in the app, and the view it is copied in.
+    const figures = [
+      ['Light at a wormhole', '2D', '2D'], ['The spider and the fly', '2D', '3D'], ['Three heights among 121 points', '2D', '2D'], ['Points and lines change places', '2D', '2D'],
+      ['Four corners, all of them right', '3D', '3D'], ['Miura-ori', '3D', '3D'],
+    ];
+    for (const [title, opens, view] of figures) {
+      await example(page, title, opens, title === 'Miura-ori');
+      if (view !== opens) await page.press(`button[aria-label="Switch to ${view}"]`);
+      if (title === 'Miura-ori') { await page.press('.paper-fold button', 'folded'); await page.until(`document.querySelector('.paper-fold .time-name b').textContent === '1.00'`, 'the paper to fold'); }
+      await page.evaluate(`navigator.clipboard.write = async ([item]) => { window.copied = await (await item.getType('text/plain')).text(); }`);
+      const was = await page.evaluate('eng.to_json()');
+      await page.press('button[aria-label="Menu"]');
+      await page.press('[role="menuitem"]', 'Copy embed code');
+      await page.until('!!window.copied', `the line for “${title}”`);
+      // The page of the slide: it has nothing but that line.
+      const src = await page.evaluate(`new DOMParser().parseFromString(window.copied, 'text/html').querySelector('body > iframe:only-child').src`);
+      expect(src.startsWith(`${page.origin}/?embed=1&`) && src.length < 4000, `“${title}”: ${src.length} letters, ${src.slice(0, 80)}`);
+      await page.load(src.slice(page.origin.length));
+      await page.until(`!!window.eng && !document.querySelector('.canvas-overlay') && !!document.querySelector('.zoom-pill')`, `“${title}” in the frame`);
+      expect(await page.evaluate('eng.to_json()') === was, `“${title}” is another figure in the frame`);
+      expect(await page.evaluate(`!!document.querySelector('.mode-3d')`) === (view === '3D'), `“${title}” is not in ${view}`);
+      const fold = await page.evaluate(`document.querySelector('.params input[type="range"][aria-label^="Fold"]')?.value`);
+      expect(fold === (title === 'Miura-ori' ? '1' : undefined), `the slider Fold of “${title}” is at ${fold}`);
+      expect(await page.evaluate('stored.join()') === '', `“${title}” used localStorage`);
+    }
+    // The paper of the last one is opened with the slider in its frame.
+    await page.evaluate(`(() => { const s = document.querySelector('.params input[type="range"]'); s.value = 0; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.until(`document.querySelector('.params input.num').value === '0'`, 'the paper to open');
+    // A line that has lost its end says so.
+    await page.load('/?embed=1#figure=7VZNb9s4EP0rBk8t');
+    await page.until(`document.querySelector('.canvas-overlay')?.textContent.includes('is not whole')`, 'a broken line to say so');
+  })],
   ['tells on the canvas what is wrong with a link, and keeps the draft', (page) => watched(page, async () => {
     const wrong = [['missing.json', 'error 404'], ['javascript:alert(1)', 'Only https'], ['http://example.com/a.json', 'Only https'], ['broken.json', ''], ['huge.json', 'too large'], ['closed.json', 'CORS']];
     for (const embed of ['&embed=1', '']) for (const [figure, words] of wrong) {
@@ -4676,7 +4709,7 @@ const TESTS = [
     await page.press('button[aria-label="Switch to 3D"]');
     await page.until(`!!document.querySelector('.dock-button[aria-label="Cube"]')`, 'the solids of space');
     /** The families of the toolbar, each with the names of its tools. */
-    const families = async () => (await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the toolbar to come to rest'), page.evaluate(`(async () => {
+    const families = async () => (await page.until(`!document.querySelector('.app-shell.passing') && document.getAnimations().every((a) => a.playState !== 'running')`, 'the toolbar to come to rest'), page.evaluate(`(async () => {
       const found = {};
       for (const group of document.querySelectorAll('.tool-group')) {
         const button = group.querySelector('.dock-button');

@@ -37,6 +37,10 @@ All notable changes to PnM are documented here.
   span; move a point and its faces follow. A solid with flat faces that is selected has a slider **Unfold**, which turns its faces about their edges until they lie
   flat, none on another, and back; the right-click menu does it too. A cube or one of these solids stands on the plane of its points,
   whichever way round they are chosen. The geometry **Polyhedra** has the surfaces of nine solids now instead of three.
+- **A figure of any geometry on a web page or a slide, with one line of HTML.** **Copy embed code** in the menu copies an `<iframe>` whose address holds
+  the whole figure, so no file has to lie on a server. It opens as it was seen: in 2D or 3D, in the same theme, with or without grid and
+  axes. Paper with creases has its slider **Fold** in the frame. `scale` keeps the lines sharp on slides that are enlarged to the screen, and `fold`
+  says how far paper is folded. `docs/EMBEDDING.md` has a part on Slidev.
 - **From the plane into space and back without a break.** It takes about a second and a half. First the plane is seen from straight above: its axes
   and its grid become those of space, the negative halves of the axes going back into the origin, and one picture takes over from the other in its
   place. Then the view tilts, the z-axis grows out of the origin, and what is curved rises: the torus and the Möbius strip are rolled up from their

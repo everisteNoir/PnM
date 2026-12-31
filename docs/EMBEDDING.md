@@ -1,7 +1,57 @@
-# Putting figures on a web page
+# Putting figures on a web page or a slide
 
-PnM can open a figure from its web address, either in the whole app or as a bare, live picture inside another page. There
-is nothing to install and no key to ask for: a page needs a figure file on a server and an `<iframe>`.
+PnM can put a live figure on any page that takes HTML: a web site, or slides made with Slidev, reveal.js and the like. There is
+nothing to install and no key to ask for. Every geometry can be embedded, in 2D and in 3D.
+
+## With one line
+
+1. Draw the figure in [the app](https://everistenoir.github.io/PnM/), or open one of its **Examples**.
+2. Choose **Copy embed code** in the menu.
+3. Paste it into the HTML of the page.
+
+This is a whole line, a triangle with three right angles at the corner of a box, to paste and try:
+
+```html
+<iframe src="https://everistenoir.github.io/PnM/?embed=1&amp;view=3d&amp;theme=space#figure=xZVLbtswEIb3PsVg1oKhR_zSMbotAmMsTWy2EumS49Sq4TvlDDlZIdl6OBLiOHAbLSTyp4b8fg7BOYwA0CUbzmn5zNYpozGG0CtlzXtZqhRjCPxKyFkoJSGM4XCsFLP6wYk4jOH7CADgUL0B8BTm1d2fSpdCPQyAUmwZY8CtUVrQawfqBRoFyp-ckhNaVwfAfbnM2Pcu1QJj8MeTjngcvW2dvkdvgDv8P9zRvbmjr9zv8PPcDx_gdrzO-Tq5E7LSPXqVytWs4S1Mk_szhQNM0S1M0_szRQNMwS1Msw8wkV5nfI2Iejv0zFZ430vmqoettGaLMYjdcZ-9AXRSZHxJ6H7tyPJl6Dtm5_c0Gw2bDXtmg68xu7in2WDYbNQzG_57syOAx6p6ico5U5r75YuS8_WHqaXfjUEUsmvu1LvyeWiJJ21zem49NrHpzlI56zIv48Op39yimNC2Xu-b2ekUCBJjNVswTyAbhpXZe2A0yMYyl6ISB06l7HAwgS2_0qlKSPh9D7MWfN42F1c8BJNhD-HMf32JIZj7ry9AOq0sLMqObEiALEOunFN6DSTV4MktvsnPmk3OYosms_hEucqKUx3Lig2nlrKzM8xNyll3yOil5vom7Kidg1IfbVyZfbtDTv3hyxR3K95F2Q7Hfr1JDfxxdPwL" title="A triangle with three right angles" width="100%" height="420" style="border: 0"></iframe>
+```
+
+What stands after `#figure=` is the figure itself, packed. So there is no file to put on a server, and nothing to set up there. The
+reader's browser unpacks it, and it is not sent anywhere. The page itself may lie on a server or be opened as a file from the
+disk. Most figures take less than a thousand letters, a crane of folded paper three thousand.
+
+- The frame shows the figure as you saw it: in 2D or 3D, in the same theme, with or without the grid and the axes, with its dual if that is shown, and
+  the paper folded as far. The view fits itself to the frame, and a figure in 3D is seen from the usual side.
+- To change the figure, change it in the app and copy the line again. Save the figure as a file too: that is the one to go on working with.
+- Change `width`, `height` and `title` as you like. A screen reader says the title.
+- Without `embed=1&amp;` the same address opens the whole app with the figure in it, with all the tools. That works in a frame as well, for drawing
+  in the middle of a talk, and as a link.
+
+## In slides
+
+Paste the same line into a slide. In [Slidev](https://sli.dev) it goes straight into `slides.md`, as HTML does there, and it is still there in the pages
+that `slidev build` writes:
+
+```md
+---
+
+# The angle cut in three
+
+<iframe src="https://everistenoir.github.io/PnM/?embed=1&amp;scale=2&amp;theme=space#figure=…"
+        title="An angle cut in three" width="100%" height="400" style="border: 0"></iframe>
+```
+
+- **Add `scale=2&amp;`** after `embed=1&amp;`. Slides are laid out small and enlarged to fill the screen, and a picture that is enlarged is blurred. `scale`
+  says by how much, from 1 to 3, and the figure is drawn that much finer. Letters and points keep the size they have on the slide.
+- **The colour of the slide:** `bg=ffffff&amp;`, or whatever it is, puts the figure on it instead of on black.
+- **The keys.** After a click into the figure the keys belong to it. Click the slide beside it, and the arrows turn the slides again.
+- **The network.** The page loads PnM from `everistenoir.github.io`, so the slides need the internet while they are shown. To do without, put PnM among the
+  files of the slides: build it (`npm run build` in `apps/web`), copy the folder `dist` to `public/pnm`, and let the line begin with
+  `src="/pnm/index.html?embed=1`. The slides then have to be served, by `slidev` or another server: from a file on the disk the browser does not load
+  PnM's engine.
+
+## From a file on a server
+
+A page with many figures, or with figures that change, can name files instead.
 
 | Address | What it shows |
 | --- | --- |
@@ -9,8 +59,6 @@ is nothing to install and no key to ask for: a page needs a figure file on a ser
 | `https://everistenoir.github.io/PnM/?src=<figure>` | The whole app with that figure open |
 
 `<figure>` is the full address of a `.pnm.json` or `.ggb` file, passed through `encodeURIComponent`.
-
-## In three steps
 
 ### 1. Make the figure and save it
 
@@ -120,14 +168,18 @@ Four figures to try, all from the `examples` folder of the repository:
 | Parameter | Values | Meaning |
 | --- | --- | --- |
 | `src` | an address | The figure to open |
+| `#figure=` | what **Copy embed code** writes | The figure itself. It comes last, after all the others |
 | `embed` | `1` | Show only the figure |
 | `view` | `3d` | Open in the 3D view, also when the figure has texts or other objects of the plane. A geometry without a 3D view stays in 2D |
 | `grid` | `0`, `1` | Hide or show the grid |
 | `axes` | `0`, `1` | Hide or show the axes |
 | `theme` | `space`, `manim` | The look |
+| `fold` | `0` to `1` | How far paper with creases is folded at first |
+| `dual` | `1` | Show the dual of a projective figure beside it |
 | `bg` | six hex digits, `fcfdff` | The colour behind the figure, with `embed=1` only |
+| `scale` | `1` to `3` | How much the page enlarges the frame, as slides do, with `embed=1` only |
 
-`view`, `grid`, `axes` and `theme` work with `src`, with or without `embed=1`, and only say how the figure is first shown. Left out, an
+`view`, `grid`, `axes`, `theme`, `fold` and `dual` work with `src` and `#figure=`, with or without `embed=1`, and only say how the figure is first shown. Left out, an
 embedded figure has the Space theme with its grid and axes (the Manim theme has neither unless asked), and the whole app
 uses what the reader has set. A figure made only of 3D objects opens in 3D by itself.
 
@@ -139,7 +191,7 @@ yellow on white, and a colour that can be read already stays as it is.
 ## What moves in an embedded figure
 
 The reader can drag the free points and move the sliders, and everything built on them follows. A point can be taken by its name as
-well. These tools are made for lessons, and work in a frame as they do in the app.
+well. Paper with creases has the slider **Fold**, and a figure in 3D can be turned. These tools are made for lessons, and work in a frame as they do in the app.
 
 **Values in a text.** Take the **Text** tool, click where the words begin and write them in Properties. What stands between braces is worked out
 from the figure and changes as it is dragged:
@@ -223,5 +275,6 @@ The reason is shown in its place.
 | cannot be reached, or does not let other sites read this file (CORS) | Open the address of the file by itself. If that works, the server does not send the header of step 2 |
 | answered with error 404 | The address is wrong, or the file is not there |
 | Only https addresses can be opened | Serve the file over `https` |
+| The figure in this link is not whole | A part of the address was lost. Copy the line again, and paste all of it |
 | Its address is not a full web address | Give the whole address, `https://…`, not a path such as `/figures/a.pnm.json` |
 | The file is too large | Keep the file under 16 MiB |

@@ -8,6 +8,7 @@ import { belowColor, curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TON
 import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { EDGE } from './edgeFade';
+import { pixelRatio } from './embed';
 import { glow, lowQuality } from './quality';
 import { CHOOSING, wholeCurve, type Lattice, type LatticeCurve, type LatticeFigure } from './lattice';
 import { isManim, smooth } from './theme';
@@ -950,7 +951,7 @@ export function drawConstruction(
   const width = shrunk ? canvas.clientWidth : rect.width, height = shrunk ? canvas.clientHeight : rect.height;
   if (width < 1 || height < 1) return;
 
-  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+  const dpr = Math.max(1, Math.min(pixelRatio(), 2));
   const pixelWidth = Math.round(width * dpr);
   const pixelHeight = Math.round(height * dpr);
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {

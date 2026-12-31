@@ -55,21 +55,23 @@ Local autosave is convenience storage, not a backup service. It belongs to the b
 - A keyboard-shortcut list (`?`) and a search box in the Objects tab.
 - Colours by kind of object, after celestial bodies (a pinned point is a red giant, a circle Saturn, a conic a violet nebula); your own colour always wins.
 - Local autosave and restoration without accounts or a server; open `.pnm.json`, `.ggb` and `.fold` by file picker or drag-and-drop.
-- **Links and embedding:** open a figure from its web address (`?src=`), or show only the figure on another page.
+- **Links and embedding:** **Copy embed code** in the menu gives one line of HTML that shows the figure, in any geometry, on a web page or a slide; or open a figure from its web address (`?src=`).
 - Initial Tauri 2 desktop shell using the same web/WASM frontend.
 - GitHub Actions workflows for checks and GitHub Pages deployment.
 
-## Figures on your own web page
+## Figures on your own web page and slides
 
-Save a figure from the menu, put the file on a server that lets other sites read it, and frame it:
+Draw a figure in any geometry, choose **Copy embed code** in the menu, and paste the line into the page or the slide (Slidev, reveal.js and
+whatever else takes HTML):
 
 ```html
-<iframe src="https://everistenoir.github.io/PnM/?embed=1&amp;src=https%3A%2F%2Fexample.org%2Ffigure.pnm.json"
-        title="A figure" width="100%" height="420" style="border: 0" loading="lazy"></iframe>
+<iframe src="https://everistenoir.github.io/PnM/?embed=1&amp;theme=space#figure=…"
+        title="A figure made with PnM" width="100%" height="420" style="border: 0"></iframe>
 ```
 
-The reader drags the points and the sliders; nothing is installed and nothing is kept on the device. The whole way, with the
-server's settings, the parameters and a script for many figures, is in [docs/EMBEDDING.md](docs/EMBEDDING.md).
+The line holds the whole figure, so there is no file to put anywhere. The reader drags the points and the sliders; nothing is installed and
+nothing is kept on the device. Slides, figures kept as files on a server, the parameters and a script for many figures are in
+[docs/EMBEDDING.md](docs/EMBEDDING.md).
 
 ## Deliberately not included yet
 

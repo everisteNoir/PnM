@@ -11,7 +11,7 @@ import { CurveLayer } from './glLayer';
 import { hiddenInTriangle, pieces, type Cover } from './hiddenLines';
 import { glow, glowMoving, lowQuality, noteFrame, onLag } from './quality';
 import { runsOf, type CopyGroup, type SpaceCopies } from './spaceCopies';
-import { embedded, scrollsPage } from './embed';
+import { embedded, pixelRatio, scrollsPage } from './embed';
 import { isManim, smooth as manimSmooth } from './theme';
 
 /** An orbit viewer for the 3D objects of a document (Canvas 2D, no extra dependencies). */
@@ -2217,7 +2217,7 @@ export class Viewer3D {
     this.frame = 0;
     noteFrame(now);
     const { width, height } = this.size();
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const dpr = Math.min(1.5, pixelRatio());
     if (this.canvas.width !== Math.round(width * dpr) || this.canvas.height !== Math.round(height * dpr)) {
       this.canvas.width = Math.round(width * dpr);
       this.canvas.height = Math.round(height * dpr);

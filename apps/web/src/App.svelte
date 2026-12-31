@@ -43,7 +43,7 @@
   import { ARROWS, KeyMoves, KeyRing, type Held } from './lib/keyMoves';
   import { noteFrame, glowMoving, onLag } from './lib/quality';
   import { formulasReady, onFormulas, setFormulaTexts, setPlainReader } from './lib/formula';
-  import { asked, embedded, fetchFigure, forgetLink, linked, scrollsPage, source } from './lib/embed';
+  import { asked, embedCode, embedded, forgetLink, linked, linkedFigure, scrollsPage } from './lib/embed';
   import { theme, setTheme, onTheme, isManim, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
   import { NAME_REACH, isInequality, isNamedCurve, isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type KeptPaper, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
@@ -2364,14 +2364,15 @@
   $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron ?? snapshot.geometry?.paper);
   $: if (extent) followPanel();
   /** How far down the tools at the top reach. */
-  const dockFoot = () => { const tools = document.querySelector<HTMLElement>('.dock'); return tools && tools.offsetTop < window.innerHeight / 2 ? tools.offsetTop + tools.offsetHeight : 72; };
+  const dockFoot = () => { const tools = document.querySelector<HTMLElement>('.dock'); return tools && tools.offsetTop < window.innerHeight / 2 ? tools.offsetTop + tools.offsetHeight : embedded ? 16 : 72; };
   /** The part of the canvas that the tools and the panel leave free, from the left edge to `right`. */
   function clearing(): { top: number; bottom: number; right: number } {
     const panel = bendShown ? document.getElementById('bend-panel') : null, { clientWidth: width, clientHeight: height } = canvas;
     return low ? { top: dockFoot() + 20, bottom: height - 36, right: panel?.offsetLeft ?? width } : { top: dockFoot(), bottom: panel?.offsetTop ?? height - 125, right: width };
   }
   /** How much of the 3D view the panel covers. */
-  $: panelFoot = mode === '3d' ? (low ? 44 : bendReach) : 0;
+  // In a frame the paper stands clear of its slider, once that is there.
+  $: panelFoot = mode === '3d' ? (low ? 44 : embedded && marked && paramsHeight ? takenBelow() : bendReach) : 0;
   /** How far up from the bottom the panel reaches, or in a low window how far in from the right. */
   $: bendReach = bendShown && bendHeight && !low ? window.innerHeight - (document.getElementById('bend-panel')?.offsetTop ?? window.innerHeight) : 0;
   $: bendSide = bendShown && bendHeight && low ? window.innerWidth - (document.getElementById('bend-panel')?.offsetLeft ?? window.innerWidth) : 0;
@@ -5065,6 +5066,23 @@
     }
   }
 
+  /** Copies what shows this figure on another page, as it is seen now: it holds the figure itself. */
+  async function copyEmbed(): Promise<void> {
+    if (!engine) return;
+    const globe = modelGrid || (onGlobe && !hyper && !traits.sheet), fold = paperGoal?.to ?? paperShare, bit = (on: boolean) => (on ? '1' : '0');
+    const code = embedCode(documentJson(), {
+      ...(mode === '3d' ? { view: '3d' } : {}), ...(canGrid ? { grid: bit(globe ? globeGrid : showGrid) } : {}), ...(canAxes ? { axes: bit(globe ? globeAxes : showAxes) } : {}),
+      ...(fold ? { fold: fold.toFixed(2) } : {}), ...(proj && showDual ? { dual: '1' } : {}), theme: look,
+    });
+    try {
+      // Safari only lets a page copy at once: it is given what is still being packed.
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': code.then((text) => new Blob([text], { type: 'text/plain' })) })]);
+      status = `Copied (${Math.ceil((await code).length / 1024)} kB) · paste it into a web page or a slide: the whole figure is in it`;
+    } catch (error) {
+      status = `Could not copy: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
   let exportPreset: PresetId = 'paper';
 
   function cyclePreset(): void {
@@ -5161,8 +5179,7 @@
   async function openLinked(): Promise<void> {
     if (!engine) return;
     try {
-      if (!source) throw new Error('The link names no figure (src)');
-      ({ report: importReport, filename, status } = await readFile(engine, await fetchFigure(source)));
+      ({ report: importReport, filename, status } = await readFile(engine, await linkedFigure()));
       showLinked();
     } catch (error) {
       status = openError = error instanceof Error ? error.message : String(error);
@@ -5177,6 +5194,8 @@
 
   function showLinked(): void {
     finishOpen();
+    putShare(asked.fold);
+    if (asked.dual) engine!.set_dual((showDual = true));
     if (asked.space) setMode('3d');
   }
 
@@ -5477,6 +5496,7 @@
       action('new', 'New construction', newProject),
       action('open', 'Open a file…', openProject),
       action('save', 'Save', saveProject, 'Ctrl S'),
+      action('embed', 'Copy embed code', () => void copyEmbed()),
       action('undo', 'Undo', undo, 'Ctrl Z'),
       action('redo', 'Redo', redo, 'Ctrl Y'),
       ...(flat ? [
@@ -5587,6 +5607,7 @@
             <button role="menuitem" onclick={() => { menuOpen = false; newProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>New</button>
             <button role="menuitem" onclick={() => { menuOpen = false; openProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.open}</svg>Open… <small>.json · .ggb · .fold</small></button>
             <button role="menuitem" onclick={() => { menuOpen = false; saveProject(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.save}</svg>Save<kbd>Ctrl S</kbd></button>
+            <button role="menuitem" onclick={() => { menuOpen = false; void copyEmbed(); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.embed}</svg>Copy embed code <small>web · slides</small></button>
             <button role="menuitem" onclick={() => { menuOpen = false; exportAs('svg'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export SVG</button>
             <button role="menuitem" onclick={() => { menuOpen = false; exportAs('pdf'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export PDF</button>
             <button role="menuitem" onclick={() => { menuOpen = false; exportAs('tikz'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export TikZ</button>
@@ -5692,8 +5713,15 @@
     </div>
   {/if}
 
-  {#if parameters.length}
+  {#if parameters.length || (embedded && marked)}
     <aside use:scrolls class="params glass" aria-label="Parameters" bind:offsetHeight={paramsHeight} style:--fd-up={tool === 'function' ? `${functionDockHeight + 14}px` : null} transition:glide>
+      {#if embedded && marked}
+        <div class="slider">
+          <b>Fold</b>
+          <Slider min={0} max={1} step={0.005} value={paperShare} label="Fold: from the flat sheet (0) to everything that is marked folded all the way (1)" put={foldPaper} />
+          <input class="num" type="number" min="0" max="1" step="0.05" aria-label="Fold" value={+paperShare.toFixed(2)} onchange={(e) => foldPaper(Math.max(0, Math.min(1, Number(e.currentTarget.value))), 280)} />
+        </div>
+      {/if}
       {#each parameters as parameter (parameter.name)}
         <div class="slider" class:removable={!embedded} transition:glide={{ y: 0, duration: 180 }}>
           <b>{parameter.name}</b>
