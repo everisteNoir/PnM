@@ -5871,7 +5871,7 @@ const TESTS = [
       if (id === 'hilbert' || id === 'projective') await page.until(`!!document.querySelector('.bend-panel') && document.querySelector('.bend-head strong').textContent.includes('${name}')`, `the panel of ${name}`);
       else await page.until(`((g) => g.${test})(${geometry})`, name);
       await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
-      if (id !== 'lp' && id !== 'hexagonal' && id !== 'hilbert') await page.until(`document.querySelector('.plane-pick:not(.paper-pick)').textContent.includes('${name}')`, `the button to say ${name}`);
+      if (id !== 'lp' && id !== 'hexagonal' && id !== 'hilbert') await page.until(`document.querySelector('.plane-wrap .plane-pick').textContent.includes('${name}')`, `the button to say ${name}`);
       // Opened again, the picker shows the one in use.
       await list();
       await page.until(`(() => { const row = document.querySelector('.geo-row.current'); if (row?.dataset.geometry !== '${id}') return false; const r = row.getBoundingClientRect(), box = document.querySelector('.geo-list').getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom + 1; })()`, `${name} in sight in the list`);
