@@ -1,7 +1,7 @@
 import { BESIDE_SANS, formulaSource, laidText, paint } from './formula';
 import type { FormulaText } from './outlines';
 import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
-import { legible, legibleHex, onLight } from './ground';
+import { behind, legible, legibleHex, onLight } from './ground';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
 import { accent, AXIS_ALPHA, drawTexName, GRID_MS, nameWidth } from './renderer';
 import { KeyRing } from './keyMoves';
@@ -98,7 +98,7 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; shows?: number; /** That part is a fan of triangles about its first corner. */ fan?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** A point of a curve of a finite plane. */ hollow?: boolean; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; shows?: number; /** That part is a fan of triangles about its first corner. */ fan?: boolean; }
 
 const DASHES = [6, 5];
 /** How much of a stroke is seen through a sheet of paper. */
@@ -670,7 +670,7 @@ export class Viewer3D {
   }
 
   /** Tells it several things at once, without assigning to the viewer itself. */
-  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'snug' | 'foot' | 'head' | 'aside' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent'>>): void { Object.assign(this, what); }
+  set(what: Partial<Pick<Viewer3D, 'horizon' | 'held' | 'snug' | 'foot' | 'head' | 'aside' | 'minExtent' | 'globe' | 'surface' | 'nearOnly' | 'mesh' | 'tint' | 'pickFaces' | 'bent' | 'finite'>>): void { Object.assign(this, what); }
 
   /** On a surface that goes on forever, the heights between which it fades out; `null` when all of it is there. */
   horizon: { from: number; to: number } | null = null;
@@ -996,6 +996,8 @@ export class Viewer3D {
   globe = false;
   /** Whether a hyperbolic plane is shown on a surface (not the globe of a spherical document). */
   surface = false;
+  /** Whether it is a finite plane: there the points a curve is made of are open rings, and those of the figure are filled. */
+  finite = false;
   /** Whether what is shown is hyperbolic space, where planes and faces are bent and come in small flat pieces. */
   bent = false;
   /** Manim: whether the grid on a model (the globe, a hyperbolic surface) is drawn; the model alone is plain.
@@ -1809,7 +1811,7 @@ export class Viewer3D {
       const k = item.kind;
       if (k.type === 'point' || k.type === 'label') {
         const p = this.project(k.data.position), dim = this.seen(k.data.position) * (k.type === 'label' ? this.nearer(k.data.position) : 1) * (p ? this.through(p) : 1);
-        if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label' });
+        if (p && dim > 0) list.push({ kind: 'point', pts: [p], depth: p.depth, fade, dim, id: item.id, color: item.color, opacity: item.opacity * t, label: item.label, textOnly: k.type === 'label', hollow: this.finite && item.id != null && item.label == null });
       } else if (k.type === 'cone') {
         list.push(...this.coneFaces(k.data.tip, k.data.direction, fade, item));
       } else if (k.type === 'faces') {
@@ -2546,15 +2548,20 @@ export class Viewer3D {
         if (d.id !== undefined && d.id === this.ring.id) this.ringed = p;
         const size = (lit ? 40 : 26) * (d.size ?? 1);
         ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity));
-        if (light > .01) {
+        if (light > .01 && (lit || d.label != null || !this.finite)) {
           ctx.globalAlpha = shown * Math.min(1, Math.max(0, d.opacity)) * light * (d.size === undefined ? 1 : .45);
           ctx.drawImage(this.halo(rgb), p.x - size / 2, p.y - size / 2, size, size);
         }
         ctx.globalAlpha = shown;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, (d.size ?? 1) * (manim ? (strong ? 6.4 : 5.5) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
+        ctx.arc(p.x, p.y, (d.hollow ? .75 : d.size ?? 1) * (manim ? (strong ? 6.4 : 5.5) : strong ? 4.2 : 3.1) * (0.4 + 0.6 * Math.min(1, d.opacity)), 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${d.hollow ? behind(manim ? '17,17,17' : '6,9,15') : rgb},${Math.min(1, d.opacity)})`;
         ctx.fill();
+        if (d.hollow) {
+          ctx.strokeStyle = `rgba(${rgb},${Math.min(1, d.opacity)})`;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
         if (d.fade < 1 && !manim) {
           // Like in 2D, a point exhales a ring as it goes.
           ctx.beginPath();

@@ -2342,7 +2342,14 @@ const TESTS = [
     expect(kinds(await page.objects()).startsWith('point,point,segment'), 'the figure is another');
     // Dudeney's room of 30 × 12 × 12 feet, five feet to a unit: from the spider to the fly it is 40 feet, over five of its sides.
     await openDraft(page, { family: 'polyhedral', model: 'polyhedron_net', polyhedron: { kind: 'box', size: [6, 2.4, 2.4] } }, [spot(1, -5.2, 0), spot(2, 3.2, 0), { id: 3, kind: { type: 'segment', data: { start: 1, end: 2 } } }]);
-    await page.until(`!!window.eng && !!document.querySelector('.edges')`, 'the panel');
+    // The solids and the edges of the box are unfolded from the name of the solid, in the place of the slider.
+    const unfold = async (open) => {
+      await page.press('.solid-pick');
+      await page.until(`!!document.querySelector('#solid-sheet') === ${open} && !!document.querySelector('.time-slider') === ${!open}`, open ? 'the solids to choose from' : 'the slider');
+      await still(page);
+    };
+    await page.until(`!!window.eng && document.querySelector('.solid-pick')?.textContent.trim() === 'Box'`, 'the panel');
+    expect(await page.evaluate(`!document.querySelector('.edges') && !document.querySelector('.domain-row')`), 'the solids are unfolded from the start');
     await still(page);
     const way = await page.evaluate(`eng.polyhedron_place(-9, 0)[2]`);
     expect(Math.abs(way - 3.6) < 1e-9, `a place beside the net is ${way} away from it`);
@@ -2358,11 +2365,13 @@ const TESTS = [
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640, y: 740 });
     await page.until(`${amber(0, 2000)} === 0`, 'the light to go out');
     // One step of a slider is one undo step.
+    await unfold(true);
     await page.evaluate(`document.querySelector('input[aria-label="Width of the box"]').focus()`);
     await page.key('ArrowRight');
     await solid('(p) => p?.size[1] === 2.5', 'a wider box');
     await page.press('button[aria-label="Undo"]');
     await solid('(p) => p?.size[1] === 2.4', 'the box as it was');
+    await unfold(false);
     // The slider leads into space, where the net closes and opens again.
     const fold = (at) => page.until(`document.querySelector('button.mode-toggle').textContent.includes('3D') && document.querySelector('input[aria-label^="Fold"]').value === '${at}'`, `the fold at ${at}`);
     await page.press('.time-slider .bend-marks button', '1 solid');
@@ -2370,11 +2379,12 @@ const TESTS = [
     await page.press('.time-slider .bend-marks button', '0 net');
     await fold(0);
     // The spider sits beside the net of the octahedron.
+    await unfold(true);
     await page.press('.domain-row[aria-label="Solid"] button', 'Octahedron');
     await page.until(`!!document.querySelector('.bend-blocked')`, 'the question');
     await page.press('.bend-blocked button', 'Delete and switch');
     await solid('(p) => p?.kind === "octahedron" && !p.size', 'the octahedron');
-    await page.until(`!document.querySelector('.edges')`, 'the sizes of the box to go');
+    await page.until(`!document.querySelector('.edges') && document.querySelector('.solid-pick').textContent.trim() === 'Octahedron'`, 'the sizes of the box to go');
     await choose(page, 'Torus');
     await solid('(p, g) => !p && g?.family === "torus"', 'the torus');
   })],
@@ -6250,6 +6260,33 @@ const TESTS = [
     const seen = await colours(), kinds = new Set(Object.values(seen));
     expect(kinds.size === 2, `the colours are ${JSON.stringify(seen)}`);
   }],
+  ['draws the points of the curves of a finite plane as open rings and those of the figure filled, on the page and in space', (page) => watched(page, async () => {
+    /** How bright the middle of a dot is, and the brightest place of a ring round it. */
+    const at = (x, y, r) => page.evaluate(`(() => { const c = ${drawn()}, s = c.width / c.clientWidth, box = c.getBoundingClientRect(), g = c.getContext('2d'), light = (u, v) => Math.max(...g.getImageData(Math.round((u - box.x) * s), Math.round((v - box.y) * s), 1, 1).data.slice(0, 3)); return [light(${x}, ${y}), Math.max(...Array.from({ length: 24 }, (_, i) => light(${x} + ${r} * Math.cos(i * Math.PI / 12), ${y} + ${r} * Math.sin(i * Math.PI / 12))))]; })()`);
+    const objects = [spot(1, -1, -2), spot(2, 1, -1), spot(3, 0, 2), spot(4, -2, 2), { id: 5, kind: { type: 'line', data: { start: 1, end: 2 } } }, { id: 6, kind: { type: 'circle', data: { center: 3, through: 4 } } }];
+    await openDraft(page, { family: 'finite', model: 'finite_grid', finite: { p: 7 } }, objects);
+    await page.until('!!window.eng', 'the engine');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 400 });
+    await still(page);
+    const dots = await page.evaluate(`(() => { const all = eng.finite_dots(), out = []; for (let i = 0; i < all.length; i += 2 + all[i + 1]) for (let k = i + 2; k < i + 2 + all[i + 1]; k += 2) out.push([all[i], all[k], all[k + 1]]); return out; })()`);
+    const mine = new Set(['-1,-2', '1,-1', '0,2', '-2,2']), own = dots.filter(([, x, y]) => !mine.has(`${x},${y}`));
+    expect(own.filter(([id]) => id === 5).length === 4 && own.filter(([id]) => id === 6).length === 7, `the points of the curves are ${JSON.stringify(own)}`);
+    for (const [id, x, y] of own) {
+      const [middle, ring] = await at(...await amid(page, x, y), id === 5 ? 2.2 : 4);
+      expect(ring > 110 && middle < ring / 2, `the point (${x}, ${y}) of the ${id === 5 ? 'line' : 'circle'} is ${middle} bright in the middle and ${ring} round it`);
+    }
+    for (const [x, y] of [[-1, -2], [1, -1], [0, 2], [-2, 2]]) { const [middle] = await at(...await amid(page, x, y), 3); expect(middle > 200, `the point (${x}, ${y}) of the figure is ${middle} bright`); }
+    // On the torus the rings are strokes round a disc, one for each of these points. What is pointed at is drawn anew.
+    await page.press('button[aria-label="Switch to 3D"]');
+    await page.until(`!!document.querySelector('.hint3d')`, 'the words of the 3D view');
+    await still3d(page);
+    await page.evaluate(`(() => { const of = CanvasRenderingContext2D.prototype, { arc, stroke, beginPath } = of; let last = null; window.rings = new Set();
+      of.beginPath = function () { last = null; return beginPath.call(this); };
+      of.arc = function (x, y, r, ...more) { last = r < 4 ? Math.round(x) + ',' + Math.round(y) : null; return arc.call(this, x, y, r, ...more); };
+      of.stroke = function (...more) { if (last) window.rings.add(last); return stroke.apply(this, more); }; })()`);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 404 });
+    await page.until(`window.rings.size === ${dots.length}`, `${dots.length} rings on the torus`);
+  })],
 ];
 
 async function main() {

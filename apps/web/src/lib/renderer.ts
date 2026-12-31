@@ -2080,7 +2080,8 @@ function drawFiniteCurve(pen: Pen, dot: (dot: Dot) => void, curve: LatticeCurve,
     traceStrokes(pen, run, progress, width, height, view);
     pen.stroke({ ...style, rgb: turned, core: thick * ((manim ? 1.8 : 1.1) + .5 * on), coreAlpha: (manim ? .55 : .38) + .35 * on, haloAlpha: 0 }, faded * there);
   }
-  const size = thick * (curve.strokes.size ? (manim ? 4 : 3) : (manim ? 5 : 4.2)) + .5 * on, count = curve.dots.size, head = easeOut(sweep) * count;
+  // Open rings, dark at rest, for the points a curve is made of: filled and bright are the points of the figure. That of a circle goes round that of a line.
+  const size = thick * (curve.strokes.size ? (manim ? 2.7 : 2.2) : (manim ? 4.8 : 4)) + .5 * on, count = curve.dots.size, head = easeOut(sweep) * count, hole = `${behind(manim ? '17,17,17' : '6,9,15')},1`;
   let i = 0;
   for (const { x, y, level: own } of curve.dots.values()) {
     // Each comes as the drawing reaches it, and flares as the light of a picked curve goes by.
@@ -2090,7 +2091,7 @@ function drawFiniteCurve(pen: Pen, dot: (dot: Dot) => void, curve: LatticeCurve,
     if (come * there <= .003) continue;
     const r = size * come * (1 + .5 * flare + (manim ? .25 : .7) * pulse);
     dot({ ...PLAIN_DOT, ...screenPoint({ x, y }, width, height, view), size: r, rgb: flare > .25 ? legible('235,250,255') : turned, alpha: faded * there,
-      glow: (emphasised ? 22 : 13) * thick + 12 * flare + 26 * pulse, glowAlpha: light > .01 ? Math.min(1, (emphasised ? .7 : .4) + .5 * flare + .4 * pulse) * light * come : 0 });
+      hollow: hole, glow: 22 * thick + 12 * flare + 26 * pulse, glowAlpha: light > .01 ? Math.min(1, (emphasised ? .7 : 0) + .5 * flare + .4 * pulse) * light * come : 0 });
   }
 }
 /** The strokes of a line of a finite plane, each from side to side of the square, as far as `part` of them all together. */

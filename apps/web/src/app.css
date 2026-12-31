@@ -791,7 +791,7 @@ button:focus-visible { outline-color: var(--accent); }
 /* The sheet of paper: its name with its colours, and unfolded from it its kinds in rows, its sizes side by side, and its colours as
    folded corners. */
 .paper-pick b { width: 13px; height: 13px; margin-left: -2px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
-.paper-pick span { color: #fff; }
+.paper-pick span, .solid-pick span { color: #fff; }
 .paper-sheet { display: flex; flex-direction: column; gap: 4px; }
 .paper-shows { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; }
 .papers { max-width: 440px; margin-inline: auto; }
@@ -953,7 +953,7 @@ html[data-theme='manim'] .geo-light { box-shadow: inset 0 0 0 1px rgba(var(--acc
 .low .outline { width: 162px !important; height: 109px !important; }
 .low .bend-head { flex-wrap: wrap; row-gap: 4px; }
 .low .bend-head .plane-wrap:has(.ck-menu) { position: static; }
-.on-paper .plane-pick small { display: none; }
+.on-paper .plane-pick small, .solid-pick ~ .plane-wrap small { display: none; }
 .low .ck-menu.menu { left: auto; right: 0; bottom: 0; translate: none; width: min(640px, calc(100vw - 24px)); height: min(calc(100dvh - 24px), 408px); grid-template-columns: minmax(0, 1fr) min(258px, 46%); grid-template-rows: minmax(0, 1fr); }
 .low .geo-list { border-top: 0; border-left: 1px solid var(--line); margin-left: 0; }
 @media (max-width: 760px) {

@@ -35,6 +35,8 @@
   export let closed = false;
   /** The plane of a hyperbolic document shown on a surface, which is then built on like a globe; empty otherwise. */
   export let surface = '';
+  /** Whether the plane on it has only a few points. */
+  export let finite = false;
   /** How much of the view the panel at the bottom covers, and the tools at the top. */
   export let foot = 0;
   /** How much of it the panel covers at the right, in a low window. */
@@ -1076,7 +1078,7 @@
 
   let wasVisible = false;
   $: if (!visible) wasVisible = false;
-  $: if (!leaving) viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball || closed ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball });
+  $: if (!leaving) viewer?.set({ minExtent: surface ? roomFor(surface) : globe ? 1.45 : ball || closed ? 1.3 : 3, snug: surface === 'net', globe, surface: !!surface, nearOnly: !surface, bent: ball, finite });
   $: if (viewer && visible) { follow(globe, ball, closed, surface, tones, plane, paper?.join()); if (!wasVisible) { wasVisible = true; viewer.snapGuides(); viewer.spreadNet(); viewer.pass(table(), 0); } }
   // A sheet of paper is looked at from higher up.
   $: if (paper) viewer?.rest(.35, .85); else viewer?.rest(.9, .45);

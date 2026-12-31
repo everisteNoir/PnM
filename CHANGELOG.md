@@ -244,7 +244,10 @@ All notable changes to PnM are documented here.
   figure is laid flat first and then takes on the geometry that is chosen.
 - **Pyramids and prisms are easier to make.** The base ends when its first corner is chosen again; then choose the apex, or click beside it, and it is
   raised over the middle of the base and can be dragged up and down at once. In spherical space, where every click falls on one plane, this used to give a flat one.
-- **In a finite plane the points that a line or a circle is made of have a colour of their own,** and white is left to the points you place.
+- **In a finite plane the points that a line or a circle is made of are open rings** in the colour of the curve, those of a circle larger than those of
+  a line. Filled and bright are only the points you place. It is the same in 3D and in exports.
+- **The panel of the polyhedra is as small as that of the paper.** The solids and the edges of the box are unfolded from the name of the solid, in the
+  place of the slider **Fold**.
 - **One toolbar for every geometry.** It is the toolbar of the Euclidean plane with what has no meaning in a geometry taken out and what only
   that geometry has put in: at the end of a family, below a thin line, or, for black holes, in a family of its own at the end. A tool that two
   geometries share is in the same place in both. Each page of the guide starts with one line that says what is missing and what is new.

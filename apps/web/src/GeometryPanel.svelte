@@ -497,6 +497,8 @@
   $: sheet = paper ? paperEntry(paper) : undefined;
   /** Whether what the sheet can be is unfolded. */
   let paperOpen = false;
+  /** Whether the solids to choose from, and the edges of the box, are unfolded in the panel. */
+  let solidOpen = false;
   const halves = (colours: PaperColours): string => { const [front, back] = paperInk(colours); return `linear-gradient(135deg, rgb(${front}) 50%, rgb(${back}) 50%)`; };
   /** What the sliders of the sheet are being asked for, while it is on its way there. */
   let paperGoal: { size: number; ratio: number } | null = null;
@@ -600,6 +602,7 @@
   }
   // --- The surface of a solid ---
   $: solid = snapshot.geometry?.polyhedron ?? null;
+  $: solidName = SOLIDS.find((entry) => entry.kind === solid?.kind)?.name;
   function foldTo(goal: number, ms?: number): void {
     chase('fold', mode === '3d' ? fold : 0, goal, setFold, ms);
   }
@@ -869,7 +872,7 @@
       </div>
     {/if}
     <div class="bend-head">
-      {#if away}<strong>Geometry of the plane</strong>{:else if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if paper}<button class="plane-pick paper-pick" aria-expanded={paperOpen} aria-controls="paper-sheet" aria-label="Paper: {sheet?.name ?? 'Rectangle'}" data-tip="Another sheet, its size and its colours" onclick={() => (paperOpen = !paperOpen)}><b style:background={halves(paper.colours ?? 'blue')}></b>{#key sheet}<span>{sheet?.name ?? 'Rectangle'}</span>{/key}<i class:up={paperOpen}></i></button>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid}<strong>{SOLIDS.find((entry) => entry.kind === solid.kind)?.name}</strong>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if away}<strong>Geometry of the plane</strong>{:else if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if paper}<button class="plane-pick paper-pick" aria-expanded={paperOpen} aria-controls="paper-sheet" aria-label="Paper: {sheet?.name ?? 'Rectangle'}" data-tip="Another sheet, its size and its colours" onclick={() => (paperOpen = !paperOpen)}><b style:background={halves(paper.colours ?? 'blue')}></b>{#key sheet}<span>{sheet?.name ?? 'Rectangle'}</span>{/key}<i class:up={paperOpen}></i></button>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid}<button class="plane-pick solid-pick" aria-expanded={solidOpen} aria-controls="solid-sheet" aria-label="Solid: {solidName}" data-tip="Another solid{solid.size ? ', or other edges of the box' : ''}" onclick={() => (solidOpen = !solidOpen)}>{#key solidName}<span>{solidName}</span>{/key}<i class:up={solidOpen}></i></button>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if symmetry && !away}
         <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
         <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
@@ -1027,7 +1030,9 @@
         </div>
       {/if}
       {#if solid}
-        <div transition:slide={{ duration: 260 }}>
+        <!-- As with paper, what is chosen now and then takes the place of the slider while it is unfolded. -->
+        {#if solidOpen}
+        <div id="solid-sheet" class="paper-sheet" transition:slide={{ duration: 260 }}>
           <div class="domain-row" role="radiogroup" aria-label="Solid">
             {#each SOLIDS as entry (entry.kind)}
               {#if entry.kind === 'tetrahedron' || entry.kind === 'cuboctahedron'}<i class="row-end"></i>{/if}
@@ -1042,6 +1047,9 @@
               {/each}
             </div>
           {/if}
+        </div>
+        {:else}
+        <div transition:slide={{ duration: 260 }}>
           <div class="time-row">
             <div class="time-slider">
               <span class="time-name">Fold <b>{(goals.fold ?? (mode === '3d' ? fold : 0)).toFixed(2)}</b></span>
@@ -1052,6 +1060,7 @@
             </div>
           </div>
         </div>
+        {/if}
       {/if}
       {#if riemann}
         <div transition:slide={{ duration: 260 }}>
