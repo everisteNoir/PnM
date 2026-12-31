@@ -306,7 +306,7 @@ const drawn = (view = '.geometry-canvas', frame = 'window') => `(() => {
 })()`;
 /** Waits until nothing in the 3D view moves any more: what is new there cannot be picked before. */
 const still3d = async (page) => {
-  await page.until(`document.getAnimations().every((a) => a.playState !== 'running')`, 'the page to come to rest');
+  await page.until(`!document.querySelector('.app-shell.passing') && document.getAnimations().every((a) => a.playState !== 'running')`, 'the page to come to rest');
   await page.until(`(async () => { const before = ${drawn('.space3d')}.toDataURL(); await new Promise((done) => setTimeout(done, 400)); return before === ${drawn('.space3d')}.toDataURL(); })()`, 'the 3D view to come to rest');
 };
 /** Waits until nothing on the canvas moves any more. */
@@ -3557,6 +3557,8 @@ const TESTS = [
     await page.key('Escape');
     await page.press('button.mode-toggle');
     await page.until(`document.body.innerText.includes('The quadric of the plane')`, 'the quadric');
+    // Until the view has changed there may be an older picture on its canvases, which nobody sees.
+    await page.until(`!document.querySelector('.app-shell.passing')`, 'the view to have changed');
     // How strongly the grid is drawn, on average over what is drawn at all, by the distance from the middle.
     const ink = `(() => {
       const canvas = ${drawn('.space3d')}, { width, height } = canvas;
