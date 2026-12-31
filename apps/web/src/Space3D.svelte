@@ -1,7 +1,7 @@
 <script lang="ts">
   import FormulaText from './lib/FormulaText.svelte';
   import { BESIDE_SANS, laidText, paint } from './lib/formula';
-  import { toneOfKind, wayColor } from './lib/palette';
+  import { arrowColor, toneOfKind, wayColor } from './lib/palette';
   import { blended } from './lib/paper';
   import Slider from './Slider.svelte';
   import { glide } from './lib/motion';
@@ -51,13 +51,15 @@
   export let onglobe: (phase: 'down' | 'move' | 'hover' | 'up' | 'click', hit: GlobeHit) => boolean | void = () => false;
   /** Whether the pointer is told of also while nothing is held. */
   export let trail = false;
-  /** The front and the back of a sheet of paper, as `r,g,b`, and the objects drawn dashed on it. */
+  /** The front and the back of a sheet of paper, as `r,g,b`, the same in pictures on white, and the objects drawn dashed on it. */
   export let paper: [string, string] | null = null;
+  export let pale: [string, string] = ['', ''];
   export let creases: ReadonlySet<number> = new Set();
-  /** The objects that are folded, how much of them is seen, and how much of the edges of the paper where they are not. */
-  export let folds: ReadonlySet<number> = new Set();
+  /** How much of the creases is seen, and how much of the edges of the paper where they are not. */
   export let foldsShown = 1;
   export let edgesShown = 0;
+  /** How much of an object on the paper is seen. */
+  export let shareOf: (id: number) => number = () => 1;
   /** How far the faces between the creases show in two colours. */
   export let two = 0;
   /** How the sheet is seen in the flat picture. */
@@ -335,9 +337,11 @@
       item.color = item.id >= FADING_SOLIDS ? toneOfKind(typeOf.get(item.id - FADING_SOLIDS) ?? '') ?? tones.get(item.id - FADING_SOLIDS) : globe ? tones.get(item.id) : toneOfKind(typeOf.get(item.id) ?? '');
     }
     if (paper) for (const item of data.items) {
-      if (item.label === 'paper' || item.label === 'paper other') { const other = paper[item.label === 'paper' ? 0 : 1]; item.paper = [blended(paper[0], other, two), blended(paper[1], other, two)]; item.shows = PAPER_SHOWS * foldsShown; }
+      if (item.label === 'paper' || item.label === 'paper other') { const other = item.label === 'paper' ? 0 : 1, faces = (of: [string, string]): [string, string] => [blended(of[0], of[other], two), blended(of[1], of[other], two)]; item.paper = faces(paper); item.pale = faces(pale); item.shows = PAPER_SHOWS * foldsShown; }
       if (item.id !== undefined && creases.has(item.id)) item.dashed = true;
-      if (item.id !== undefined && foldsShown < 1 && folds.has(item.id)) item.share = foldsShown;
+      const share = item.id === undefined ? 1 : shareOf(item.id);
+      if (share < 1) item.share = share;
+      if (item.label === 'fold arrow') Object.assign(item, { label: undefined, color: arrowColor(), share: item.opacity, size: 1.35 });
       if (item.label === 'edge') { item.label = undefined; item.opacity = .5; item.size = .8; item.share = edgesShown; }
     }
     // Which items are bodies, for the plain grey solids of the Manim stage. On the globe every item is a figure.
@@ -356,7 +360,7 @@
     viewer.setData(data, animate && !first, still && !first);
     // The objects of the plane have ids of their own in the scene, unless it is their surface that is shown.
     const names = JSON.parse(engine.space_names()) as SpaceName[], idOf = (id: number) => (globe ? id : -(id + 1));
-    viewer.setNames(names.filter((name) => name.plane || !globe).map((name) => (name.plane ? { ...name, id: idOf(name.id), inside: name.inside === null ? null : idOf(name.inside) } : name)));
+    viewer.setNames(names.filter((name) => (name.plane || !globe) && (!paper || shareOf(name.id) > 0)).map((name) => (name.plane ? { ...name, id: idOf(name.id), inside: name.inside === null ? null : idOf(name.inside) } : name)));
     viewer.setSelected(selected);
     if (rounded || lacking) tellLacking();
     first = false;

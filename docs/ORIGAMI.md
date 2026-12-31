@@ -78,6 +78,8 @@ Where the crease touches, two equal lengths are marked: to the point, and to the
 
 **Mountain / valley** says which creases stay folded, and which way: a valley is dashed, a mountain has a dash and a dot, and a crease that is not folded stays thin. Tap a line, or a segment or a ray drawn with the pencil. A part of it goes from one line that crosses it to the next, so the parts round a point can go different ways; **Whole line** marks them all. Tapping a part again the same way takes the mark off. A part is kept by the lines that end it, so it stays the same part while the figure is dragged.
 
+**Folded by**, in Properties of a line that is marked, is the angle it is folded by when all is folded: 180° until it is changed, where the paper lies on itself. At less the crease stops there, as the wings of a crane do, which are only bent down. The slider keeps to it also when that crease is folded alone. When everything else can close flat without them, such creases wait for it: the slider first closes the paper, up to 0.8, and then turns what lies beyond them. Otherwise all creases go to their angles together, like the pleats of an umbrella. Paper with such creases that meet in the middle of the sheet is turned so that this middle stays level, and a crane stands upright.
+
 **Vertex check** looks at a point where creases meet and says whether the paper can lie flat round it. It colours every other angle, and writes both sums and the difference of mountains and valleys:
 
 - **Kawasaki**: the angles taken in turn, every other one, add up to 180°. That needs an even number of creases.
@@ -97,7 +99,8 @@ What does not hold is red. **Make it fold flat**, in Properties, turns or adds o
 As soon as there is a crease, the panel has the slider **Fold**: 0 is the flat sheet, and at 1 it is folded all the way. It works in 2D and in 3D. What it folds is said beside it:
 
 - **The chosen crease**, when one is selected with the Move tool, whatever else is on the paper. The part turns that turned when it was made; after the figure was opened again, the one that holds the point brought over, or else the smaller part. A crease that is a mountain goes beneath the rest.
-- **All marked creases** at once, when none is selected and something is marked as a mountain or a valley. Esc or a click beside the paper lets go of the one that is selected. A step of a presentation can move this too.
+- **All marked creases** at once, when none is selected and something is marked as a mountain or a valley. Esc or a click beside the paper lets go of the one that is selected. Steps of a presentation do either: **+ Fold the paper** folds everything that is marked, and **+ Fold selected** goes over one crease and back again, or, with no crease selected, there is one such step for each crease. A step for one crease shows it from then on, and can leave the paper folded; what is folded otherwise opens first.
+- **Arrows** (off at first) shows the fold of one crease as the drawings of the axioms do: its crease dashed, also while the other creases of folded paper are hidden, and an arrow from each thing that it brings onto another to where that comes to lie, with a dot when that is a place on a line. A crease through two points, or through a point and square to a line, has one arrow across it. The arrow begins where the thing is now, so at 0.25 the paper, the crease and the way that is left are seen together, and it goes as the paper lands. The head is hollow for a mountain. Pictures that are exported have the arrows that are shown.
 - **The last crease**, when none is selected and nothing is marked.
 - On paper that is kept folded, its folds, one after another.
 
@@ -105,6 +108,7 @@ On the way it says what is seen of all that is marked:
 
 - **Simulated**: on the way all creases turn at once, and the paper comes to rest where it is strained least. That is a simulation, and the paper is stretched by a few parts in ten thousand. Where a tip of several layers is turned inside out, as the neck of a crane is, those creases begin when the rest is more than half closed, as they would by hand; paper cannot do it sooner, and there it is stretched by up to one part in a hundred.
 - **Folded flat**: this state is exact, for every face is put there by the reflections in the creases before it.
+- **Folded**: the same with creases that stop at an angle. What has waited for the rest to close is exact as well; what is folded together with it is simulated.
 - **Does not fold flat**: round the points with a red ring the paper would have to tear. It is folded as far as it goes.
 - **A crease stops short**: at the red rings a marked segment ends where no other crease goes on, and paper cannot be folded along such a line.
 
@@ -128,7 +132,7 @@ The flat view shows the paper from above: the part that is folded over lies on t
 - A cell is not repeated on paper that is kept folded.
 - No lines, perpendiculars, parallels and bisectors, for a fold makes each of them; no constraints, no graphs and no solids.
 - No coordinates: no grid, no axes and no snapping to a grid, on the page, in space or in exports, and no points, lines or sliders by their formulas. A drawing that has such points, lines and sliders still opens, and they still move.
-- GeoGebra export is not offered. SVG, PDF, TikZ and PNG show the opened sheet with its creases dashed.
+- GeoGebra export is not offered. SVG, PDF, TikZ and PNG show the sheet as it lies: opened, with its creases dashed, or folded, with its layers in the colours of front and back; on white these are pale, so that the creases and arrows on them stand out. The frame holds the opened sheet, every point that is shown and, for a fold along one crease, all of its way, so pictures of that fold at different angles fit over each other. Creases that are hidden on the screen are left out, and so are measurements and angles of folded paper, which belong to the opened sheet.
 
 ## In the engine
 
@@ -154,7 +158,7 @@ In a `.pnm.json` document:
 { "id": 20, "kind": { "type": "fold", "data": { "conditions": [{ "type": "onto", "point": 1, "target": 11 }, { "type": "through", "point": 2 }], "index": 0 } } }
 ```
 
-A line that is folded for good lists its parts in `folds`, as `[{ "way": "mountain", "from": 21, "to": 23 }]`: `way` is `mountain` or `valley`, and `from` and `to` are the lines that end the part; without one of them it goes on to the end of the line.
+A line that is folded for good lists its parts in `folds`, as `[{ "way": "mountain", "from": 21, "to": 23 }]`: `way` is `mountain` or `valley`, and `from` and `to` are the lines that end the part; without one of them it goes on to the end of the line. `angle`, between 0 and 180, is how far a part is folded that stops short of lying on the rest.
 
 A fold that is kept, or was made on folded paper, says so in `folded`; its creases in the other layers, a repeated cell and a cut are objects of their own:
 

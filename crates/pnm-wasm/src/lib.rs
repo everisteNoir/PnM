@@ -71,6 +71,10 @@ pub struct PnmEngine {
     motion_base: Option<MotionConfig>,
     /// When set, exports show the presentation at this time instead of the whole document.
     export_time: Option<u32>,
+    /// The creases that the page does not show; `None` when it shows them.
+    export_unseen: Option<Vec<ObjectId>>,
+    /// The fold whose arrows the page shows.
+    arrows: Option<pnm_core::fold_arrows::FoldArrows>,
     /// Undo and redo for live 3D objects: snapshots of the object list.
     solid_undo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
     solid_redo: Vec<(Vec<pnm_core::solid::Solid>, u32)>,
@@ -122,6 +126,8 @@ impl PnmEngine {
             front: f64::MAX,
             motion_base: None,
             export_time: None,
+            export_unseen: None,
+            arrows: None,
             solid_undo: Vec::new(),
             solid_redo: Vec::new(),
         }
@@ -956,6 +962,46 @@ impl PnmEngine {
         Ok(crease.map_or_else(Vec::new, |c| vec![c.normal.x, c.normal.y, c.offset]))
     }
 
+    /// What is said of the sheet beside the drawing, as the JSON of `{ axioms, places }`: by crease the number of the axiom that
+    /// made it, and by point on a side of the sheet `{ side, ratio, fraction }`.
+    pub fn paper_facts(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.construction.paper_facts()).map_err(js_error)
+    }
+
+    /// Shows the arrows of a fold in space and in the exports, as [`Self::fold_arrows`] gives them, or no arrows without a
+    /// `crease`. `toward` and `share` are as in [`Self::set_folding`], `below` is for a part that goes beneath the rest, and
+    /// `grown` how much of each arrow is there, 0 to 1. It belongs to the view and not to the document.
+    pub fn set_fold_arrows(
+        &mut self,
+        crease: Option<u32>,
+        toward: &[f64],
+        share: f64,
+        below: bool,
+        grown: f64,
+    ) {
+        self.arrows = crease.map(|id| pnm_core::fold_arrows::FoldArrows {
+            crease: oid(id),
+            toward: place_of(toward),
+            share,
+            below,
+            grown,
+        });
+    }
+
+    /// The arrows from above, `px` being the size of a pixel on the plane: for each the number of its points, the place
+    /// where a point comes to lie on a line (NaN without one), and then its points `x, y, ...`, the tip last.
+    pub fn fold_arrows(&self, px: f64) -> Vec<f64> {
+        let arrows = self.arrows.as_ref();
+        let runs = arrows.map_or_else(Vec::new, |a| self.construction.arrow_runs(a, px));
+        let mut out = Vec::new();
+        for arrow in runs {
+            let place = arrow.place.unwrap_or(Vec2::new(f64::NAN, f64::NAN));
+            out.extend([arrow.run.len() as f64, place.x, place.y]);
+            out.extend(arrow.run.iter().flat_map(|p| [p.x, p.y]));
+        }
+        out
+    }
+
     /// The crease `[nx, ny, d]` of a fold in the document; empty while there is no such fold.
     pub fn crease(&self, id: u32) -> Vec<f64> {
         self.construction
@@ -1213,9 +1259,9 @@ impl PnmEngine {
         self.faces = on;
     }
 
-    /// What the folded creases make: `[flat, n, x0, y0, ..., x, y, ...]`, whether the paper folds flat (1) or not (0), the `n`
-    /// corners round which it does not and the places where a crease ends inside the paper, all where they have come to. Empty when
-    /// nothing is folded.
+    /// What the folded creases make: `[flat, n, x0, y0, ..., x, y, ...]`, whether the paper folds flat (1), stops short of it
+    /// because some of the creases do (2) or cannot be folded so (0), the `n` corners round which it does not and the places
+    /// where a crease ends inside the paper, all where they have come to. Empty when nothing is folded.
     pub fn pattern_state(&self) -> Vec<f64> {
         let laid = self.laid();
         let known = self.simulation.borrow();
@@ -1228,13 +1274,12 @@ impl PnmEngine {
         let seen = |p: &Vec2| laid.as_ref().and_then(|l| l.carried(*p)).unwrap_or(*p);
         let stiff: Vec<Vec2> = stiff.iter().map(seen).collect();
         let loose: Vec<Vec2> = pattern.loose.iter().map(seen).collect();
-        let flat_too = stiff.is_empty() && pattern.loose.is_empty();
-        [
-            vec![f64::from(u8::from(flat_too)), stiff.len() as f64],
-            flat(&stiff),
-            flat(&loose),
-        ]
-        .concat()
+        let state = match stiff.is_empty() && pattern.loose.is_empty() {
+            true if pattern.edges.iter().any(|e| e.angle.is_some()) => 2.0,
+            true => 1.0,
+            false => 0.0,
+        };
+        [vec![state, stiff.len() as f64], flat(&stiff), flat(&loose)].concat()
     }
 
     /// The parts of every line that is folded somewhere, on the flat sheet: `[id, way, n, ax, ay, bx, by, ...]` with `n`
@@ -1280,6 +1325,14 @@ impl PnmEngine {
                     c.fold_part(id, Vec2::new(x, y), way)
                 }
             })
+            .map_err(js_error)
+    }
+
+    /// Says how far the folded parts of a line are folded when all is, in degrees: 180, where the paper lies on itself, or less.
+    pub fn fold_to(&mut self, id: u32, angle: f64) -> Result<(), JsValue> {
+        let id = oid(id);
+        self.history
+            .record_edit(&mut self.construction, id, |c| c.fold_to(id, angle))
             .map_err(js_error)
     }
 
@@ -2554,12 +2607,14 @@ impl PnmEngine {
         self.construction.to_svg().map_err(js_error)
     }
 
-    /// `format` is `svg` or `tikz`; `theme` is `print` or `universe`.
-    /// Makes exports show the presentation frame at `time_ms`; a negative value restores the whole document.
-    pub fn set_export_time(&mut self, time_ms: f64) {
+    /// Makes exports show the presentation frame at `time_ms`; a negative value restores the whole document. `unseen` are the
+    /// creases of a sheet of paper that the page has hidden, when it hides them.
+    pub fn set_export_time(&mut self, time_ms: f64, unseen: Option<Vec<u32>>) {
         self.export_time = (time_ms >= 0.0).then_some(time_ms as u32);
+        self.export_unseen = unseen.map(|ids| ids.into_iter().map(oid).collect());
     }
 
+    /// `format` is `svg` or `tikz`; `theme` is `print`, `universe` or `manim`. Paper that is folded is drawn as it lies.
     /// `typeset` holds the texts with formulas as the page has laid them out (JSON of `pnm_core::typeset::Typeset`);
     /// without it they are read as plain words.
     pub fn export_text(
@@ -2571,7 +2626,9 @@ impl PnmEngine {
         labels: bool,
         typeset: Option<String>,
     ) -> Result<String, JsValue> {
-        let options = export_options(theme, grid, axes, labels, typeset)?;
+        let mut options = export_options(theme, grid, axes, labels, typeset)?;
+        options.folded = self.folded_paper();
+        options.arrows = self.arrows;
         match format {
             "svg" => pnm_core::export::to_svg(&self.export_source(), &options),
             "tikz" => pnm_core::export::to_tikz(&self.export_source(), &options),
@@ -2592,6 +2649,8 @@ impl PnmEngine {
     ) -> Result<Vec<u8>, JsValue> {
         let mut options = export_options(theme, grid, axes, labels, typeset)?;
         options.face = pdf_face(face);
+        options.folded = self.folded_paper();
+        options.arrows = self.arrows;
         pnm_core::export::to_pdf(&self.export_source(), &options).map_err(js_error)
     }
 
@@ -2606,12 +2665,10 @@ impl PnmEngine {
         typeset: Option<String>,
     ) -> Result<Vec<u8>, JsValue> {
         let font = pnm_core::pdf_font::TrueType::parse(font).map_err(|e| JsValue::from_str(&e))?;
-        pnm_core::export::to_pdf_embedded(
-            &self.export_source(),
-            &export_options(theme, grid, axes, labels, typeset)?,
-            &font,
-        )
-        .map_err(js_error)
+        let mut options = export_options(theme, grid, axes, labels, typeset)?;
+        options.folded = self.folded_paper();
+        options.arrows = self.arrows;
+        pnm_core::export::to_pdf_embedded(&self.export_source(), &options, &font).map_err(js_error)
     }
 
     /// The 3D view as TikZ, from what the page has drawn of it (JSON of `pnm_core::picture::Picture`).
@@ -3050,10 +3107,13 @@ impl PnmEngine {
             return self.construction.polyhedron_items(self.fold);
         }
         if self.construction.is_origami() {
-            return match self.laid() {
+            let mut items = match self.laid() {
                 Some(laid) => self.construction.laid_items(&laid),
                 None => self.construction.paper_items(self.folding.as_ref()),
             };
+            let arrows = self.arrows.as_ref();
+            items.extend(arrows.map_or_else(Vec::new, |a| self.construction.arrow_items(a)));
+            return items;
         }
         if self.construction.on_quadric() {
             let items = self.construction.ck_surface_items(self.unit);
@@ -4153,6 +4213,8 @@ fn export_options(
         axes,
         labels,
         typeset: typeset.transpose().map_err(js_error)?.unwrap_or_default(),
+        folded: None,
+        arrows: None,
     })
 }
 
@@ -4234,8 +4296,34 @@ impl PnmEngine {
             Some(time) => self.construction.at_time(time),
             None => self.construction.clone(),
         };
-        let shown = source.shown().into_owned();
+        let mut shown = source.shown().into_owned();
+        for object in &mut shown.objects {
+            object.hidden |= (self.export_unseen.iter().flatten()).any(|id| *id == object.id);
+        }
         shown
+    }
+
+    /// The sheet of paper as the page shows it folded, for an export; `None` when it lies open.
+    fn folded_paper(&self) -> Option<pnm_core::export_folded::FoldedPaper> {
+        let (view, folding, two) = match self.laid() {
+            Some(laid) => {
+                let unseen = self.export_unseen.as_deref().unwrap_or_default();
+                let folded = laid.share > 0.0;
+                let view = folded.then(|| self.construction.laid_view_without(&laid, unseen))?;
+                (view, None, self.faces)
+            }
+            None => {
+                let folding = self.folding.as_ref().filter(|f| f.share() > 0.0)?;
+                let view = self.construction.folded_view(Some(folding));
+                (view, Some(*folding), false)
+            }
+        };
+        Some(pnm_core::export_folded::FoldedPaper {
+            view,
+            folding,
+            two,
+            through: self.export_unseen.is_none(),
+        })
     }
 
     /// The place in space seen at `(x, y, z)`, as the document keeps it.

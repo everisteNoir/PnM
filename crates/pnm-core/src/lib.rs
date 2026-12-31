@@ -20,10 +20,12 @@ mod elliptic;
 pub mod euclid;
 pub mod export;
 mod export_curved;
+pub mod export_folded;
 mod export_marks;
 pub mod expr;
 pub mod finite;
 pub mod fold;
+pub mod fold_arrows;
 pub mod gconstruct;
 pub mod geometry;
 pub mod graph_area;
@@ -2707,15 +2709,25 @@ impl Construction {
 
     /// Replaces the presentation timeline.
     pub fn set_timeline(&mut self, steps: Vec<timeline::Step>) -> Result<(), GeometryError> {
-        timeline::validate(&steps)?;
-        for step in &steps {
+        self.check_timeline(&steps)?;
+        self.timeline = steps;
+        Ok(())
+    }
+
+    fn check_timeline(&self, steps: &[timeline::Step]) -> Result<(), GeometryError> {
+        timeline::validate(steps)?;
+        for step in steps {
             for id in &step.targets {
-                if self.get(*id).is_none() {
-                    return Err(GeometryError::UnknownObject(*id));
+                let object = self.get(*id).ok_or(GeometryError::UnknownObject(*id))?;
+                if step.action == timeline::Action::Fold
+                    && !matches!(object.kind, ObjectKind::Fold { .. })
+                {
+                    return Err(GeometryError::InvalidProject(
+                        "a fold step folds along a crease".into(),
+                    ));
                 }
             }
         }
-        self.timeline = steps;
         Ok(())
     }
 
@@ -3528,19 +3540,20 @@ impl Construction {
         self.objects.retain(|object| !removed.contains(&object.id));
         self.constraints
             .retain(|constraint| constraint.points().iter().all(|id| !removed.contains(id)));
-        for step in &mut self.timeline {
+        self.timeline.retain_mut(|step| {
+            // Without its crease a step would fold everything that is marked.
+            let along = step.action == timeline::Action::Fold && !step.targets.is_empty();
             step.targets.retain(|id| !removed.contains(id));
-        }
-        self.timeline.retain(|step| {
             !step.targets.is_empty()
-                || matches!(
-                    step.action,
-                    timeline::Action::Camera
-                        | timeline::Action::Orbit
-                        | timeline::Action::Wait
-                        | timeline::Action::Param
-                        | timeline::Action::Fold
-                )
+                || !along
+                    && matches!(
+                        step.action,
+                        timeline::Action::Camera
+                            | timeline::Action::Orbit
+                            | timeline::Action::Wait
+                            | timeline::Action::Param
+                            | timeline::Action::Fold
+                    )
         });
         Ok(removed.into_iter().collect())
     }
@@ -3926,6 +3939,12 @@ impl Construction {
                     "only straight lines on a sheet of paper are folded, each in a limited number of parts".into(),
                 ));
             }
+            let mut angles = object.folds.iter().filter_map(|part| part.angle);
+            if angles.any(|a| !(a > 0.0 && a < 180.0)) {
+                return Err(GeometryError::InvalidProject(
+                    "a crease is folded by an angle between 0 and 180 degrees".into(),
+                ));
+            }
         }
 
         self.metadata.validate()?;
@@ -3935,14 +3954,7 @@ impl Construction {
             return Err(GeometryError::InvalidProject("too many parameters".into()));
         }
         self.parameters.iter().try_for_each(Parameter::validate)?;
-        timeline::validate(&self.timeline)?;
-        for step in &self.timeline {
-            for id in &step.targets {
-                if self.get(*id).is_none() {
-                    return Err(GeometryError::UnknownObject(*id));
-                }
-            }
-        }
+        self.check_timeline(&self.timeline)?;
         if self.constraints.len() > constraints::MAX_CONSTRAINTS {
             return Err(GeometryError::InvalidProject("too many constraints".into()));
         }
@@ -6672,6 +6684,7 @@ y"
             from: None,
             to: None,
             easing: None,
+            back: false,
         };
         c.set_timeline(vec![step(vec![b])]).unwrap();
         assert!(c.at_time(0).get(b).unwrap().hidden);
@@ -6703,6 +6716,7 @@ y"
             from: None,
             to: None,
             easing: None,
+            back: false,
         };
         c.set_timeline(vec![
             step(Action::Show, vec![a]),
@@ -7234,6 +7248,7 @@ y"
             from: Some(1.0),
             to: Some(10.0),
             easing: Some(timeline::Easing::Linear),
+            back: false,
         }])
         .unwrap();
         assert_eq!(c.at_time(480).parameters[0].value, 5.0);
@@ -7263,6 +7278,7 @@ y"
             from: Some(0.0),
             to: Some(8.0),
             easing: Some(timeline::Easing::Linear),
+            back: false,
         }])
         .unwrap();
         assert_eq!(c.at_time(500).parameters[0].value, 4.0);

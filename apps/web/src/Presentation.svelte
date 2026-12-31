@@ -6,7 +6,8 @@
   import { startRecording, type Recording } from './lib/record';
   import { invalidateImplicit, type CanvasView } from './lib/renderer';
   import type Space3D from './Space3D.svelte';
-  import { isPointObject, type Construction, type ParameterInfo, type PnmEngine, type PointPositions, type Vec2 } from './lib/types';
+  import { objectTitle } from './lib/objects';
+  import { isPointObject, type Construction, type GeometryObject, type ParameterInfo, type PnmEngine, type PointPositions, type Vec2 } from './lib/types';
 
   // --- What App holds ---
   export let engine: PnmEngine | null;
@@ -36,13 +37,18 @@
   export let timelineDraw: Map<number, number> | null;
   export let timelineIndicate: Map<number, number> | null;
   export let baseParameters: ParameterInfo[];
-  /** Whether anything on the paper is folded for good, and what folds it so far. */
+  /** Whether anything on the paper is folded for good, and what folds it so far: along one crease, or along all that are marked. */
   export let marked: boolean;
-  export let putShare: (share: number) => void;
+  export let presentFold: (share: number, along: number | null) => void;
+  export let openPaper: () => void;
+  /** The creases that the paper can be folded along one at a time. */
+  export let creases: GeometryObject[];
+  /** The panel stands somewhere else now. */
+  export let onmoved: () => void;
 
   // --- Presentation timeline (deterministic: the frame is a pure function of the time) ---
   type Easing = 'smooth' | 'linear' | 'in' | 'out';
-  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'draw' | 'indicate' | 'camera' | 'orbit' | 'wait' | 'param' | 'fold'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing }
+  interface TimelineStep { action: 'show' | 'hide' | 'highlight' | 'draw' | 'indicate' | 'camera' | 'orbit' | 'wait' | 'param' | 'fold'; targets?: number[]; duration_ms: number; camera?: { x: number; y: number; zoom: number }; orbit?: { yaw: number; pitch: number; zoom: number }; caption?: string; param?: string; from?: number; to?: number; easing?: Easing; back?: boolean }
   let playing = false;
   let timelineSteps: TimelineStep[] = [];
   let presentTotal = 0;
@@ -116,13 +122,25 @@
 
   /** Folds everything that is marked on the paper, or opens it again: the other of what the last such step did. */
   function addFoldStep(): void {
-    const last = [...timelineSteps].reverse().find((step) => step.action === 'fold')?.to ?? 0, to = last > .5 ? 0 : 1;
+    const last = [...timelineSteps].reverse().find((step) => step.action === 'fold' && !step.targets?.length)?.to ?? 0, to = last > .5 ? 0 : 1;
     timelineSteps = [...timelineSteps, { action: 'fold', from: last, to, easing: 'smooth', duration_ms: 3000 }];
     syncTimeline();
   }
 
-  function describeStep(step: TimelineStep): string {
-    if (step.action === 'fold') return `fold: ${step.from} → ${step.to}`;
+  /** The creases that a click folds, one after the other: the one that is selected, or all that no step folds yet. */
+  $: folded = new Set(timelineSteps.flatMap((step) => (step.action === 'fold' ? step.targets ?? [] : [])));
+  $: chosen = creases.find((o) => o.id === selectedId);
+  $: toFold = chosen ? [chosen] : creases.filter((o) => !folded.has(o.id));
+  function addCreaseSteps(): void {
+    timelineSteps = [...timelineSteps, ...toFold.map(({ id }) => ({ action: 'fold' as const, targets: [id], from: 0, to: 1, easing: 'smooth' as const, back: true, duration_ms: 3200 }))];
+    syncTimeline();
+  }
+
+  function describeStep(step: TimelineStep, objects: GeometryObject[]): string {
+    if (step.action === 'fold') {
+      const crease = objects.find((o) => o.id === step.targets?.[0]);
+      return crease ? `fold ${objectTitle(crease)}` : `fold: ${step.from} → ${step.to}`;
+    }
     if (step.action === 'param') return `${step.param}: ${step.from} → ${step.to} (${step.easing ?? 'smooth'})`;
     if (step.action === 'orbit' && step.orbit) return `orbit: yaw ${Math.round(step.orbit.yaw * 180 / Math.PI)}°, pitch ${Math.round(step.orbit.pitch * 180 / Math.PI)}°, ×${step.orbit.zoom.toFixed(2)}`;
     return `${step.action}${step.targets ? ` #${step.targets.join(', #')}` : ''}`;
@@ -147,7 +165,7 @@
       readGeometry();
       if (mode === '3d') space3d?.sync(false);
     }
-    if (typeof frameData.fold === 'number') putShare(frameData.fold);
+    if (typeof frameData.fold === 'number') presentFold(frameData.fold, frameData.fold_along ?? null);
     if (frameData.orbit && mode === '3d') space3d?.setOrbit(frameData.orbit.yaw, frameData.orbit.pitch, frameData.orbit.zoom);
     if (frameData.camera) { view = { ...frameData.camera }; viewTarget = null; }
     kick();
@@ -194,7 +212,11 @@
     showFrame(0);
   }
 
+  /** The frame that the camera steps begin from and that is come back to, once the sheet has moved out of the way of the panel. */
+  export function rebase(to: CanvasView): void { baseView = { ...to }; }
+
   export function stopPresenting(): void {
+    if (timelineSteps.some((step) => step.action === 'fold')) openPaper();
     void endRecording(false);
     cancelAnimationFrame(playHandle);
     playing = false;
@@ -255,7 +277,7 @@
   function scrub(value: number): void { void endRecording(false); cancelAnimationFrame(playHandle); playing = false; showFrame(value); }</script>
 
 {#if presenting}
-  <aside use:scrolls class="present glass" bind:offsetHeight={presentHeight} aria-label="Presentation timeline" transition:glide>
+  <aside use:scrolls class="present glass" bind:offsetHeight={presentHeight} aria-label="Presentation timeline" ontransitionend={(event) => { if (event.target === event.currentTarget && event.propertyName === 'right') onmoved(); }} transition:glide>
     <header>
       <strong>Presentation</strong>
       <button class="pbtn" aria-label="Previous step" data-tip="Back · ←" disabled={presentTime <= 0} onclick={() => goStep(-1)}>‹</button>
@@ -279,6 +301,7 @@
         <button class="pbtn" onclick={() => addOrbitStep(false)}>+ Camera here</button>
         <button class="pbtn" onclick={() => addOrbitStep(true)}>+ Spin 360°</button>
       {/if}
+      {#if toFold.length}<button class="pbtn" transition:unfold={{ gap: 6 }} data-tip="The paper folds over and opens again" onclick={addCreaseSteps}>{chosen ? '+ Fold selected' : toFold.length === 1 ? '+ Fold the crease' : `+ Fold ${toFold.length} creases, one by one`}</button>{/if}
       {#if marked}<button class="pbtn" transition:unfold={{ gap: 6 }} onclick={addFoldStep}>+ Fold the paper</button>{/if}
       <button class="pbtn" onclick={() => addStep('wait')}>+ Pause</button>
     </div>
@@ -300,7 +323,7 @@
     <ol>
       {#each timelineSteps as step, index}
         <li>
-          <span>{describeStep(step)} · {step.duration_ms} ms</span>
+          <span>{describeStep(step, snapshot.objects)} · {step.duration_ms} ms</span>
           <input type="text" maxlength="200" placeholder="caption" bind:value={step.caption} onchange={syncTimeline} aria-label="Step caption" />
           <button class="pbtn" aria-label="Remove step" onclick={() => removeStep(index)}>✕</button>
           <div class="step-edit">
@@ -308,6 +331,7 @@
             {#if step.action === 'param' || step.action === 'fold'}
               <label>from <input type="number" step="any" bind:value={step.from} onchange={syncTimeline} aria-label="Start value" /></label>
               <label>to <input type="number" step="any" bind:value={step.to} onchange={syncTimeline} aria-label="End value" /></label>
+              {#if step.action === 'fold'}<button class="mini-toggle" aria-pressed={!!step.back} onclick={() => { step.back = !step.back; syncTimeline(); }}>{step.back ? 'opens again' : 'stays folded'}</button>{/if}
             {/if}
           </div>
         </li>

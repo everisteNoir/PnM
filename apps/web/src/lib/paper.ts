@@ -20,15 +20,24 @@ export const PAPERS: PaperEntry[] = [
 export const paperEntry = (paper: PaperConfig): PaperEntry | undefined =>
   PAPERS.find((p) => p.kind === paper.kind && (p.ratio === undefined || Math.abs(p.ratio / (paper.ratio ?? 1) - 1) < 1e-3));
 
+/** How far the folded parts of a line go when all is folded, in degrees, or nothing where they differ. */
+export const creaseAngle = ({ folds = [] }: GeometryObject): number | null => { const all = new Set(folds.map((part) => part.angle ?? 180)); return all.size > 1 ? null : all.size ? [...all][0] : 180; };
+
 /** The front and the back of the sheet as `r,g,b`: dark paper in space, plain colours on the Manim stage. Both are dark enough for bright lines. */
 const SPACE: Record<PaperColours, [string, string]> = {
   blue: ['17,31,58', '46,62,98'], red: ['56,22,28', '98,58,60'], green: ['14,44,40', '44,84,76'],
-  gold: ['50,38,14', '92,76,46'], violet: ['38,24,62', '72,56,104'], white: ['34,38,46', '66,71,82'],
+  gold: ['50,38,14', '92,76,46'], violet: ['38,24,62', '72,56,104'], white: ['96,102,114', '70,75,86'],
 };
 const MANIM: Record<PaperColours, [string, string]> = {
   blue: ['28,64,84', '70,108,126'], red: ['94,34,26', '132,78,68'], green: ['20,78,60', '66,116,98'],
-  gold: ['98,66,20', '134,106,64'], violet: ['66,50,96', '104,90,132'], white: ['62,60,56', '104,100,92'],
+  gold: ['98,66,20', '134,106,64'], violet: ['66,50,96', '104,90,132'], white: ['128,125,118', '100,97,90'],
 };
+/** The same in pictures on white, as the engine has it. */
+const PRINT: Record<PaperColours, [string, string]> = {
+  blue: ['225,234,246', '246,249,252'], red: ['246,229,229', '252,246,246'], green: ['225,240,235', '245,250,248'],
+  gold: ['245,236,214', '251,248,240'], violet: ['234,228,243', '249,246,252'], white: ['239,240,242', '251,252,252'],
+};
+export const paperOnWhite = (colours: PaperColours | undefined): [string, string] => PRINT[colours ?? 'blue'];
 export const paperInk = (colours: PaperColours | undefined): [string, string] => (isManim() ? MANIM : SPACE)[colours ?? 'blue'];
 export const COLOURS: PaperColours[] = ['blue', 'red', 'green', 'gold', 'violet', 'white'];
 /** What its size is, and from where to where the slider takes it. */

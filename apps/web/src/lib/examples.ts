@@ -8,6 +8,8 @@ export interface Example {
   blurb: string;
   /** Which view it opens in, shown on its card. */
   kind: '2D' | '3D';
+  /** Where its 3D view is seen from at first, when that is not where every other one is: around, and from how high, in radians, and how near. */
+  seen?: [yaw: number, pitch: number, zoom: number];
   /** Of a projective figure: opened with its dual beside it. */
   dual?: true;
   build: (engine: PnmEngine) => void;
@@ -19,6 +21,22 @@ const paper = (engine: PnmEngine): void => void engine.enter_paper('square', und
 const [A, B, C, D, , , , , , BC, CD, DA] = Array.from({ length: 12 }, (_, i) => i + 1);
 /** The crease that does what is said; of several the one with this number. */
 const fold = (engine: PnmEngine, index: number, ...onto: [point: number, target: number][]): number => engine.add_fold(onto.map(([point, target]) => ({ type: 'onto', point, target })), index, [], [], 0, 0)[0];
+/**
+ * The limbs of the lonely crane from its head round to its tail, each lying along an axis of its own that begins in the middle of the star:
+ * how far the pleat after it is folded, and its creases, from and to and how far each is folded, a mountain below zero. The two layers of a
+ * limb stay 8° apart. Where both of them bend, as in the arm, its ridge has to give way a little.
+ */
+const LIMBS: readonly [pleat: number, creases: [x: number, y: number, tox: number, toy: number, angle: number][]][] = [
+  [156, [[0, 0, 1.9779, 0, -172], [1.9779, 0, 1.8075, 0.5165, 172], [1.9779, 0, 2.9529, 0, 172], [2.9529, 0, 2.7808, 0.2753, -172], [2.9529, 0, 3.9, 0, -172]]],
+  [132, [[0, 0, 1.9779, 0, -172], [1.9779, 0, 1.5063, 0.5876, 172], [1.9779, 0, 1.5063, -0.5876, 172], [1.9779, 0, 2.6464, 0, 172], [2.6464, 0, 2.2991, 0.3926, -172],
+    [2.6464, 0, 2.2991, -0.3926, -172], [2.6464, 0, 3.4821, 0, -172], [3.4821, 0, 3.1448, 0.1831, 172], [3.4821, 0, 3.1448, -0.1831, 172], [3.4821, 0, 3.9, 0, 172]]],
+  [120, [[0, 0, 2.1729, 0, -172], [2.1729, 0, 1.5424, 0.5768, 172], [2.1729, 0, 1.7058, -0.5382, 172], [2.1729, 0, 2.3957, 0.0258, 172],
+    [2.3957, 0.0258, 2.366, 0.3785, 48], [2.3957, 0.0258, 2.4287, -0.3663, -48], [2.3957, 0.0258, 2.7857, 0.0464, 172], [2.7857, 0.0464, 2.7807, 0.275, 48],
+    [2.7857, 0.0464, 2.7927, -0.2768, -48], [2.7857, 0.0464, 3.2314, 0.0422, 172], [3.2314, 0.0422, 3.2358, 0.1625, 42], [3.2314, 0.0422, 3.2238, -0.1696, -42],
+    [3.2314, 0.0422, 3.9, 0, 172]]],
+  [132, [[0, 0, 1.9779, 0, -172], [1.9779, 0, 1.7622, 0.5272, 172], [1.9779, 0, 1.7622, -0.5272, 172], [1.9779, 0, 3.9, 0, 172]]],
+  [0, [[0, 0, 2.4514, 0, -172], [2.4514, 0, 1.6672, 0.544, 172], [2.4514, 0, 3.9, 0, 172]]],
+];
 const inversive = (engine: PnmEngine, ...kinds: InversiveObject['kind'][]): number[] => [...engine.add_inversive(JSON.stringify(kinds))];
 
 export const EXAMPLES: readonly Example[] = [
@@ -561,9 +579,9 @@ export const EXAMPLES: readonly Example[] = [
       engine.add_text('DM = {DM/CD:4} of the side', -1.2, -2.2);
       engine.add_text('DX = {DX/CD:4} of the side', -1.2, -2.9);
       steps(engine, [
-        { action: 'draw', targets: [crease], duration_ms: 1800, caption: 'The corner B onto M, the middle of the side' },
-        { action: 'draw', targets: [side], duration_ms: 1600, caption: 'The lower side of the paper lands here' },
-        { action: 'draw', targets: [cut], duration_ms: 1600, caption: 'It crosses the left side at two thirds' },
+        { action: 'fold', targets: [crease], from: 0, to: 1, back: true, duration_ms: 4200, caption: 'The corner B onto M, the middle of the side' },
+        { action: 'draw', targets: [side, image], duration_ms: 1600, caption: 'The lower side of the paper lands here' },
+        { action: 'draw', targets: [cut, x], duration_ms: 1600, caption: 'It crosses the left side at two thirds' },
       ]);
     },
   },
@@ -613,14 +631,61 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'crane',
     title: 'Crane',
-    blurb: 'The whole pattern of a crane, 89 creases, folded by one slider. Its neck and tail turn up when the body has closed.',
+    blurb: 'The whole pattern of a crane, 99 creases, folded by one slider. Its neck and tail turn up when the body has closed, and then it spreads its wings.',
     kind: '3D',
+    seen: [.2, .5, 1],
     build: (engine) => {
       engine.import_fold(crane, 'crane.fold');
       for (const { id, kind } of engine.snapshot().objects) if (kind.type === 'point') engine.set_hidden(id, true);
       steps(engine, [
-        { action: 'fold', from: 0, to: 1, easing: 'smooth', duration_ms: 9000, caption: '89 creases, all from the corners and the middles of the sides' },
-        { action: 'orbit', orbit: { yaw: 0.9 + Math.PI * 2, pitch: 0.45, zoom: 1 }, easing: 'linear', duration_ms: 6000 },
+        { action: 'fold', from: 0, to: 1, easing: 'smooth', duration_ms: 9000, caption: 'The body closes, the neck and the tail turn up, and the wings come down' },
+        { action: 'orbit', orbit: { yaw: 0.2 + Math.PI * 2, pitch: 0.4, zoom: 1.2 }, easing: 'smooth', duration_ms: 7000 },
+        { action: 'fold', from: 1, to: 0, easing: 'smooth', duration_ms: 6000 },
+      ]);
+    },
+  },
+  {
+    id: 'lonely-crane',
+    title: 'Lonely crane',
+    blurb: 'A crane that sits and hugs its knees. Its eight limbs come out of a star, which is a square folded in half four times and cut once, and every crease stops at an angle of its own.',
+    kind: '3D',
+    seen: [.35, .45, 1.15],
+    build: (engine) => {
+      engine.enter_paper('square', undefined, true);
+      engine.set_paper({ kind: 'square', size: 8, colours: 'white' });
+      const middle = engine.add_point(0, 0);
+      const half = (...conditions: object[]): number => engine.add_fold(conditions as Parameters<PnmEngine['add_fold']>[0], 0, [], [], 2, 0)[0];
+      const known = new Map<string, number>([['0,0', middle]]);
+      const at = (x: number, y: number): number => { const key = `${Math.round(x * 1e9)},${Math.round(y * 1e9)}`; if (!known.has(key)) known.set(key, engine.add_point(x, y)); return known.get(key)!; };
+      const round = (x: number, y: number, eighths: number): [number, number] => { const c = Math.cos(eighths * Math.PI / 4), s = Math.sin(eighths * Math.PI / 4); return [x * c - y * s, x * s + y * c]; };
+      const valley = round(1.5321, 0, .5);
+      // Each fold, and the cut, goes on from the paper as it lies folded.
+      engine.set_folded(1);
+      const level = half({ type: 'onto', point: A, target: D });
+      half({ type: 'onto', point: D, target: C });
+      const slant = half({ type: 'through', point: middle }, { type: 'through', point: C });
+      half({ type: 'align', line: slant, target: level });
+      // A cut takes the smaller part away, and here that is the star.
+      engine.turn_cut(engine.add_cut([0, 0, 0, 0], at(3.9, 0), at(...valley)));
+      engine.set_folded(0);
+      // The star lies open again: what it was folded along is not folded any more.
+      for (const { id, kind } of engine.snapshot().objects) if (kind.type === 'fold' || kind.type === 'fold_layer') { engine.fold_part(id, 0, 0, 0, true); engine.set_hidden(id, true); }
+      LIMBS.forEach(([pleat, creases], limb) => {
+        for (const [x, y, tox, toy, angle] of [...creases, ...(pleat ? [[0, 0, ...valley, pleat] as const] : [])]) {
+          const alone = limb % 4 === 0 && !y && !toy;
+          for (const side of alone ? [1] : [1, -1]) {
+            // Its head is to the left, where it is seen best at first.
+            const [from, to] = [round(x, side * y, side * limb + 5), round(tox, side * toy, side * limb + 5)];
+            const crease = engine.add_segment(at(...from), at(...to));
+            engine.fold_part(crease, 0, 0, angle < 0 ? 1 : 2, true);
+            engine.fold_to(crease, Math.abs(angle));
+          }
+        }
+      });
+      for (const { id, kind } of engine.snapshot().objects) if (kind.type === 'point') engine.set_hidden(id, true);
+      steps(engine, [
+        { action: 'fold', from: 0, to: 1, easing: 'smooth', duration_ms: 9000, caption: 'A star of eight points closes like an umbrella, and every limb goes its own way' },
+        { action: 'orbit', orbit: { yaw: 0.35 + Math.PI * 2, pitch: 0.4, zoom: 1.15 }, easing: 'smooth', duration_ms: 7000 },
         { action: 'fold', from: 1, to: 0, easing: 'smooth', duration_ms: 6000 },
       ]);
     },

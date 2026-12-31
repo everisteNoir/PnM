@@ -70,6 +70,21 @@ enum Part {
 }
 
 impl Folding {
+    /// How far it is folded, 0 to 1.
+    pub fn share(&self) -> f64 {
+        self.share
+    }
+
+    /// What it is folded along.
+    pub(crate) fn crease(&self) -> Crease {
+        self.crease
+    }
+
+    /// The same fold when it has gone all the way.
+    pub(crate) fn whole(self) -> Self {
+        Self { share: 1.0, ..self }
+    }
+
     /// The fold about `crease` with the part of the paper that `toward` is on turning, or else the smaller part.
     pub(crate) fn new(sheet: &Sheet, crease: Crease, toward: Option<Vec2>, share: f64) -> Self {
         let slack = PARAMETER_TOLERANCE * sheet.reach();
@@ -96,7 +111,7 @@ impl Folding {
     }
 
     /// Where the turning part has taken the place `p` of the sheet, seen from above.
-    fn seen_from_above(&self, p: Vec2) -> Vec2 {
+    pub(crate) fn seen_from_above(&self, p: Vec2) -> Vec2 {
         p + self.crease.normal * ((self.width() - 1.0) * self.crease.side(p))
     }
 

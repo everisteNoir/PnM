@@ -11,6 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MIN_STEP_MS: u32 = 50;
 pub const MAX_STEP_MS: u32 = 60_000;
 pub const MAX_CAPTION_CHARS: usize = 200;
+/// The part of a fold step in which paper that is still folded along something else opens first.
+const OPENS: f64 = 0.3;
+/// A fold step that goes back again is over at the first of these parts of it, and begins to open at the second.
+const OVER: f64 = 0.45;
+const BACK: f64 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,7 +38,8 @@ pub enum Action {
     Orbit,
     /// A slider (`param`) runs from `from` to `to`, so every graph, curve or 3D point that depends on it moves.
     Param,
-    /// The creases of a sheet of paper are folded from `from` to `to`, 0 (flat) to 1 (all the way).
+    /// A sheet of paper is folded from `from` to `to`, 0 (flat) to 1 (all the way): along the crease that is the target,
+    /// which is not seen before, or, without one, along all that are marked.
     Fold,
 }
 
@@ -112,6 +118,9 @@ pub struct Step {
     /// For [`Action::Param`]: the easing of the run (smooth when absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub easing: Option<Easing>,
+    /// For [`Action::Fold`]: the paper goes back to `from` before the step is over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
 }
 
 /// Everything the renderer needs at one instant.
@@ -128,6 +137,8 @@ pub struct Frame {
     pub params: BTreeMap<String, f64>,
     /// How far the paper is folded; present only when the timeline has a fold step.
     pub fold: Option<f64>,
+    /// The crease it is folded along; `None` for all that are marked.
+    pub fold_along: Option<ObjectId>,
     pub camera: Option<Camera>,
     /// The 3D view at this time; present only when the timeline has an orbit step.
     pub orbit: Option<Orbit>,
@@ -189,6 +200,9 @@ pub fn validate(steps: &[Step]) -> Result<(), GeometryError> {
                 if !share(step.from) || !share(step.to) {
                     return bad("a fold step needs start and end values between 0 and 1");
                 }
+                if step.targets.len() > 1 {
+                    return bad("a fold step folds along one crease, or along all that are marked");
+                }
             }
             _ => {}
         }
@@ -217,11 +231,11 @@ pub fn evaluate(
 ) -> Frame {
     let total = total_ms(steps);
     let time = time_ms.min(total);
-    // Objects introduced by a Show or Draw step start invisible.
+    // Objects introduced by a Show or Draw step, and creases by the step that folds them, start invisible.
     let mut alpha: BTreeMap<ObjectId, f64> = BTreeMap::new();
     for step in steps
         .iter()
-        .filter(|s| matches!(s.action, Action::Show | Action::Draw))
+        .filter(|s| matches!(s.action, Action::Show | Action::Draw | Action::Fold))
     {
         for id in &step.targets {
             alpha.insert(*id, 0.0);
@@ -236,7 +250,7 @@ pub fn evaluate(
     }
     let mut fold = (steps.iter())
         .find(|s| s.action == Action::Fold)
-        .and_then(|s| s.from);
+        .and_then(|s| Some((s.targets.first().copied(), s.from?)));
     let mut draw: BTreeMap<ObjectId, f64> = BTreeMap::new();
     let mut indicate: BTreeMap<ObjectId, f64> = BTreeMap::new();
     let mut highlight = BTreeSet::new();
@@ -295,12 +309,33 @@ pub fn evaluate(
             }
             Action::Fold => {
                 if let (Some(from), Some(to)) = (step.from, step.to) {
-                    let k = step.easing.unwrap_or_default().apply(progress);
-                    fold = Some(if progress >= 1.0 {
-                        to
-                    } else {
-                        from + (to - from) * k
+                    let along = step.targets.first().copied();
+                    let still = fold.filter(|(other, share)| *other != along && *share > 0.0);
+                    let part = match still {
+                        Some(_) => (progress - OPENS) / (1.0 - OPENS),
+                        None => progress,
+                    };
+                    let easing = step.easing.unwrap_or_default();
+                    fold = Some(match still {
+                        Some((other, share)) if part < 0.0 => {
+                            (other, share * (1.0 - ease(progress / OPENS)))
+                        }
+                        _ if step.back && progress >= 1.0 => (along, from),
+                        _ if step.back => {
+                            let open = easing.apply((part - BACK) / (1.0 - BACK));
+                            (
+                                along,
+                                from + (to - from) * (easing.apply(part / OVER) - open),
+                            )
+                        }
+                        // The end value is exact, as that of a slider is.
+                        _ if progress >= 1.0 => (along, to),
+                        _ => (along, from + (to - from) * easing.apply(part)),
                     });
+                    if let Some(id) = along {
+                        let shown = alpha.entry(id).or_insert(0.0);
+                        *shown = shown.max((part * 8.0).clamp(0.0, 1.0));
+                    }
                 }
             }
             Action::Orbit => {
@@ -344,7 +379,8 @@ pub fn evaluate(
         draw,
         indicate,
         params,
-        fold,
+        fold: fold.map(|(_, share)| share),
+        fold_along: fold.and_then(|(along, _)| along),
         camera: steps
             .iter()
             .any(|s| s.action == Action::Camera && s.camera.is_some())
@@ -375,6 +411,7 @@ mod tests {
             from: None,
             to: None,
             easing: None,
+            back: false,
         }
     }
     fn param_step(name: &str, from: f64, to: f64, ms: u32) -> Step {
@@ -592,5 +629,50 @@ mod tests {
             step(Action::Indicate, &[1], 500)
         ])
         .is_ok());
+    }
+
+    #[test]
+    fn a_crease_is_folded_and_opened_again_and_seen_from_then_on() {
+        let fold = |ids: &[u32], back: bool| Step {
+            from: Some(0.0),
+            to: Some(1.0),
+            back,
+            ..step(Action::Fold, ids, 1000)
+        };
+        let steps = [fold(&[1], true), fold(&[2], false), fold(&[], false)];
+        let at = |t| evaluate(&steps, t, HOME, SPIN);
+        let first = Some(ObjectId(1));
+        assert_eq!((at(0).fold, at(0).fold_along), (Some(0.0), first));
+        assert_eq!(
+            (at(0).alpha[&ObjectId(1)], at(300).alpha[&ObjectId(1)]),
+            (0.0, 1.0)
+        );
+        assert_eq!((at(500).fold, at(500).fold_along), (Some(1.0), first));
+        assert!(at(800).fold.is_some_and(|share| share > 0.0 && share < 1.0));
+        // It is open at the end of the step, and the crease stays.
+        assert_eq!(
+            (at(1000).fold, at(1000).alpha[&ObjectId(1)]),
+            (Some(0.0), 1.0)
+        );
+        assert_eq!(
+            (at(2000).fold, at(2000).fold_along),
+            (Some(1.0), Some(ObjectId(2)))
+        );
+        // Nothing jumps, not even where the paper is still folded along another crease: that one opens first.
+        let mut last = at(0);
+        for t in 1..=3000 {
+            let now = at(t);
+            let (a, b) = (last.fold.unwrap(), now.fold.unwrap());
+            assert!((a - b).abs() < 0.01, "{a} to {b} at {t}");
+            assert!(now.fold_along == last.fold_along || a.max(b) < 0.01, "{t}");
+            last = now;
+        }
+        assert_eq!((last.fold, last.fold_along), (Some(1.0), None));
+        assert!(validate(&[fold(&[1, 2], true)]).is_err());
+        // It is written down only where it is so.
+        let file = serde_json::to_string(&steps).unwrap();
+        assert_eq!(file.matches("\"back\":true").count(), 1);
+        assert!(!file.contains("\"back\":false"));
+        assert_eq!(serde_json::from_str::<Vec<Step>>(&file).unwrap(), steps);
     }
 }

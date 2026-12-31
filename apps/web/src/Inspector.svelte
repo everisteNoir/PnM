@@ -2,13 +2,13 @@
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import MathText from './lib/MathText.svelte';
-  import { foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
+  import { creaseAngle, foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
   import { glide } from './lib/motion';
   import { scrolls } from './lib/scroll';
   import Slider from './Slider.svelte';
   import { fixedPoints, toneOf } from './lib/palette';
   import { groupObjects, parentMap, GROUP_MODES, type GroupMode } from './lib/objectGroups';
-  import { isTransform, layerBit, objectDetails as detailsOf, objectSymbol, objectTitle } from './lib/objects';
+  import { isTransform, layerBit, objectDetails as detailsOf, objectLine as lineOf, objectSymbol, objectTitle, sidePlace } from './lib/objects';
   import { movesPoints } from './lib/geometries';
   import { ICONS } from './lib/icons';
   import { isAngle, isNamedCurve, isPointObject, isStraight, type Construction, type DashKind, type GeometryObject, type GraphAreaObject, type ObjectStyle, type PnmEngine, type PointPositions, type SolveReport, type SumRule, type Tool } from './lib/types';
@@ -75,6 +75,16 @@
     input.value = at[axis].toFixed(3);
   }
 
+  /** Folds a crease by another angle; what is no such angle is put back. */
+  function typeAngle(input: HTMLInputElement): void {
+    if (!selectedObject) return;
+    const typed = input.value.trim().replace(',', '.').replace(/\s*°$/, ''), angle = Number(typed);
+    if (typed && angle > 0 && angle <= 180) { engine!.fold_to(selectedObject.id, angle); refresh(); status = angle < 180 ? `The crease is folded by ${angle}°` : 'The crease is folded until the paper lies on itself'; }
+    else status = 'A crease is folded by more than 0° and up to 180°';
+    const now = creaseAngle(selectedObject);
+    input.value = now === null ? '' : `${now}°`;
+  }
+
   /** Gives a point another formula for one of its coordinates; one that means nothing is put back. */
   function typeFormula(input: HTMLInputElement, axis: 'x' | 'y'): void {
     if (selectedObject?.kind.type !== 'point_at') return;
@@ -139,11 +149,14 @@
     return mode === 'dependency' && engine ? parentMap(engine.dependency_pairs()) : new Map<number, number[]>();
   }
   const objectDetails = (object: GeometryObject) => detailsOf(object, movesPoints(model) || bendable ? positions : null);
+  const objectLine = (object: GeometryObject) => lineOf(object, movesPoints(model) || bendable ? positions : null);
   $: objectParents = parentsFor(snapshot, groupMode);
+  /** Where the selected point is on a side of the paper. It is read again as the points move. */
+  $: onSide = selectedObject && positions ? sidePlace(selectedObject.id) : null;
   /** The Objects tab's search box: matches a row's name, description, kind and number. */
   let objectFilter = '';
   $: needle = objectFilter.trim().toLowerCase();
-  $: shownObjects = needle ? snapshot.objects.filter((o) => `${objectTitle(o)} ${objectDetails(o)} ${o.kind.type.replaceAll('_', ' ')} #${o.id}`.toLowerCase().includes(needle)) : snapshot.objects;
+  $: shownObjects = needle ? snapshot.objects.filter((o) => `${objectTitle(o)} ${objectLine(o)} ${o.kind.type.replaceAll('_', ' ')} #${o.id}`.toLowerCase().includes(needle)) : snapshot.objects;
   /** The rows of the list. They wait while the panel is closed: every change would measure each row for a move nobody sees. */
   let objectGroups: ReturnType<typeof groupObjects> = [];
   $: if (open) objectGroups = groupObjects(shownObjects, groupMode, objectParents);
@@ -226,7 +239,7 @@
                   <div class="object-row" class:selected={selectedId === row.object.id} class:dim={row.object.hidden} role="button" tabindex="0" style:padding-left="{9 + row.depth * 14}px" animate:flip={{ duration: 220 }} in:glide={{ y: 4, duration: 180 }} out:glide={{ y: 0, duration: 140 }}
                     onclick={() => { selectedId = row.object.id; redraw(); }} oncontextmenu={(e) => { e.preventDefault(); selectedId = row.object.id; marqueeIds = []; redraw(); openObjectMenu([row.object.id], e.clientX, e.clientY); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedId = row.object.id; redraw(); } }}>
                     <span class="object-dot" style:color={row.object.style?.color ?? toneOf(row.object, pinnedPoints, !!snapshot.geometry?.finite)}>{objectSymbol(row.object)}</span>
-                    <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectDetails(row.object)}</small></span>
+                    <span class="object-text"><span class="object-label">{objectTitle(row.object)}</span><small>{objectLine(row.object)}</small></span>
                     <button class="row-action" aria-label={row.object.hidden ? 'Show object' : 'Hide object'} aria-pressed={!row.object.hidden} data-tip={row.object.hidden ? 'Show' : 'Hide'} onclick={(e) => { e.stopPropagation(); setVisible([row.object.id], !!row.object.hidden); }}><svg viewBox="0 0 24 24">{@html row.object.hidden ? ICONS.eyeOff : ICONS.eye}</svg></button>
                     <button class="row-action danger" aria-label="Delete object" data-tip="Delete" onclick={(e) => { e.stopPropagation(); deleteById(row.object.id); }}><svg viewBox="0 0 24 24">{@html ICONS.trash}</svg></button>
                   </div>
@@ -313,7 +326,12 @@
           <div class="property-row"><span>Size on canvas</span><button class="mini-toggle" aria-label="Size on canvas" aria-pressed={!currentStyle.size_hidden} onclick={() => applyStyle({ size_hidden: !currentStyle.size_hidden || undefined }, isAngle)}>{currentStyle.size_hidden ? 'hidden' : 'shown'}</button></div>
           <div class="property-row"><span>At 90°</span><button class="mini-toggle" aria-label="Square at 90°" aria-pressed={!!currentStyle.square} onclick={() => applyStyle({ square: !currentStyle.square || undefined }, isAngle)}>{currentStyle.square ? 'square' : 'arc'}</button></div>
         {/if}
+        {#if selectedObject.folds?.length}
+          {@const angle = creaseAngle(selectedObject)}
+          <div class="property-row" transition:slide={{ duration: 220 }}><span>Folded by</span><input class="name-input" type="text" inputmode="decimal" autocomplete="off" aria-label="How far the crease is folded, in degrees" data-tip="180° when all is folded; less, and the crease stops there" value={angle === null ? '' : `${angle}°`} placeholder="several" onchange={(event) => typeAngle(event.currentTarget)} /></div>
+        {/if}
         <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
+        {#if onSide}<div class="property-row" transition:slide={{ duration: 220 }}><span>Part of {onSide.side}</span><strong>{onSide.part}</strong></div>{/if}
         {#if selectedObject.kind.type === 'point'}
           {@const shownPosition = movesPoints(model) || bendable ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
           {@const still = pinnedPoints.has(selectedObject.id) || layerBit(lockedLayers, selectedObject.layer)}
@@ -328,13 +346,13 @@
           {/each}
         {:else if isPointObject(selectedObject)}
           {@const derivedPosition = positions.get(selectedObject.id)}
-          {#if derivedPosition}
+          {#if derivedPosition && !onSide}
             <div class="property-row"><span>x coordinate</span><strong>{derivedPosition.x.toFixed(3)}</strong></div>
             <div class="property-row"><span>y coordinate</span><strong>{derivedPosition.y.toFixed(3)}</strong></div>
-          {:else}
+          {:else if !onSide}
             <div class="property-row"><span>Position</span><strong>undefined</strong></div>
           {/if}
-          <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
+          {#if !onSide || selectedObject.kind.type !== 'point_on'}<div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>{/if}
         {:else}
           <div class="property-row detail-row"><span>{objectDetails(selectedObject)}</span></div>
         {/if}

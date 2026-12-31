@@ -68,7 +68,11 @@ fn top<T: Copy>(on: &On<T>, ranks: &[usize]) -> Option<(usize, T)> {
 }
 
 /// What the paper hides of a stroke: from where to where along it, under how many layers.
-fn hidden(ends: [Vec2; 2], rings: &[(&Vec<Vec2>, [f64; 4])], slack: f64) -> Vec<(f64, f64, usize)> {
+pub(crate) fn hidden(
+    ends: [Vec2; 2],
+    rings: &[(&Vec<Vec2>, [f64; 4])],
+    slack: f64,
+) -> Vec<(f64, f64, usize)> {
     let [a, b] = ends;
     let (way, long) = (b - a, a.distance(b));
     let mut stops = vec![0.0, 1.0];
@@ -246,7 +250,7 @@ impl Laid {
 
     /// How far the face is raised so that layers which lie on each other can be told apart.
     fn raised(&self, face: usize) -> Vec3 {
-        Vec3::new(0.0, 0.0, self.raise[face])
+        self.raise[face]
     }
 }
 
@@ -868,7 +872,8 @@ mod tests {
         c.fold_part(h, at(1.0, 0.0), Some(Mountain)).unwrap();
         let shut = laid(&c, 1.0);
         let layer = thickness(3) * shut.reach;
-        let mut levels: Vec<f64> = shut.raise.iter().map(|up| (up / layer).round()).collect();
+        let levels = shut.raise.iter().map(|up| (up.z / layer).round());
+        let mut levels: Vec<f64> = levels.collect();
         levels.sort_unstable_by(f64::total_cmp);
         assert_eq!(levels, [0.0, 1.0, 2.0, 3.0]);
         let view = c.laid_view(&shut);

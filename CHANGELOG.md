@@ -31,8 +31,23 @@ All notable changes to PnM are documented here.
   the rest, and the slider opens it fold by fold; paper that would tear is not folded. **Repeat a cell of creases** fills the sheet with what is
   marked in one cell, so that eight short creases make a Miura fold. **Cut** cuts the folded paper along a line, the smaller part falls off, and what
   is left opens to a star. SVG, PDF, TikZ and PNG show the sheet as it was cut.
+- **Creases that stop at an angle.** **Folded by**, in Properties of a crease that is marked, says how far it goes when all is folded: 180° or less. What
+  closes flat without such creases closes first, and then they bend what lies beyond them; `.fold` files keep the angle. So the example **Crane** is a
+  crane in the end, standing with its wings spread, and there is a second one, **Lonely crane**, that sits and hugs its knees: a star out of a square, folded in half
+  four times and cut once, with eight limbs that each go their own way.
 - **Crease patterns as `.fold` files.** The menu opens and writes the format that other origami programs share, and says what could not be kept. A
   pattern whose tips are turned inside out, as the neck and the tail of a crane, folds those after the rest, as hands do.
+- **A fold is a step of a presentation.** **+ Fold selected** folds the paper along the crease that is chosen and opens it again, and with none chosen
+  there is one step for each crease, one by one. The crease comes with its fold. A step can also leave the paper folded; the next one then opens it
+  first. While the presentation is open its panel stands beside or below the sheet, not on it, captions stand under the sheet, and the sheet in
+  space shows an object no sooner than its step.
+- **Folded paper in SVG, PDF, TikZ and PNG.** The sheet is drawn as it lies on the screen: its layers, front and back, and its creases only if they are
+  shown. Pictures of one fold at different angles have the same frame, so they can follow each other on slides.
+- **Arrows of a fold.** With **Arrows** on in the panel of the paper, the crease that is being folded stays dashed and an arrow goes from each
+  thing that the fold moves to where it comes to lie, with a dot where that is a place on a line, as in the drawings of the axioms: from where
+  it is now, so a sheet that is folded a quarter of the way shows both. In 2D and in 3D, and in every picture that is exported.
+- **Creases and points by what they are.** A crease is called by its axiom and what it brings together, `O2 · A → E`, and a point on a side of the sheet
+  says which part of the side is before it, `1/3 of AB`. The right-click menu of a crease folds the paper along it and makes it a mountain or a valley.
 - **Six examples of folding**: three folds that solve a cubic, an angle cut in three, thirds after Haga, four creases round a point, Miura-ori and a crane.
 - **More solids, and any of them opened to its net.** In flat space there are tools for the tetrahedron, octahedron, dodecahedron, icosahedron,
   cuboctahedron and truncated octahedron on an edge of your own, and **Polyhedron on chosen points** makes the solid that four or more points
@@ -41,8 +56,11 @@ All notable changes to PnM are documented here.
   whichever way round they are chosen. The geometry **Polyhedra** has the surfaces of nine solids now instead of three.
 - **A figure of any geometry on a web page or a slide, with one line of HTML.** **Copy embed code** in the menu copies an `<iframe>` whose address holds
   the whole figure, so no file has to lie on a server. It opens as it was seen: in 2D or 3D, in the same theme, with or without grid and
-  axes. Paper with creases has its slider **Fold** in the frame. `scale` keeps the lines sharp on slides that are enlarged to the screen, and `fold`
+  axes. `scale` keeps the lines sharp on slides that are enlarged to the screen, and `fold`
   says how far paper is folded. `docs/EMBEDDING.md` has a part on Slidev.
+- **The sliders of a geometry in a frame.** Paper has its slider **Fold** there, and a tap on a crease chooses the one it folds; with `controls=1`, which
+  **Copy embed code** writes while the panel is open, the other geometries have theirs too: *K* and Time, the norm, the surfaces, the solids. A button
+  changes between 2D and 3D. `crease` names the one crease that `fold` folds, and `arrows=1` shows the way it goes.
 - **From the plane into space and back without a break.** It takes about a second and a half. First the plane is seen from straight above: its axes
   and its grid become those of space, the negative halves of the axes going back into the origin, and one picture takes over from the other in its
   place. Then the view tilts, the z-axis grows out of the origin, and what is curved rises: the torus and the Möbius strip are rolled up from their
@@ -240,6 +258,8 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **An embedded figure hides its buttons and sliders** until the mouse comes to the foot of the frame, or a finger taps there. They fade in, stay while
+  they are used, and fade away. This goes for the frames that are on web pages already.
 - **The geometry button is always there,** in 3D and in the curved planes too, and so is the list of all geometries behind it. From space the
   figure is laid flat first and then takes on the geometry that is chosen.
 - **Pyramids and prisms are easier to make.** The base ends when its first corner is chosen again; then choose the apex, or click beside it, and it is
@@ -339,6 +359,8 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Menus give the key that fits the view, **0**: **F** takes a tool. It works in 3D too.
+- On a sheet of paper the menu no longer offers **Functions & equations**, which are not drawn there.
 - The row **Examples** of the menu had a switch beside its number, which switched nothing.
 - The globe opened in 3D while the copies of a figure were still spreading, or their tiles fading, came out tiny in the middle of the
   screen. It now has its full size at once.

@@ -5,7 +5,7 @@
 //! They follow the cell, and where a line of the figure is folded already nothing is laid over it.
 
 use crate::origami::Sheet;
-use crate::pattern::{FoldWay, MAX_FOLDED};
+use crate::pattern::{Bend, MAX_FOLDED};
 use crate::{
     cross, dot, Construction, GeometryError, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE,
 };
@@ -14,7 +14,7 @@ use crate::{
 pub const MAX_STEPS: u16 = 64;
 
 /// A crease that is folded, from one end to the other.
-pub(crate) type Crease = (Vec2, Vec2, FoldWay);
+pub(crate) type Crease = (Vec2, Vec2, Bend);
 
 /// The parallelogram with the corner `at` and the sides `along` and `up`.
 #[derive(Debug, Clone, Copy)]
@@ -255,7 +255,7 @@ impl Construction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use FoldWay::{Mountain, Valley};
+    use crate::pattern::FoldWay::{self, Mountain, Valley};
 
     fn at(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)

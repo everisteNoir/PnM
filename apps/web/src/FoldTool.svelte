@@ -1,7 +1,7 @@
 <script lang="ts">
   import { DrawnCrease, FoldArrow, type Chord, type Turn } from './lib/drawnCrease';
   import { eased, glide, unfold } from './lib/motion';
-  import { objectTitle } from './lib/objects';
+  import { foldWords, paperName } from './lib/objects';
   import { toneOfKind, wayColor } from './lib/palette';
   import { WAY_DASH } from './lib/paper';
   import { accent, uiFont } from './lib/renderer';
@@ -141,22 +141,9 @@
   }
   const ofLines = (step: Step) => step === 'lines' || step === 'itself';
 
-  /** What an object is called in a condition: a side of the paper or a segment by its ends. */
-  function nameOf(id: number): string {
-    const o = object(id);
-    if (!o) return `#${id}`;
-    if (o.label) return o.label;
-    const { kind } = o;
-    const ends = kind.type === 'segment' ? [kind.data.start, kind.data.end].map((end) => object(end)?.label)
-      : kind.type === 'paper_edge' ? edgeEnds(kind.data.index) : [];
-    return ends.length === 2 && ends.every(Boolean) ? ends.join('') : objectTitle(o);
-  }
-  function edgeEnds(index: number): (string | undefined)[] {
-    const corners = snapshot.objects.flatMap((o) => (o.kind.type === 'paper_corner' ? [{ index: o.kind.data.index, label: o.label }] : []));
-    return [index, (index + 1) % corners.length].map((at) => corners.find((c) => c.index === at)?.label);
-  }
+  const nameOf = (id: number): string => paperName(id, snapshot.objects);
   // The names are read again when the objects change.
-  const words = (c: FoldCondition, _of: Construction): string => (c.type === 'through' ? `through ${nameOf(c.point)}` : c.type === 'itself' ? `${nameOf(c.line)} onto itself` : `${nameOf(c.type === 'onto' ? c.point : c.line)} → ${nameOf(c.target)}`);
+  const words = (c: FoldCondition, of: Construction): string => foldWords(c, of.objects);
 
   /** What can be combined with what is being dragged now: the one condition that leaves the crease free to move. */
   const before = (): FoldCondition | null => (conditions.length === 1 && !whole(conditions[0]) ? conditions[0] : null);

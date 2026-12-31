@@ -54,6 +54,7 @@ These are new kinds of content in fields and objects there already were, so the 
 - An `implicit` object whose `expression` has one of `<`, `<=`, `>`, `>=` is an inequality. A `function` such as `x >= 0` from an older project is still the graph of 0 and 1 it was.
 - A formula may call `f'(…)`, `f''(…)` and `integral(…, a, b)`. In a file where a slider or a function is called `integral`, the word means that. A `function` keeps its name in `label`, as before: one written as `f(x) = …` in an older file without a `label` still has none.
 - A `graph_area` object, also only in a Euclidean document, is the region between the graph of `function` and Ox, or that of `other`, `from` one `x` `to` another. Both ends are formulas, and `refs` lists the names of objects in them, as in an equation. Optional: `area: true`, its number is the area and not the integral, and `sum` (`rule`: `left`, `right`, `middle`, `lower`, `upper`, `trapezoid` or `point`; `parts`: how many strips, a formula; and, only with `point`, `at`: where on its strip the height is taken, from 0 to 1, a formula of sliders and of `i`, the number of the strip). `size_hidden` in its style hides the number.
+- A step of `timeline` with `"action": "fold"` may name one crease in `targets`: it folds the paper along that one, and not along all that are marked. With `"back": true` the paper opens again before the step is over.
 - A slider of `parameters` may have a `step`: its value is then `min` and a whole number of steps, never beyond `max`. A value in a file that stands between two steps goes to the nearest. Without `step` a slider takes any value, as before.
 - A `dilate` with `"by": "2k"` takes its factor from that formula of sliders; `factor` is what it was when it was made.
 - `point_on` and `tangent_at` may name a `function`; the `parameter` of the point is its x.
@@ -79,11 +80,12 @@ FOLD is a JSON format for origami, by Erik Demaine, Jason Ku and Robert Lang. `c
 | `M` and `V` | A segment folded as a mountain or a valley; edges that go straight on in the same way become one |
 | `F`, `U` | A segment that is not folded |
 | No assignment | The sign of the fold angle |
-| Fold angles other than 0° and ±180° | Folded all the way, and reported |
+| Fold angles between 0° and ±180° | The angle the crease stops at |
+| Fold angles beyond ±180° | Folded by 180°, and reported |
 | `C`, `J`, other frames, `faceOrders` and other fields | Left out, and reported |
 | A folded form, vertices at different heights, an outline that goes in or has holes, more than 8 corners, more than 4,000 folded creases | Refused, with the reason |
 
-Written are the sheet, every line on it with the way it is folded, the copies of a repeated cell, cut edges as border, and the faces. Left out, and listed when the file is saved, are points on no crease, circles, texts, measurements, sliders, constraints, hidden objects and the steps of a presentation. A round sheet is written as a polygon, and that one, like a sheet with a hole, cannot be read back.
+Written are the sheet, every line on it with the way it is folded and how far, the copies of a repeated cell, cut edges as border, and the faces. Left out, and listed when the file is saved, are points on no crease, circles, texts, measurements, sliders, constraints, hidden objects and the steps of a presentation. A round sheet is written as a polygon, and that one, like a sheet with a hole, cannot be read back.
 
 ## GeoGebra `.ggb` — what is supported (Phase 3)
 

@@ -17,7 +17,7 @@
 //! and vanish, the one that is left keeps its number.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::bend::round_up;
 use crate::geometry::{
@@ -618,6 +618,33 @@ pub(crate) fn crease_of(
 
 pub(crate) fn no_longer() -> GeometryError {
     GeometryError::Refused("the paper is not folded like that any more".into())
+}
+
+/// What is said of the creases and the points of a sheet beside the drawing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PaperFacts {
+    /// Which of the seven axioms made each crease, where one did.
+    pub axioms: BTreeMap<ObjectId, u8>,
+    /// Where the points on the sides of the sheet are.
+    pub places: BTreeMap<ObjectId, SidePlace>,
+}
+
+/// A point on a side of the sheet: how much of the side is before it, from its first corner on.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SidePlace {
+    pub side: ObjectId,
+    pub ratio: f64,
+    /// The same as a fraction, if it is one with a denominator below a hundred.
+    pub fraction: Option<[u32; 2]>,
+}
+
+/// The fraction with the least denominator, below a hundred, that a ratio between 0 and 1 is.
+fn fraction(ratio: f64) -> Option<[u32; 2]> {
+    (2..100).find_map(|parts| {
+        let near = (ratio * f64::from(parts)).round();
+        ((ratio * f64::from(parts) - near).abs() <= PARAMETER_TOLERANCE * f64::from(parts))
+            .then_some([near as u32, parts])
+    })
 }
 
 /// One of the folds that do what is asked.
@@ -1284,6 +1311,51 @@ impl Construction {
             [Onto { .. }, Itself { .. }] | [Itself { .. }, Onto { .. }] => Some(7),
             _ => None,
         }
+    }
+
+    /// What a drawing says of its creases and of the points on the sides of its sheet.
+    pub fn paper_facts(&self) -> PaperFacts {
+        let mut out = PaperFacts::default();
+        for object in &self.objects {
+            if let ObjectKind::Fold { conditions, .. } = &object.kind {
+                if let Some(axiom) = self.fold_axiom(conditions) {
+                    out.axioms.insert(object.id, axiom);
+                }
+            }
+        }
+        let (Some(paper), Some(sheet)) = (self.paper(), self.paper_sheet()) else {
+            return out;
+        };
+        let (corners, slack) = (paper.corners(), PARAMETER_TOLERANCE * sheet.reach());
+        for (id, p) in self.positions() {
+            let part = |o: &crate::GeometryObject| o.kind.is_paper();
+            if self.get(id).is_none_or(part) {
+                continue;
+            }
+            for side in &self.objects {
+                let ObjectKind::PaperEdge { index } = side.kind else {
+                    continue;
+                };
+                let i = usize::from(index);
+                let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+                let long = a.distance(b);
+                let along = (b - a) * (1.0 / long);
+                let (at, off) = (dot(along, p - a), cross(along, p - a));
+                // At a corner it is on no side more than on the other.
+                if off.abs() <= slack && at > slack && at < long - slack {
+                    let (side, ratio) = (side.id, at / long);
+                    let fraction = fraction(ratio);
+                    let place = SidePlace {
+                        side,
+                        ratio,
+                        fraction,
+                    };
+                    out.places.insert(id, place);
+                    break;
+                }
+            }
+        }
+        out
     }
 
     /// Every fold that does what the conditions say, each once.
@@ -2237,5 +2309,40 @@ mod tests {
         refused("\"index\": 3", "\"index\": 5");
         refused("\"family\": \"origami\"", "\"family\": \"euclidean\"");
         refused("\"size\": 8.0", "\"size\": -8.0");
+    }
+
+    #[test]
+    fn creases_have_their_axiom_and_points_on_a_side_their_ratio() {
+        let mut c = Construction::new_origami();
+        let (a, b) = (corner(&c, "A"), corner(&c, "B"));
+        let ab = side(&c, 0);
+        let [from, to] = [a, b].map(|id| c.point_position(id).unwrap());
+        let at = |t: f64| from + (to - from) * t;
+        let third = c.add_point(at(1.0 / 3.0)).unwrap();
+        let odd = c.add_point(at(0.4137)).unwrap();
+        let inside = c.add_point(Vec2::new(0.3, 0.2)).unwrap();
+        let on_corner = c.add_point(from).unwrap();
+        let crease = c
+            .add_fold(
+                vec![Onto {
+                    point: a,
+                    target: third,
+                }],
+                0,
+            )
+            .unwrap();
+        let facts = c.paper_facts();
+        assert_eq!(facts.axioms, BTreeMap::from([(crease, 2)]));
+        let place = facts.places[&third];
+        assert_eq!((place.side, place.fraction), (ab, Some([1, 3])));
+        let place = facts.places[&odd];
+        assert!((place.ratio - 0.4137).abs() < 1e-12);
+        assert_eq!(place.fraction, None);
+        // Neither a point inside, nor one at a corner, nor the corners themselves.
+        assert_eq!(facts.places.len(), 2, "{facts:?}");
+        assert!(!facts.places.contains_key(&inside) && !facts.places.contains_key(&on_corner));
+        assert_eq!(Construction::new().paper_facts(), PaperFacts::default());
+        assert_eq!(fraction(0.375), Some([3, 8]));
+        assert_eq!(fraction(std::f64::consts::FRAC_1_SQRT_2), None);
     }
 }

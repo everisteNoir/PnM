@@ -82,12 +82,28 @@ impl FoldWay {
     }
 }
 
+/// How a crease is folded and how far, in degrees; without an angle by half a turn, until the paper lies on itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Bend {
+    pub way: FoldWay,
+    pub angle: Option<f64>,
+}
+
+impl From<FoldWay> for Bend {
+    fn from(way: FoldWay) -> Self {
+        Self { way, angle: None }
+    }
+}
+
 /// A part of a line that is folded, from where the line `from` crosses it to where `to` does. Without one of them, or when it
 /// crosses no more, the part goes on to the end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FoldedPart {
     pub way: FoldWay,
+    /// How far it is folded when all is, in degrees; without it by half a turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<ObjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -99,6 +115,7 @@ impl FoldedPart {
     pub(crate) fn whole(way: FoldWay) -> Self {
         Self {
             way,
+            angle: None,
             from: None,
             to: None,
         }
@@ -158,6 +175,8 @@ impl Stretch {
 pub struct CreasePart {
     pub ends: [Vec2; 2],
     pub way: Option<FoldWay>,
+    /// Where it stops short of half a turn, in degrees.
+    pub angle: Option<f64>,
     span: (f64, f64),
     bounds: (Option<ObjectId>, Option<ObjectId>),
 }
@@ -168,6 +187,8 @@ pub struct PatternEdge {
     pub ends: [usize; 2],
     /// `None` on the border of the paper.
     pub way: Option<FoldWay>,
+    /// Where it stops short of half a turn, in degrees.
+    pub angle: Option<f64>,
     /// The faces on the left and on the right of the way from the first end to the second.
     pub faces: [Option<usize>; 2],
 }
@@ -224,8 +245,11 @@ impl Places {
 impl Pattern {
     /// Cuts a sheet along `creases`.
     #[cfg(test)]
-    pub(crate) fn of(sheet: &Sheet, creases: &[Crease]) -> Self {
-        Self::cut(sheet, creases, &Cuts::default())
+    pub(crate) fn of(sheet: &Sheet, creases: &[(Vec2, Vec2, FoldWay)]) -> Self {
+        let creases: Vec<Crease> = (creases.iter())
+            .map(|(a, b, way)| (*a, *b, (*way).into()))
+            .collect();
+        Self::cut(sheet, &creases, &Cuts::default())
     }
 
     /// The same of a sheet that has been cut: without the parts that are gone. A crease it was folded along then, and is not
@@ -233,12 +257,12 @@ impl Pattern {
     pub(crate) fn cut(sheet: &Sheet, creases: &[Crease], cuts: &Cuts) -> Self {
         let slack = PARAMETER_TOLERANCE * sheet.reach();
         let mut places = Places::new(slack);
-        let mut edges: HashMap<(usize, usize), Option<FoldWay>> = HashMap::new();
+        let mut edges: HashMap<(usize, usize), Option<Bend>> = HashMap::new();
         let flat = (cuts.edges.iter().map(|(_, ends)| ends)).chain(&cuts.creases);
         // What is folded comes last, and stays where both are in one place.
         let all = (flat.map(|[a, b]| (*a, *b, None)))
             .chain(creases.iter().map(|(a, b, way)| (*a, *b, Some(*way))));
-        let (lines, ways): (Vec<Stretch>, Vec<Option<FoldWay>>) = all
+        let (lines, ways): (Vec<Stretch>, Vec<Option<Bend>>) = all
             .filter_map(|(a, b, way)| Some((Stretch::between(a, b, slack)?, way)))
             .unzip();
         let border = border_of(sheet, &lines, slack);
@@ -293,7 +317,7 @@ impl Pattern {
             let before = edge.faces;
             edge.faces = before.map(|face| face.and_then(|f| names[f]));
             if edge.faces.contains(&None) {
-                edge.way = None;
+                (edge.way, edge.angle) = (None, None);
             }
             edge.faces != [None; 2]
         });
@@ -318,10 +342,10 @@ impl Pattern {
 
     fn faced(
         corners: Vec<Vec2>,
-        edges: HashMap<(usize, usize), Option<FoldWay>>,
+        edges: HashMap<(usize, usize), Option<Bend>>,
         loose: Vec<Vec2>,
     ) -> Self {
-        let mut list: Vec<((usize, usize), Option<FoldWay>)> = edges.into_iter().collect();
+        let mut list: Vec<((usize, usize), Option<Bend>)> = edges.into_iter().collect();
         list.sort_by_key(|(ends, _)| *ends);
         // Every edge is gone along both ways: `2e` from its first end to its second, `2e + 1` back.
         let mut leaving: Vec<Vec<(f64, usize)>> = vec![Vec::new(); corners.len()];
@@ -373,9 +397,10 @@ impl Pattern {
             }
         }
         let edges = (list.into_iter().enumerate())
-            .map(|(e, ((a, b), way))| PatternEdge {
+            .map(|(e, ((a, b), folded))| PatternEdge {
                 ends: [a, b],
-                way,
+                way: folded.map(|f| f.way),
+                angle: folded.and_then(|f| f.angle),
                 faces: [of[2 * e], of[2 * e + 1]],
             })
             .collect();
@@ -455,14 +480,27 @@ impl Pattern {
             .collect()
     }
 
-    /// The corners inside the paper round which it does not lie flat when all is folded.
+    /// The same with the creases that stop short of half a turn left as they were.
+    pub(crate) fn shut(&self) -> Self {
+        let mut out = self.clone();
+        for edge in out.edges.iter_mut().filter(|e| e.angle.is_some()) {
+            (edge.way, edge.angle) = (None, None);
+        }
+        out
+    }
+
+    /// The corners inside the paper round which it does not lie flat when all is folded. Where a crease stops short of half a
+    /// turn it is not meant to.
     pub fn stiff(&self) -> Vec<usize> {
+        let short = self.edges.iter().filter(|e| e.angle.is_some());
+        let short: Vec<usize> = short.flat_map(|e| e.ends).collect();
         let fans = self.fans().into_iter().enumerate();
-        fans.filter(|(_, fan)| {
-            fan.as_ref().is_some_and(|fan| {
-                let rays = fan.iter().map(|(at, way)| (*at, Some(*way))).collect();
-                !Fan { rays, inside: true }.verdict().is_flat()
-            })
+        fans.filter(|(i, fan)| {
+            !short.contains(i)
+                && fan.as_ref().is_some_and(|fan| {
+                    let rays = fan.iter().map(|(at, way)| (*at, Some(*way))).collect();
+                    !Fan { rays, inside: true }.verdict().is_flat()
+                })
         })
         .map(|(i, _)| i)
         .collect()
@@ -647,7 +685,7 @@ fn border_of(sheet: &Sheet, lines: &[Stretch], slack: f64) -> Vec<Vec2> {
 /// Takes away what cannot be folded: creases that end on the paper, and those that touch neither the border nor another that
 /// does.
 fn prune(
-    edges: &mut HashMap<(usize, usize), Option<FoldWay>>,
+    edges: &mut HashMap<(usize, usize), Option<Bend>>,
     places: &[Vec2],
     rim: &[usize],
     loose: &mut Vec<Vec2>,
@@ -939,6 +977,7 @@ impl Construction {
                 CreasePart {
                     ends: [line.at(pair[0].0), line.at(pair[1].0)],
                     way: part.map(|f| f.way),
+                    angle: part.and_then(|f| f.angle),
                     span: (pair[0].0, pair[1].0),
                     bounds: (pair[0].1, pair[1].1),
                 }
@@ -950,9 +989,10 @@ impl Construction {
     pub fn crease_parts(&self) -> Vec<(ObjectId, Vec<CreasePart>)> {
         let mut out = self.own_parts();
         for (id, creases) in self.repeats() {
-            let part = |(a, b, way): Crease| CreasePart {
+            let part = |(a, b, folded): Crease| CreasePart {
                 ends: [a, b],
-                way: Some(way),
+                way: Some(folded.way),
+                angle: folded.angle,
                 span: (0.0, a.distance(b)),
                 bounds: (None, None),
             };
@@ -1024,14 +1064,22 @@ impl Construction {
     ) -> Result<(), GeometryError> {
         let (mut parts, here) = self.parts_near(id, at)?;
         parts[here].way = way;
+        if way.is_none() {
+            parts[here].angle = None;
+        }
         let mut folds: Vec<FoldedPart> = Vec::new();
         for (i, part) in parts.iter().enumerate() {
             let Some(way) = part.way else { continue };
             match folds.last_mut() {
                 // The part before is folded the same way: they are one.
-                Some(last) if i > 0 && parts[i - 1].way == Some(way) => last.to = part.bounds.1,
+                Some(last)
+                    if i > 0 && (parts[i - 1].way, last.angle) == (Some(way), part.angle) =>
+                {
+                    last.to = part.bounds.1
+                }
                 _ => folds.push(FoldedPart {
                     way,
+                    angle: part.angle,
                     from: part.bounds.0,
                     to: part.bounds.1,
                 }),
@@ -1051,8 +1099,27 @@ impl Construction {
     pub fn fold_line(&mut self, id: ObjectId, way: Option<FoldWay>) -> Result<(), GeometryError> {
         self.parts_near(id, Vec2::ZERO)?;
         let object = self.objects.iter_mut().find(|o| o.id == id);
-        object.ok_or(GeometryError::UnknownObject(id))?.folds =
-            way.into_iter().map(FoldedPart::whole).collect();
+        let folds = &mut object.ok_or(GeometryError::UnknownObject(id))?.folds;
+        let angle = folds.first().and_then(|part| part.angle);
+        let whole = |way| FoldedPart {
+            angle,
+            ..FoldedPart::whole(way)
+        };
+        *folds = way.into_iter().map(whole).collect();
+        Ok(())
+    }
+
+    /// Says how far the folded parts of the line `id` are folded when all is, in degrees: 180, or less.
+    pub fn fold_to(&mut self, id: ObjectId, angle: f64) -> Result<(), GeometryError> {
+        if !(angle > 0.0 && angle <= 180.0) {
+            return Err(GeometryError::Refused(
+                "a crease is folded by more than 0 and up to 180 degrees".into(),
+            ));
+        }
+        let object = self.objects.iter_mut().find(|o| o.id == id);
+        for part in &mut object.ok_or(GeometryError::UnknownObject(id))?.folds {
+            part.angle = Some(angle).filter(|a| *a < 180.0);
+        }
         Ok(())
     }
 
@@ -1062,13 +1129,17 @@ impl Construction {
         for (_, parts) in self.own_parts() {
             let mut before = None;
             for part in parts {
-                if let Some(way) = part.way {
+                let folded = part.way.map(|way| Bend {
+                    way,
+                    angle: part.angle,
+                });
+                if let Some(folded) = folded {
                     match out.last_mut() {
-                        Some(last) if before == Some(way) => last.1 = part.ends[1],
-                        _ => out.push((part.ends[0], part.ends[1], way)),
+                        Some(last) if before == Some(folded) => last.1 = part.ends[1],
+                        _ => out.push((part.ends[0], part.ends[1], folded)),
                     }
                 }
-                before = part.way;
+                before = folded;
             }
         }
         out
@@ -1141,7 +1212,7 @@ impl Construction {
             }
         }
         for (id, creases) in self.repeats() {
-            for (a, b, way) in creases {
+            for (a, b, folded) in creases {
                 let Some((line, t)) = Stretch::between(a, b, slack)
                     .and_then(|line| Some((line, line.holds(at, slack)?)))
                 else {
@@ -1149,7 +1220,8 @@ impl Construction {
                 };
                 let part = CreasePart {
                     ends: [a, b],
-                    way: Some(way),
+                    way: Some(folded.way),
+                    angle: folded.angle,
                     span: (0.0, line.length),
                     bounds: (None, None),
                 };
@@ -1260,11 +1332,7 @@ impl Construction {
             gap,
         })?;
         if let (Some(way), Some(object)) = (way, self.objects.iter_mut().find(|o| o.id == new)) {
-            object.folds.push(FoldedPart {
-                way,
-                from: None,
-                to: None,
-            });
+            object.folds.push(FoldedPart::whole(way));
         }
         Ok(new)
     }
@@ -1370,7 +1438,7 @@ impl Construction {
     fn creased_pattern(&self) -> Option<Pattern> {
         let sheet = self.paper_sheet()?;
         let creases: Vec<Crease> = (self.creased(&sheet).iter())
-            .map(|line| (line.from, line.at(line.length), FoldWay::Valley))
+            .map(|line| (line.from, line.at(line.length), FoldWay::Valley.into()))
             .collect();
         (creases.len() <= MAX_FOLDED).then(|| Pattern::cut(&sheet, &creases, &self.cuts()))
     }
@@ -1536,6 +1604,33 @@ mod tests {
         // Without the line between them two parts are one, and folded one way.
         assert_eq!(ways(&c)[1..].len(), 1);
         assert!(ways(&c)[1].is_some());
+    }
+
+    #[test]
+    fn a_crease_keeps_the_angle_it_is_folded_by() {
+        let mut c = Construction::new_origami();
+        let ends = [at(-3.0, 0.0), at(3.0, 0.0)].map(|p| c.add_point(p).unwrap());
+        let line = c.add_segment(ends[0], ends[1]).unwrap();
+        let angles = |c: &Construction| -> Vec<Option<f64>> {
+            c.get(line).unwrap().folds.iter().map(|p| p.angle).collect()
+        };
+        c.fold_part(line, at(0.0, 0.0), Some(Valley)).unwrap();
+        c.fold_to(line, 90.0).unwrap();
+        assert_eq!(angles(&c), [Some(90.0)]);
+        for wrong in [0.0, -20.0, 181.0, f64::NAN] {
+            assert!(c.fold_to(line, wrong).is_err());
+        }
+        // Folded the other way it goes as far as before; taken off and folded again, all the way.
+        c.fold_part(line, at(0.0, 0.0), Some(Mountain)).unwrap();
+        assert_eq!(angles(&c), [Some(90.0)]);
+        let again = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(angles(&again), [Some(90.0)]);
+        c.fold_part(line, at(0.0, 0.0), None).unwrap();
+        c.fold_part(line, at(0.0, 0.0), Some(Valley)).unwrap();
+        assert_eq!(angles(&c), [None]);
+        c.fold_to(line, 90.0).unwrap();
+        c.fold_to(line, 180.0).unwrap();
+        assert_eq!(angles(&c), [None]);
     }
 
     #[test]

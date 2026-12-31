@@ -11,14 +11,14 @@ use crate::places::Drawn;
 use crate::{Construction, ObjectId, ObjectKind, Style, Vec2};
 
 /// The width of the SVG, whose pixels the sizes below are in.
-const WIDTH_PX: f64 = 1200.0;
+pub(crate) const WIDTH_PX: f64 = 1200.0;
 const ANGLE_RADIUS_PX: f64 = 34.0;
 const ANGLE_LABEL_PX: f64 = 58.0;
 /// How far from a corner what is said of it begins.
 const CORNER_LABEL_PX: f64 = 14.0;
 /// The least room between it and the creases beside it.
 const CREASE_GAP_PX: f64 = 4.0;
-const ARROW_PX: f64 = 10.0;
+pub(crate) const ARROW_PX: f64 = 10.0;
 /// How far below a dimension line its number is centred.
 const BELOW_PX: f64 = 15.0;
 /// Height of one line of a text object, and its distance from the left of where it stands.
@@ -136,20 +136,56 @@ pub(crate) fn zero_ring(at: Vec2, size: f64, style: Style) -> ScenePath {
     }
 }
 
-/// A filled arrowhead at `tip`, pointing away from `from`.
-fn arrowhead(tip: Vec2, from: Vec2, size: f64, style: Style) -> Option<ScenePath> {
+/// The outline of an arrowhead at `tip`, pointing away from `from`: the tip first and last.
+pub(crate) fn head_of(tip: Vec2, from: Vec2, size: f64) -> Option<[Vec2; 4]> {
     let along = tip - from;
     let length = along.length();
-    if length <= 0.0 {
-        return None;
-    }
     let back = along * (-size / length);
     let side = Vec2::new(-back.y, back.x) * 0.31;
+    (length > 0.0).then(|| [tip, tip + back + side, tip + back - side, tip])
+}
+
+/// A filled arrowhead at `tip`, pointing away from `from`.
+fn arrowhead(tip: Vec2, from: Vec2, size: f64, style: Style) -> Option<ScenePath> {
     Some(ScenePath {
-        runs: vec![vec![tip, tip + back + side, tip + back - side, tip]],
+        runs: vec![head_of(tip, from, size)?.to_vec()],
         filled: true,
         style,
     })
+}
+
+/// Texts, line by line, standing above and to the right of where they are.
+pub(crate) fn add_texts(construction: &Construction, scene: &mut Scene) {
+    let unit = scene.width() / WIDTH_PX;
+    let shown = |id: ObjectId| construction.get(id).filter(|o| !o.hidden);
+    let live = construction.live_texts();
+    for (id, corner) in construction.text_positions() {
+        let Some(object) = shown(id) else { continue };
+        let corner = construction.view_map().text_place(corner);
+        let ObjectKind::Text { content, math, .. } = &object.kind else {
+            continue;
+        };
+        let content = live.get(&id).map_or(content, |text| &text.shown);
+        let lines: Vec<&str> = content.lines().collect();
+        for (row, line) in lines.iter().enumerate() {
+            let up = (lines.len() - row) as f64 - 0.5;
+            scene.texts.push(SceneText {
+                of: Some((id, corner)),
+                tex: math.then(|| (*line).into()),
+                name: false,
+                position: corner + Vec2::new(TEXT_INSET_PX, up * TEXT_LINE_PX) * unit,
+                rotation: 0.0,
+                text: if *math {
+                    crate::tex::plain_text(line)
+                } else {
+                    (*line).into()
+                },
+                from_left: true,
+                serif: false,
+                scale: 1.0,
+            });
+        }
+    }
 }
 
 pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
@@ -206,35 +242,7 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         });
     }
 
-    // Texts, line by line, standing above and to the right of where they are.
-    let live = construction.live_texts();
-    for (id, corner) in construction.text_positions() {
-        let Some(object) = shown(id) else { continue };
-        let corner = construction.view_map().text_place(corner);
-        let ObjectKind::Text { content, math, .. } = &object.kind else {
-            continue;
-        };
-        let content = live.get(&id).map_or(content, |text| &text.shown);
-        let lines: Vec<&str> = content.lines().collect();
-        for (row, line) in lines.iter().enumerate() {
-            let up = (lines.len() - row) as f64 - 0.5;
-            scene.texts.push(SceneText {
-                of: Some((id, corner)),
-                tex: math.then(|| (*line).into()),
-                name: false,
-                position: corner + Vec2::new(TEXT_INSET_PX, up * TEXT_LINE_PX) * unit,
-                rotation: 0.0,
-                text: if *math {
-                    crate::tex::plain_text(line)
-                } else {
-                    (*line).into()
-                },
-                from_left: true,
-                serif: false,
-                scale: 1.0,
-            });
-        }
-    }
+    add_texts(construction, scene);
 
     // The marks of lines, and the names of curves in the size of the names of points and centred.
     let named = |o: &crate::GeometryObject| {

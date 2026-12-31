@@ -107,8 +107,8 @@ export interface PaperNow {
   all: boolean;
   /** The lines that are folded for good, in their parts. */
   creases: Map<number, WayRun[]>;
-  /** How much of the creases is seen. */
-  shown: number;
+  /** How much of the creases is seen, and of the one whose fold is shown with its arrows. */
+  shown: number; told: { id: number; share: number } | null;
   /** How far the faces between the creases show in two colours, and on the flat sheet those in the second one. */
   two: number; tint: Float64Array[];
   checks: CornerCheck[];
@@ -116,6 +116,7 @@ export interface PaperNow {
   stiff: Vec2[];
 }
 let paper: PaperNow | null = null;
+const creaseShare = (id: number): number => (paper ? Math.max(paper.shown, paper.told?.id === id ? paper.told.share : 0) : 1);
 export function setPaper(next: PaperNow | null): void { paper = next; }
 /** How much is left of each point that paper lies over, and whether that is still changing. */
 const covers = new Map<number, number>();
@@ -492,7 +493,7 @@ export function hitTestCurve(
   let nearest: number | null = null;
   let nearestDistance = tolerance;
   for (const object of construction.objects) {
-    if (object.hidden || (paper && paper.shown < .5 && isCrease(object))) continue;
+    if (object.hidden || (paper && isCrease(object) && creaseShare(object.id) < .5)) continue;
     let distance = Infinity;
     const dots = finite?.dots.get(object.id) ?? [];
     for (let i = 0; i < dots.length; i += 2) {
@@ -677,7 +678,7 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
   } else if (object.hidden) {
     alpha = lit ? .3 : 0; // a hidden object can still be peeked at while selected
   }
-  if (paper && paper.shown < 1 && !lit && isCrease(object)) alpha *= paper.shown;
+  if (paper && paper.shown < 1 && !lit && isCrease(object)) alpha *= creaseShare(object.id);
   const timeline = extras.timeline?.get(object.id);
   return timeline === undefined ? alpha : alpha * timeline;
 }

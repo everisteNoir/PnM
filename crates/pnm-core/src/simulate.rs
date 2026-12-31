@@ -7,7 +7,8 @@
 //! method, so that the same crease pattern always folds in the same way.
 //!
 //! The state in which all is folded flat is not simulated: each face is put there by the reflections in the creases between
-//! it and the face that lies still.
+//! it and the face that lies still. Creases that stop short of half a turn wait for it where they can: when all else has
+//! closed, what lies beyond them turns as a whole. Where the paper does not close without them they are folded with the rest.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,6 +32,8 @@ const FACE: f64 = 1.5;
 const DAMPING: f64 = 1.0e-5;
 /// The share of the way at which reverse folds begin.
 const REVERSE: f64 = 0.6;
+/// The share of the way at which all else has closed when creases that stop short of half a turn wait for it.
+const CLOSED: f64 = 0.8;
 /// How often a place of rest is improved at most, and how small a step, as a share of the sheet, is none.
 const TURNS: usize = 12;
 const REST: f64 = 1.0e-7;
@@ -48,12 +51,69 @@ struct Triangle {
 struct Hinge {
     /// The ends of the side, the corner on its left and the one on its right.
     at: [usize; 4],
-    /// Where it strives: half a turn as a valley (1) or as a mountain (-1), or to stay flat (0).
+    /// The triangles on its left and on its right.
+    sides: [usize; 2],
+    /// Where it strives: half a turn as a valley (1) or as a mountain (-1), less of it, or to stay flat (0).
     way: f64,
     /// The same before the reverse folds are made.
     first: f64,
+    /// Where it turns to once all else has closed.
+    after: f64,
     /// The root of its stiffness.
     pull: f64,
+}
+
+/// A motion of space that keeps all distances: `p -> at + x p.x + y p.y + z p.z`.
+#[derive(Debug, Clone, Copy)]
+struct Motion {
+    at: Vec3,
+    axes: [Vec3; 3],
+}
+
+impl Motion {
+    const STILL: Self = Self {
+        at: Vec3::new(0.0, 0.0, 0.0),
+        axes: [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ],
+    };
+
+    /// The turn by `angle` about the way from `p` to `q`, anticlockwise when it comes towards the eye.
+    fn about(p: Vec3, q: Vec3, angle: f64) -> Option<Self> {
+        let along = q.sub(p).normalized()?;
+        let (sin, cos) = angle.sin_cos();
+        let axes = Self::STILL.axes.map(|v| {
+            let own = along.scale(v.dot(along) * (1.0 - cos));
+            own.add(v.scale(cos)).add(along.cross(v).scale(sin))
+        });
+        let turn = Self {
+            axes,
+            ..Self::STILL
+        };
+        Some(Self {
+            at: p.sub(turn.go(p)),
+            ..turn
+        })
+    }
+
+    fn turned(&self, v: Vec3) -> Vec3 {
+        let [x, y, z] = self.axes;
+        x.scale(v.x).add(y.scale(v.y)).add(z.scale(v.z))
+    }
+
+    fn go(&self, p: Vec3) -> Vec3 {
+        self.at.add(self.turned(p))
+    }
+
+    /// First `other`, then this one.
+    fn after(&self, other: &Self) -> Self {
+        Self {
+            at: self.go(other.at),
+            axes: other.axes.map(|v| self.turned(v)),
+        }
+    }
 }
 
 /// The strain at one place: what each bar and hinge contributes, how that changes, and how far the hinges are folded.
@@ -98,6 +158,9 @@ pub struct Simulation {
     likely: Vec<Option<Step>>,
     /// The state folded flat, if there is one.
     flat: Option<Vec<Vec3>>,
+    /// Whether there are creases that stop short of half a turn, and whether they wait until all else has closed.
+    short: bool,
+    waits: bool,
     /// Where the corners of each face of the pattern are on the pieces.
     rings: Vec<Vec<Spot>>,
     /// The state that was asked for last, and what is drawn on the paper in every state.
@@ -115,8 +178,8 @@ pub struct Laid {
     pub rings: Vec<Vec<Vec3>>,
     /// The faces from the lowest to the highest, seen from above.
     pub order: Vec<usize>,
-    /// How far each face is raised for the layers to be told apart.
-    pub raise: Vec<f64>,
+    /// How far each face is raised for the layers to be told apart, and where to.
+    pub raise: Vec<Vec3>,
     /// How far the face that lies still is above the table, on which the lowest place of the paper lies.
     pub lift: f64,
     /// How far all is folded, 0 to 1.
@@ -235,6 +298,18 @@ fn turn([a, b, c, d]: [Vec3; 4]) -> Option<(f64, [Vec3; 4])> {
 impl Simulation {
     /// Gets a crease pattern ready. The face that `hold` is on lies still, or else the largest one.
     pub(crate) fn new(sheet: &Sheet, pattern: Pattern, hold: Option<Vec2>) -> Option<Self> {
+        let folds = |short: bool| {
+            let creases = pattern.edges.iter().filter(|e| e.way.is_some());
+            creases.into_iter().any(|e| e.angle.is_some() == short)
+        };
+        let waiting =
+            (folds(true) && folds(false)).then(|| Self::built(sheet, pattern.clone(), hold, true));
+        let waiting = waiting.flatten().filter(|s| s.bent(1.0).is_some());
+        waiting.or_else(|| Self::built(sheet, pattern, hold, false))
+    }
+
+    /// The same, creases that stop short of half a turn being folded with the rest or, if they are to wait, after it.
+    fn built(sheet: &Sheet, pattern: Pattern, hold: Option<Vec2>, waits: bool) -> Option<Self> {
         let reach = sheet.reach();
         let slack = PARAMETER_TOLERANCE;
         // The drawn rim of a round sheet has many corners at which nothing happens.
@@ -289,10 +364,10 @@ impl Simulation {
         }
         // Every side of a triangle with the corner on its left.
         let mut sides: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
-        for t in &triangles {
+        for (n, t) in triangles.iter().enumerate() {
             for i in 0..3 {
                 let key = (t.at[i], t.at[(i + 1) % 3]);
-                sides.insert(key, (t.at[(i + 2) % 3], t.face));
+                sides.insert(key, (t.at[(i + 2) % 3], n));
             }
         }
         let holding = hold.and_then(|p| {
@@ -304,17 +379,27 @@ impl Simulation {
             on.map(|t| t.face)
         });
         let base = holding.unwrap_or_else(|| pattern.base());
-        type Ways = [Option<FoldWay>; 2];
-        let ways: HashMap<(usize, usize), Ways> = (pattern.edges.iter())
-            .zip(pattern.before_reverse_folds(base))
-            .filter(|(e, _)| e.way.is_some())
-            .map(|(e, first)| ((place[e.ends[0]], place[e.ends[1]]), [e.way, first]))
-            .collect();
-        let half_turns = |way: &Option<FoldWay>| match way {
-            Some(FoldWay::Valley) => 1.0,
-            Some(FoldWay::Mountain) => -1.0,
+        let closing = if waits {
+            pattern.shut()
+        } else {
+            pattern.clone()
+        };
+        let half_turns = |way: Option<FoldWay>, angle: Option<f64>| match way {
+            Some(FoldWay::Valley) => angle.unwrap_or(180.0) / 180.0,
+            Some(FoldWay::Mountain) => -angle.unwrap_or(180.0) / 180.0,
             None => 0.0,
         };
+        // How each crease is folded with the rest, first and in the end, and how after it.
+        let ways: HashMap<(usize, usize), [f64; 3]> = (pattern.edges.iter())
+            .zip(&closing.edges)
+            .zip(closing.before_reverse_folds(base))
+            .filter(|((e, _), _)| e.way.is_some())
+            .map(|((e, closing), first)| {
+                let after = e.way.filter(|_| closing.way.is_none());
+                let ways = [closing.way, first, after].map(|way| half_turns(way, e.angle));
+                ((place[e.ends[0]], place[e.ends[1]]), ways)
+            })
+            .collect();
         let (mut bars, mut hinges) = (Vec::new(), Vec::new());
         let mut keys: Vec<(usize, usize)> = sides.keys().copied().collect();
         keys.sort_unstable();
@@ -325,17 +410,21 @@ impl Simulation {
             }
             let long = corners[a].distance(corners[b]);
             bars.push((a, b, long));
-            let (left, face) = sides[&(a, b)];
+            let (left, on) = sides[&(a, b)];
             if let Some((right, other)) = back {
-                let way = ways.get(&(a, b)).or_else(|| ways.get(&(b, a)));
-                let ([way, first], stiff) = match way {
-                    Some(ways) if face != *other => (ways.each_ref().map(half_turns), 1.0),
-                    _ => ([0.0; 2], FACE),
+                let known = ways.get(&(a, b)).or_else(|| ways.get(&(b, a)));
+                let known = known.filter(|_| triangles[on].face != triangles[*other].face);
+                let [way, first, after] = known.copied().unwrap_or_default();
+                let stiff = match known {
+                    Some(_) if after == 0.0 => 1.0,
+                    _ => FACE,
                 };
                 hinges.push(Hinge {
                     at: [a, b, left, *right],
+                    sides: [on, *other],
                     way,
                     first,
+                    after,
                     pull: stiff * long.sqrt(),
                 });
             }
@@ -350,6 +439,8 @@ impl Simulation {
         });
         let mut out = Self {
             base,
+            short: pattern.edges.iter().any(|e| e.angle.is_some()),
+            waits,
             pattern: Rc::new(pattern),
             of: None,
             reach,
@@ -366,7 +457,7 @@ impl Simulation {
             last: None,
             drawn: Rc::default(),
         };
-        out.flat = out.folded_flat();
+        out.flat = out.folded_flat(&closing);
         let open = out.laid(0.0);
         out.rings = (out.pattern.faces.iter().enumerate())
             .map(|(face, ring)| {
@@ -397,20 +488,18 @@ impl Simulation {
         self.flat.is_some()
     }
 
-    /// Where the reflections in the creases take the corners when all is folded.
-    fn folded_flat(&self) -> Option<Vec<Vec3>> {
-        if !self.pattern.stiff().is_empty() {
+    /// Where the reflections in the creases of `pattern` take the corners when all is folded.
+    fn folded_flat(&self, pattern: &Pattern) -> Option<Vec<Vec3>> {
+        if pattern.edges.iter().any(|e| e.angle.is_some()) || !pattern.stiff().is_empty() {
             return None;
         }
         // Each face is moved by `p -> at + x p.x + y p.y`.
         type Motion = [Vec2; 3];
         let go = |[at, x, y]: Motion, p: Vec2| at + x * p.x + y * p.y;
-        let faces = self.pattern.faces.len();
+        let faces = pattern.faces.len();
         let mut beside = vec![Vec::new(); faces];
-        for (edge, left, right) in self.pattern.hinges() {
-            let ends = edge
-                .ends
-                .map(|i| self.pattern.corners[i] * (1.0 / self.reach));
+        for (edge, left, right) in pattern.hinges() {
+            let ends = edge.ends.map(|i| pattern.corners[i] * (1.0 / self.reach));
             let folds = edge.way.is_some();
             beside[left].push((right, ends, folds));
             beside[right].push((left, ends, folds));
@@ -471,6 +560,143 @@ impl Simulation {
             }
         }
         Some(out)
+    }
+
+    /// How each triangle is moved out of the flat state when the creases that waited are folded `part` of their way; `None` when
+    /// there is no such state, or the ways round to a triangle take it to different places.
+    fn bent(&self, part: f64) -> Option<Vec<Motion>> {
+        let flat = self.flat.as_ref()?;
+        let mut beside = vec![Vec::new(); self.triangles.len()];
+        for hinge in &self.hinges {
+            let [a, b] = [flat[hinge.at[0]], flat[hinge.at[1]]];
+            let [left, right] = hinge.sides;
+            let angle = PI * hinge.after * part;
+            beside[left].push((right, Motion::about(a, b, -angle)?));
+            beside[right].push((left, Motion::about(a, b, angle)?));
+        }
+        let mut motions: Vec<Option<Motion>> = vec![None; self.triangles.len()];
+        let mut queue = vec![self.of_face[self.base][0]];
+        let mut at = 0;
+        let slack = PARAMETER_TOLERANCE * self.triangles.len() as f64;
+        loop {
+            if at == queue.len() {
+                // What has been cut loose from the rest stays where it was.
+                match motions.iter().position(Option::is_none) {
+                    Some(loose) => queue.push(loose),
+                    None => return motions.into_iter().collect(),
+                }
+            }
+            let on = queue[at];
+            at += 1;
+            let motion = *motions[on].get_or_insert(Motion::STILL);
+            for (other, turn) in &beside[on] {
+                let new = motion.after(turn);
+                match motions[*other] {
+                    None => {
+                        motions[*other] = Some(new);
+                        queue.push(*other);
+                    }
+                    Some(known) => {
+                        let same = |a: Vec3, b: Vec3| a.sub(b).length() <= slack;
+                        let ends = self.triangles[*other].at.map(|i| flat[i]);
+                        if !ends.iter().all(|p| same(known.go(*p), new.go(*p))) {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The `levels` of the faces once what lies beyond the creases that waited has left the rest: its own layers close up, against
+    /// the side of the paper it was on. With them the level of that side, about which such a face has turned; the rest have their own.
+    fn closed_up(&self, levels: &[usize]) -> [Vec<usize>; 2] {
+        let mut part: Vec<usize> = (0..levels.len()).collect();
+        for hinge in self.hinges.iter().filter(|h| h.after == 0.0) {
+            let [a, b] = hinge.sides.map(|t| part[self.triangles[t].face]);
+            part.iter_mut().filter(|p| **p == b).for_each(|p| *p = a);
+        }
+        let (mut out, mut sides) = (levels.to_vec(), levels.to_vec());
+        let most = levels.iter().copied().max().unwrap_or(0);
+        for own in 0..levels.len() {
+            if own == part[self.base] {
+                continue;
+            }
+            let faces = || (0..levels.len()).filter(|f| part[*f] == own);
+            let mut kinds: Vec<usize> = faces().map(|f| levels[f]).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            let (Some(low), Some(high)) = (kinds.first(), kinds.last()) else {
+                continue;
+            };
+            let (first, side) = if low + high < most {
+                (*low, *low)
+            } else {
+                (high + 1 - kinds.len(), *high)
+            };
+            for f in faces() {
+                out[f] = first + kinds.partition_point(|level| *level < levels[f]);
+                sides[f] = side;
+            }
+        }
+        [out, sides]
+    }
+
+    /// Turns the paper so that its middle, if creases meet there, stays level with the faces round it. On the last step to the flat
+    /// state, of which `open` is left, it comes to stand on its edge.
+    fn level(&self, pieces: &[Piece], open: f64) -> Motion {
+        let slack = PARAMETER_TOLERANCE * self.reach;
+        let middle = |p: &Piece| p.on.iter().position(|on| on.length() <= slack);
+        let round = || pieces.iter().filter_map(|p| Some((p, middle(p)?)));
+        let Some(o) = round().next().map(|(p, i)| p.at[i]) else {
+            return Motion::STILL;
+        };
+        let up = round().fold(Vec3::new(0.0, 0.0, 0.0), |sum, (p, _)| {
+            sum.add(p.at[1].sub(p.at[0]).cross(p.at[2].sub(p.at[0])))
+        });
+        let up = Vec3::new(up.x, up.y, up.z * open);
+        let axis = if up.y.abs() < up.x.abs() {
+            Vec3::new(0.0, 1.0, 0.0)
+        } else {
+            Vec3::new(1.0, 0.0, 0.0)
+        };
+        let Some((up, x)) = (up.normalized()).zip(axis.cross(up).normalized()) else {
+            return Motion::STILL;
+        };
+        let y = up.cross(x);
+        // Round the upright they stay as near to where they were as they can.
+        let (mut cos, mut sin) = (0.0, 0.0);
+        for (p, i) in round() {
+            for k in [(i + 1) % 3, (i + 2) % 3] {
+                let v = p.at[k].sub(o);
+                let v = Vec2::new(v.dot(x), v.dot(y));
+                cos += dot(v, p.on[k]);
+                sin += cross(v, p.on[k]);
+            }
+        }
+        let long = cos.hypot(sin);
+        if long <= slack * slack {
+            return Motion::STILL;
+        }
+        let (cos, sin) = (cos / long, sin / long);
+        let rows = [
+            x.scale(cos).sub(y.scale(sin)),
+            x.scale(sin).add(y.scale(cos)),
+            up,
+        ];
+        let [a, b, c] = rows;
+        let turn = Motion {
+            at: Vec3::new(0.0, 0.0, 0.0),
+            axes: [
+                Vec3::new(a.x, b.x, c.x),
+                Vec3::new(a.y, b.y, c.y),
+                Vec3::new(a.z, b.z, c.z),
+            ],
+        };
+        Motion {
+            at: turn.turned(o).scale(-1.0),
+            ..turn
+        }
     }
 
     fn strain(&self, places: &[Vec3], before: &[f64], share: f64) -> Option<Strain> {
@@ -668,7 +894,12 @@ impl Simulation {
         if let Some(last) = self.last.as_ref().filter(|last| last.share == share) {
             return last.clone();
         }
-        let at = share * STEPS as f64;
+        let closing = if self.waits {
+            (share / CLOSED).min(1.0)
+        } else {
+            share
+        };
+        let at = closing * STEPS as f64;
         let (low, high) = (at.floor() as usize, at.ceil() as usize);
         let (from, to) = (self.step(low), self.step(high));
         let part = at - low as f64;
@@ -679,7 +910,7 @@ impl Simulation {
                 .collect()
         };
         let places = between(&from, &to, part);
-        // Folded flat, the faces lie on each other as they did on the way there.
+        // Bend flat, the faces lie on each other as they did on the way there.
         let leaning = if at > (STEPS - 1) as f64 {
             let last = self.step(STEPS - 1);
             between(&last, &last, 0.0)
@@ -695,17 +926,57 @@ impl Simulation {
                 })
                 .collect()
         };
-        let (order, levels) = stacked(&pieces_at(&leaning), &self.of_face, self.reach);
-        let lift = -places.iter().map(|p| p.z).fold(0.0, f64::min);
-        let places: Vec<Vec3> = (places.iter())
-            .map(|p| p.add(Vec3::new(0.0, 0.0, lift)))
+        let (mut pieces, mut leaning) = (pieces_at(&places), pieces_at(&leaning));
+        let (mut order, levels) = stacked(&leaning, &self.of_face, self.reach);
+        let up = |levels: &[usize]| crate::layers::raise(levels, closing, self.reach);
+        let mut raise: Vec<Vec3> = (up(&levels).iter())
+            .map(|up| Vec3::new(0.0, 0.0, *up))
             .collect();
+        if self.short {
+            let part = ((share - CLOSED) / (1.0 - CLOSED)).max(0.0);
+            let closed = (self.waits).then(|| self.closed_up(&levels).map(|levels| up(&levels)));
+            let bent = (self.waits && part > 0.0)
+                .then(|| self.bent(part))
+                .flatten();
+            let open = if self.waits {
+                (STEPS as f64 - at).min(1.0)
+            } else {
+                1.0
+            };
+            let level = self.level(if self.waits { &leaning } else { &pieces }, open);
+            for (i, (piece, leaning)) in pieces.iter_mut().zip(&mut leaning).enumerate() {
+                let motion = bent.as_ref().map_or(level, |bent| {
+                    let own = bent[i];
+                    level.after(&Motion {
+                        at: own.at.scale(self.reach),
+                        ..own
+                    })
+                });
+                piece.at = piece.at.map(|p| motion.go(p));
+                leaning.at = leaning.at.map(|p| motion.go(p));
+                if self.of_face[piece.face][0] == i {
+                    let up = |z: f64| Vec3::new(0.0, 0.0, z);
+                    // Where nothing waits, the angles keep the layers apart.
+                    raise[piece.face] = closed.as_ref().map_or(up(0.0), |[closed, sides]| {
+                        let (open, side) = (raise[piece.face].z, sides[piece.face]);
+                        let own = open + (closed[piece.face] - open) * part - side;
+                        level.turned(up(side)).add(motion.turned(up(own)))
+                    });
+                }
+            }
+            order = stacked(&leaning, &self.of_face, self.reach).0;
+        }
+        let low = pieces.iter().flat_map(|p| p.at).map(|p| p.z);
+        let lift = -low.fold(0.0, f64::min);
+        for at in pieces.iter_mut().flat_map(|p| &mut p.at) {
+            at.z += lift;
+        }
         let mut out = Laid {
-            pieces: pieces_at(&places),
+            pieces,
             pattern: self.pattern.clone(),
             rings: Vec::new(),
             order,
-            raise: crate::layers::raise(&levels, share, self.reach),
+            raise,
             lift,
             share,
             reach: self.reach,
@@ -902,7 +1173,10 @@ fn stacked(pieces: &[Piece], of_face: &[Vec<usize>], reach: f64) -> (Vec<usize>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cut::Cuts;
     use crate::geometry::{PaperConfig, PaperKind};
+    use crate::pattern::Bend;
+    use crate::repeat::Crease;
     use FoldWay::{Mountain, Valley};
 
     fn at(x: f64, y: f64) -> Vec2 {
@@ -1102,8 +1376,99 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_crease_stops_at_its_angle() {
+        let sheet = PaperConfig::of(PaperKind::Square).sheet();
+        let short = |way, angle| Bend {
+            way,
+            angle: Some(angle),
+        };
+        let made = |creases: &[Crease]| {
+            let pattern = Pattern::cut(&sheet, creases, &Cuts::default());
+            Simulation::new(&sheet, pattern, None).unwrap()
+        };
+        let up = (at(1.0, -4.0), at(1.0, 4.0));
+        let mut alone = made(&[(up.0, up.1, short(Mountain, 70.0))]);
+        assert!(!alone.waits && !alone.is_flat());
+        for share in [0.0, 0.5, 1.0] {
+            let laid = alone.laid(share);
+            let end = laid.lay(laid.faces_at(at(3.0, 0.0), 1e-9)[0], at(4.0, 2.0));
+            let (sin, cos) = f64::to_radians(70.0 * share).sin_cos();
+            let there = Vec3::new(1.0 + 3.0 * cos, 2.0, laid.lift - 3.0 * sin);
+            assert!(end.sub(there).length() < 5e-3, "{share} {end:?} {there:?}");
+            assert!(end.z.abs() < 5e-3);
+        }
+        // Bend in half first, and then both layers a quarter of the way up.
+        let mut both = made(&[
+            (at(-4.0, 0.0), at(4.0, 0.0), Valley.into()),
+            (at(1.0, -4.0), at(1.0, 0.0), short(Valley, 90.0)),
+            (at(1.0, 0.0), at(1.0, 4.0), short(Mountain, 90.0)),
+        ]);
+        assert!(both.waits && both.is_flat());
+        let shut = both.laid(CLOSED);
+        assert!(shut.rings.iter().flatten().all(|p| p.z.abs() < 1e-9));
+        let done = both.laid(1.0);
+        assert!(stretch(&done) < 1e-9);
+        let [one, two] = [at(4.0, 4.0), at(4.0, -4.0)].map(|corner| {
+            let face = done.faces_at(corner, 1e-9)[0];
+            let end = done.lay(face, corner);
+            assert!((end.x - 1.0).abs() < 1e-9, "{end:?}");
+            done.raise[face]
+        });
+        // The two layers are held apart along the way they face now.
+        let apart = one.sub(two);
+        assert!(apart.x.abs() > 1e-3, "{apart:?}");
+        assert!(apart.y.abs().max(apart.z.abs()) < 1e-9, "{apart:?}");
+        // The other way it cannot be: the layers would have to part.
+        let mut torn = made(&[
+            (at(-4.0, 0.0), at(4.0, 0.0), Valley.into()),
+            (at(1.0, -4.0), at(1.0, 0.0), short(Valley, 90.0)),
+            (at(1.0, 0.0), at(1.0, 4.0), short(Valley, 90.0)),
+        ]);
+        assert!(!torn.waits);
+        assert!(torn.laid(1.0).rings.iter().flatten().all(|p| p.is_valid()));
+    }
+
+    #[test]
+    fn pleats_that_stop_short_stand_like_an_umbrella() {
+        let sheet = PaperConfig::of(PaperKind::Square).sheet();
+        let creases: Vec<Crease> = (0..8)
+            .map(|i| {
+                let (sin, cos) = (f64::from(i) * PI / 4.0).sin_cos();
+                let (_, far) = sheet.chord(Vec2::ZERO, at(cos, sin)).unwrap();
+                let (way, angle) = if i % 2 == 0 {
+                    (Valley, 90.0)
+                } else {
+                    (Mountain, 172.0)
+                };
+                let folded = Bend {
+                    way,
+                    angle: Some(angle),
+                };
+                (Vec2::ZERO, at(cos, sin) * far, folded)
+            })
+            .collect();
+        let pattern = Pattern::cut(&sheet, &creases, &Cuts::default());
+        let mut s = Simulation::new(&sheet, pattern, None).unwrap();
+        for step in 0..=STEPS {
+            let laid = s.laid(step as f64 / STEPS as f64);
+            assert!(stretch(&laid) < 0.01, "{step}: {}", stretch(&laid));
+            // The middle is the top of it, and the four corners are all as high as each other.
+            let top = laid.lay(0, Vec2::ZERO);
+            assert!(top.x.hypot(top.y) < 1e-9 && (top.z - laid.lift).abs() < 1e-9);
+            let feet = [(4.0, 4.0), (-4.0, 4.0), (-4.0, -4.0), (4.0, -4.0)].map(|(x, y)| {
+                let p = at(x, y);
+                laid.lay(laid.faces_at(p, 1e-9)[0], p)
+            });
+            let level = |p: &Vec3| (p.z - feet[0].z).abs() < 1e-6;
+            assert!(feet.iter().all(level), "{step}: {feet:?}");
+            assert!(step == 0 || feet[0].z < top.z, "{step}: {feet:?}");
+            assert!(laid.raise.iter().all(|up| up.length() == 0.0));
+        }
+    }
+
     /// The creases of the crane among the examples, on the usual square.
-    fn crane() -> Vec<(Vec2, Vec2, FoldWay)> {
+    fn crane() -> Vec<Crease> {
         let file = include_str!("../../../apps/web/src/lib/crane.fold");
         let file: serde_json::Value = serde_json::from_str(file).unwrap();
         let place = |i: &serde_json::Value| {
@@ -1113,34 +1478,67 @@ mod tests {
         let edges = file["edges_vertices"].as_array().unwrap().iter();
         edges
             .zip(file["edges_assignment"].as_array().unwrap())
-            .filter_map(|(ends, way)| {
+            .zip(file["edges_foldAngle"].as_array().unwrap())
+            .filter_map(|((ends, way), angle)| {
                 let way = match way.as_str() {
                     Some("M") => Mountain,
                     Some("V") => Valley,
                     _ => return None,
                 };
-                Some((place(&ends[0]), place(&ends[1]), way))
+                let angle = angle.as_f64().map(f64::abs).filter(|a| *a < 180.0);
+                let folded = Bend { way, angle };
+                Some((place(&ends[0]), place(&ends[1]), folded))
             })
             .collect()
     }
 
     #[test]
     fn a_crane_turns_its_neck_and_tail_up_after_its_body_has_closed() {
-        let mut s = folded(PaperKind::Square, &crane());
-        assert!(s.is_flat());
+        let sheet = PaperConfig::of(PaperKind::Square).sheet();
+        let pattern = Pattern::cut(&sheet, &crane(), &Cuts::default());
+        assert!(pattern.loose.is_empty() && pattern.stiff().is_empty());
+        let mut s = Simulation::new(&sheet, pattern, None).unwrap();
+        assert!(s.is_flat() && s.waits);
         let waiting = s.hinges.iter().filter(|h| h.way != 0.0 && h.first == 0.0);
         // Eight layers in the neck, the head and the tail.
         assert_eq!(waiting.count(), 24);
         let turned = s.hinges.iter().filter(|h| h.way * h.first < 0.0);
         assert_eq!(turned.count(), 2);
         // Just before it is shut every crease is nearly where it is going.
-        let last = {
-            s.laid((STEPS - 1) as f64 / STEPS as f64);
-            s.steps[STEPS - 1].clone().unwrap()
-        };
+        s.reach_step(STEPS - 1);
+        let last = s.steps[STEPS - 1].clone().unwrap();
         for (hinge, now) in s.hinges.iter().zip(&last.turns) {
             assert!((now - PI * hinge.way).abs() < 0.3, "{now}, {}", hinge.way);
         }
+        // Then it stands with its wings spread, the neck and the tail before and behind them.
+        let done = s.laid(1.0);
+        assert!(stretch(&done) < 1e-9, "{}", stretch(&done));
+        let [head, wing, tail, other] =
+            [(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)].map(|(x, y)| {
+                let p = at(x, y);
+                done.lay(done.faces_at(p, 1e-9)[0], p)
+            });
+        assert!((wing.z - other.z).abs() < 1e-6, "{wing:?} {other:?}");
+        assert!(wing.sub(other).length() > 4.5, "{wing:?} {other:?}");
+        assert!(head.sub(tail).length() > 4.0, "{head:?} {tail:?}");
+        assert!(wing.sub(other).dot(head.sub(tail)).abs() < 1.0);
+        // The layers of a wing lie on each other, although parts of the neck and the tail were between them, and both wings are as
+        // high as each other also with their layers told apart.
+        let ups = [at(4.0, -4.0), at(-4.0, 4.0)].map(|corner| -> Vec<Vec3> {
+            (done.pieces.iter())
+                .filter(|p| p.on.iter().all(|on| on.distance(corner) < 2.6))
+                .map(|p| done.raise[p.face])
+                .collect()
+        });
+        assert_eq!(ups.each_ref().map(Vec::len), [3, 3]);
+        for (a, b) in ups.iter().flat_map(|own| own.iter().zip(&own[1..])) {
+            assert!(a.sub(*b).length() < 0.01 * done.reach, "{ups:?}");
+        }
+        let heights = ups.each_ref().map(|own| own[0].z);
+        assert!(
+            (heights[0] - heights[1]).abs() < 0.01 * done.reach,
+            "{ups:?}"
+        );
         // A map fold has nothing of the kind, and one fold turned over by itself needs no waiting.
         let corner = vec![
             (at(-4.0, -4.0), at(0.0, 0.0), Valley),
