@@ -213,6 +213,8 @@ fn placed(corners: &[Vec2], p: Vec2, near: f64) -> Option<(Vec2, u8)> {
 struct Line {
     ends: [usize; 2],
     way: Option<FoldWay>,
+    /// Where it stops short of half a turn, in degrees.
+    angle: Option<f64>,
 }
 
 /// The same lines, with those joined that go straight on and are folded alike.
@@ -234,7 +236,8 @@ fn joined(places: &[Vec2], lines: &[Line]) -> Vec<Line> {
                 let (a, b) = (leaving(*i, place), leaving(*j, place));
                 let straight = cross(a, b).abs() <= RELATIVE_TOLERANCE && dot(a, b) < 0.0;
                 let free = next[*i][end(*i, place)].is_none() && next[*j][end(*j, place)].is_none();
-                if straight && free && lines[*i].way == lines[*j].way {
+                let alike = |a: &Line, b: &Line| (a.way, a.angle) == (b.way, b.angle);
+                if straight && free && alike(&lines[*i], &lines[*j]) {
                     next[*i][end(*i, place)] = Some(*j);
                     next[*j][end(*j, place)] = Some(*i);
                 }
@@ -259,7 +262,7 @@ fn joined(places: &[Vec2], lines: &[Line]) -> Vec<Line> {
         done[line] = true;
         out.push(Line {
             ends: [lines[first].ends[from], lines[line].ends[side]],
-            way: lines[first].way,
+            ..lines[first]
         });
     }
     out
@@ -269,7 +272,7 @@ fn joined(places: &[Vec2], lines: &[Line]) -> Vec<Line> {
 fn put(
     construction: &mut Construction,
     kind: ObjectKind,
-    way: Option<FoldWay>,
+    folded: Option<FoldedPart>,
 ) -> Result<ObjectId, GeometryError> {
     let id = ObjectId(construction.next_id);
     construction.next_id = (id.0.checked_add(1)).ok_or(GeometryError::IdExhausted)?;
@@ -284,7 +287,7 @@ fn put(
         hidden: false,
         layer: 0,
         style,
-        folds: way.into_iter().map(whole).collect(),
+        folds: folded.into_iter().collect(),
     });
     Ok(id)
 }
@@ -293,6 +296,7 @@ fn put(
 fn whole(way: FoldWay) -> FoldedPart {
     FoldedPart {
         way,
+        angle: None,
         from: None,
         to: None,
     }
@@ -472,7 +476,11 @@ pub fn import(text: &str, file_name: Option<&str>) -> Result<Imported, ImportErr
             Some(FoldWay::Mountain) => -180.0,
             None => 0.0,
         };
-        if turn != 0.0 && (turn.abs() - 180.0).abs() > PARAMETER_TOLERANCE * 180.0 {
+        // How far it is folded, unless that is by half a turn.
+        let short =
+            Some(turn.abs()).filter(|a| *a > 0.0 && *a < 180.0 * (1.0 - PARAMETER_TOLERANCE));
+        let line_angle = short.filter(|_| way.is_some());
+        if turn.abs() > 180.0 * (1.0 + PARAMETER_TOLERANCE) {
             bent.push(i);
         } else if turn * wanted < 0.0 || turn != 0.0 && wanted == 0.0 {
             against.push(i);
@@ -521,7 +529,11 @@ pub fn import(text: &str, file_name: Option<&str>) -> Result<Imported, ImportErr
                 idle.push(i);
             }
         } else if seen.insert([a.min(b), a.max(b)]) {
-            lines.push(Line { ends: [a, b], way });
+            lines.push(Line {
+                ends: [a, b],
+                way,
+                angle: line_angle,
+            });
         } else {
             twice.push(i);
         }
@@ -558,7 +570,10 @@ pub fn import(text: &str, file_name: Option<&str>) -> Result<Imported, ImportErr
         put(
             &mut construction,
             ObjectKind::Segment { start, end },
-            line.way,
+            line.way.map(|way| FoldedPart {
+                angle: line.angle,
+                ..whole(way)
+            }),
         )?;
     }
 
@@ -603,7 +618,7 @@ pub fn import(text: &str, file_name: Option<&str>) -> Result<Imported, ImportErr
         (
             Severity::Unsupported,
             &bent,
-            "a fold angle other than 0 and 180 degrees is not supported; only mountain or valley is read",
+            "a fold angle beyond 180 degrees goes through the paper; it is read as 180",
         ),
         (
             Severity::Warning,
@@ -738,6 +753,7 @@ fn bare(outline: Vec<Vec2>) -> Pattern {
     let side = |i: usize| PatternEdge {
         ends: [i, (i + 1) % n],
         way: None,
+        angle: None,
         faces: [Some(0), None],
     };
     Pattern {
@@ -765,7 +781,7 @@ pub fn export(construction: &Construction) -> Result<FoldExport, GeometryError> 
         put(
             all,
             ObjectKind::Segment { start, end },
-            Some(FoldWay::Valley),
+            Some(whole(FoldWay::Valley)),
         )
     };
     for object in &mut all.objects {
@@ -797,7 +813,7 @@ pub fn export(construction: &Construction) -> Result<FoldExport, GeometryError> 
     }
     // A cell would repeat the lines that are not folded as well, so its copies are drawn instead.
     (all.objects).retain(|o| !matches!(o.kind, ObjectKind::Repeat { .. }));
-    let mut folded: Vec<([Vec2; 2], FoldWay)> = Vec::new();
+    let mut folded: Vec<([Vec2; 2], (FoldWay, f64))> = Vec::new();
     for (id, parts) in drawn.crease_parts() {
         let copies = (drawn.get(id)).is_some_and(|o| matches!(o.kind, ObjectKind::Repeat { .. }));
         let mut before = None;
@@ -805,13 +821,14 @@ pub fn export(construction: &Construction) -> Result<FoldExport, GeometryError> 
             if copies {
                 crease(&mut all, part.ends)?;
             }
-            if let Some(way) = part.way {
+            let turn = part.way.map(|way| (way, part.angle.unwrap_or(180.0)));
+            if let Some(turn) = turn {
                 match folded.last_mut() {
-                    Some((ends, _)) if before == Some(way) && !copies => ends[1] = part.ends[1],
-                    _ => folded.push((part.ends, way)),
+                    Some((ends, _)) if before == Some(turn) && !copies => ends[1] = part.ends[1],
+                    _ => folded.push((part.ends, turn)),
                 }
             }
-            before = part.way;
+            before = turn;
         }
     }
     let pattern = match all.pattern() {
@@ -853,8 +870,8 @@ pub fn export(construction: &Construction) -> Result<FoldExport, GeometryError> 
             ("B", 0.0)
         } else {
             match folded.iter().rev().find(|(line, _)| lies(line)) {
-                Some((_, FoldWay::Mountain)) => ("M", -180.0),
-                Some((_, FoldWay::Valley)) => ("V", 180.0),
+                Some((_, (FoldWay::Mountain, angle))) => ("M", -angle),
+                Some((_, (FoldWay::Valley, angle))) => ("V", *angle),
                 None => ("U", 0.0),
             }
         };
@@ -1145,7 +1162,7 @@ mod tests {
             ",[4,7],[7,5],[6,7],[0,7],[7,2],[4,7],[0,4],[1,7]",
             r#","V","C","J","F","X","M","M","M""#,
         );
-        let angles = r#", "edges_foldAngle": [0,0,0,0,90,0,0,0,0,0,0,180], "faceOrders": [], "file_author": "x",
+        let angles = r#", "edges_foldAngle": [0,0,0,0,270,0,0,0,0,0,0,180], "faceOrders": [], "file_author": "x",
             "file_frames": [{"frame_classes": ["foldedForm"]}]}"#;
         text.truncate(text.len() - 1);
         text.push_str(angles);
@@ -1172,6 +1189,26 @@ mod tests {
         told("vertex 8: at the end of no", Severity::Info);
         told("not read: faceOrders, file_author", Severity::Info);
         assert_eq!(report.diagnostics.len(), 11);
+    }
+
+    #[test]
+    fn a_crease_that_stops_at_an_angle_keeps_it() {
+        let mut text = square(",[0.5,0],[0.5,1]", ",[4,5]", r#","V""#);
+        text.truncate(text.len() - 1);
+        text.push_str(r#", "edges_foldAngle": [0,0,0,0,70.5]}"#);
+        let done = read(&text);
+        assert!(done.report.diagnostics.is_empty(), "{:?}", done.report);
+        let turn = |c: &Construction| -> Vec<_> {
+            let edges = c.pattern().unwrap().edges.into_iter();
+            edges.filter_map(|e| Some((e.way?, e.angle))).collect()
+        };
+        assert_eq!(turn(&done.construction), [(Valley, Some(70.5))]);
+        let again = export(&done.construction).unwrap();
+        assert!(again.text.contains("70.5"), "{}", again.text);
+        assert_eq!(
+            turn(&read(&again.text).construction),
+            [(Valley, Some(70.5))]
+        );
     }
 
     #[test]

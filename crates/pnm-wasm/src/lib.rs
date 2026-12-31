@@ -1259,9 +1259,9 @@ impl PnmEngine {
         self.faces = on;
     }
 
-    /// What the folded creases make: `[flat, n, x0, y0, ..., x, y, ...]`, whether the paper folds flat (1) or not (0), the `n`
-    /// corners round which it does not and the places where a crease ends inside the paper, all where they have come to. Empty when
-    /// nothing is folded.
+    /// What the folded creases make: `[flat, n, x0, y0, ..., x, y, ...]`, whether the paper folds flat (1), stops short of it
+    /// because some of the creases do (2) or cannot be folded so (0), the `n` corners round which it does not and the places
+    /// where a crease ends inside the paper, all where they have come to. Empty when nothing is folded.
     pub fn pattern_state(&self) -> Vec<f64> {
         let laid = self.laid();
         let known = self.simulation.borrow();
@@ -1274,13 +1274,12 @@ impl PnmEngine {
         let seen = |p: &Vec2| laid.as_ref().and_then(|l| l.carried(*p)).unwrap_or(*p);
         let stiff: Vec<Vec2> = stiff.iter().map(seen).collect();
         let loose: Vec<Vec2> = pattern.loose.iter().map(seen).collect();
-        let flat_too = stiff.is_empty() && pattern.loose.is_empty();
-        [
-            vec![f64::from(u8::from(flat_too)), stiff.len() as f64],
-            flat(&stiff),
-            flat(&loose),
-        ]
-        .concat()
+        let state = match stiff.is_empty() && pattern.loose.is_empty() {
+            true if pattern.edges.iter().any(|e| e.angle.is_some()) => 2.0,
+            true => 1.0,
+            false => 0.0,
+        };
+        [vec![state, stiff.len() as f64], flat(&stiff), flat(&loose)].concat()
     }
 
     /// The parts of every line that is folded somewhere, on the flat sheet: `[id, way, n, ax, ay, bx, by, ...]` with `n`
@@ -1326,6 +1325,14 @@ impl PnmEngine {
                     c.fold_part(id, Vec2::new(x, y), way)
                 }
             })
+            .map_err(js_error)
+    }
+
+    /// Says how far the folded parts of a line are folded when all is, in degrees: 180, where the paper lies on itself, or less.
+    pub fn fold_to(&mut self, id: u32, angle: f64) -> Result<(), JsValue> {
+        let id = oid(id);
+        self.history
+            .record_edit(&mut self.construction, id, |c| c.fold_to(id, angle))
             .map_err(js_error)
     }
 

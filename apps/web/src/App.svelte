@@ -18,7 +18,7 @@
   import FoldTool from './FoldTool.svelte';
   import CutTool from './CutTool.svelte';
   import MarkTool from './MarkTool.svelte';
-  import { isCrease, isSheet, joined, Marks, PAPERS, paperInk, paperOnWhite, readFolded, VERDICTS, WAY_NAMES, type CornerCheck, type Way } from './lib/paper';
+  import { creaseAngle, isCrease, isSheet, joined, Marks, PAPERS, paperInk, paperOnWhite, readFolded, VERDICTS, WAY_NAMES, type CornerCheck, type Way } from './lib/paper';
   import GeometryPanel, { type Blocked } from './GeometryPanel.svelte';
   import Inspector from './Inspector.svelte';
   import KnowledgeGuide from './KnowledgeGuide.svelte';
@@ -1705,7 +1705,7 @@
   let cuts = '[]';
   /** Whether anything on the paper is folded for good, what comes of it (`pattern_state`), and what is said of the corners that are checked. */
   $: marked = !!traits.paper && snapshot.objects.some((o) => o.folds?.length);
-  let pattern: { flat: boolean; stiff: Vec2[]; loose: number } | null = null;
+  let pattern: { flat: boolean; /** Some creases stop short of half a turn. */ short: boolean; stiff: Vec2[]; loose: number } | null = null;
   let corners: CornerCheck[] = [];
   const marks = new Marks();
   function readCreases(): void {
@@ -1715,7 +1715,7 @@
     cuts = cutNow;
     kept = state.length && snapshot.objects.some((o) => o.kind.type === 'fold' && o.kind.data.folded?.keep) ? JSON.parse(engine!.kept_paper()) : null;
     if (was && paperShare === 1 && !foldTool?.folding()) reopen(was);
-    pattern = state.length ? { flat: state[0] === 1, stiff: pairs(state, 2, 2 + 2 * state[1]), loose: (state.length - 2) / 2 - state[1] } : null;
+    pattern = state.length ? { flat: state[0] > 0, short: state[0] === 2, stiff: pairs(state, 2, 2 + 2 * state[1]), loose: (state.length - 2) / 2 - state[1] } : null;
     corners = paper && snapshot.objects.some((o) => o.kind.type === 'measure' && o.kind.data.quantity === 'corner') ? JSON.parse(engine!.corner_checks()) : [];
     clearTimeout(preparing);
     if (pattern && !kept) preparing = setTimeout(prepareFold, 250);
@@ -1784,12 +1784,14 @@
   $: chosenCrease = presenting ? null : loners.find((o) => o.id === selectedId) ?? null;
   $: lone = paperShare > 0 && marked && !lone ? null : (paperShare > 0 && loners.find((o) => o.id === lone?.id)) || (chosenCrease ?? (marked ? null : loners[loners.length - 1] ?? null));
   const isMountain = ({ folds }: GeometryObject): boolean => !!folds?.length && folds.every(({ way }) => way === 'mountain');
+  /** How much of half a turn one crease is folded by in the end. */
+  const turnOf = (crease: GeometryObject): number => (creaseAngle(crease) ?? 180) / 180;
   function putShare(share: number): void {
     const was = loneAt;
     paperShare = share;
     loneAt = lone && share ? positions : null;
     // What is marked as a mountain goes beneath the rest.
-    if (loneAt) engine!.set_folding(engine!.crease(lone!.id), foldTool!.sideFor(lone!.id), share, isMountain(lone!) ? 1 : 0, 0, 0);
+    if (loneAt) engine!.set_folding(engine!.crease(lone!.id), foldTool!.sideFor(lone!.id), share * turnOf(lone!), isMountain(lone!) ? 1 : 0, 0, 0);
     else if (was || !marked) engine!.set_folding([], [], 0, 0, 0, 0);
     engine!.set_folded(loneAt ? 0 : share);
   }
@@ -1837,7 +1839,7 @@
     if (arrowOf && arrowOf.id !== on?.id) { if (!(arrowP = Math.max(0, arrowP - dt / 180))) arrowOf = null; }
     else if ((arrowOf = on)) arrowP = Math.min(1, arrowP + dt / 420);
     // Those of a crease that is gone fade where they were.
-    if (!arrowOf || snapshot.objects.some((o) => o.id === arrowOf!.id)) engine!.set_fold_arrows(arrowOf?.id, arrowOf ? foldTool!.sideFor(arrowOf.id) : [], paperShare, !!arrowOf && isMountain(arrowOf), eased(arrowP));
+    if (!arrowOf || snapshot.objects.some((o) => o.id === arrowOf!.id)) engine!.set_fold_arrows(arrowOf?.id, arrowOf ? foldTool!.sideFor(arrowOf.id) : [], arrowOf ? paperShare * turnOf(arrowOf) : 0, !!arrowOf && isMountain(arrowOf), eased(arrowP));
     return arrowP !== was;
   }
   function drawArrows(context: CanvasRenderingContext2D): void {
@@ -5380,6 +5382,8 @@
       status = `Opened the example “${example.title}”`;
       finishOpen();
       if (example.kind === '3D' && mode !== '3d') setMode('3d');
+      const { seen, kind } = example;
+      if (kind === '3D') void tick().then(() => (seen ? space3d?.setOrbit(...seen) : space3d?.fit()));
     } catch (error) {
       status = `Could not build the example: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -5776,7 +5780,7 @@
     {/if}
   </main>
 
-  <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} {showArrows} {toggleArrows} creased={folds.size > 0} creasesOn={creasesShown[folded ? 'folded' : 'flat']} {toggleCreases} {marked} lone={lone && (marked || presenting || lone.id !== loners[loners.length - 1]?.id || lone.id === selectedId ? 'chosen' : 'last')} {explains} pattern={lone ? null : pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
+  <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} {showArrows} {toggleArrows} creased={folds.size > 0} creasesOn={creasesShown[folded ? 'folded' : 'flat']} {toggleCreases} {marked} lone={lone && (marked || presenting || lone.id !== loners[loners.length - 1]?.id || lone.id === selectedId ? 'chosen' : 'last')} short={lone ? turnOf(lone) < 1 : !!pattern?.short} {explains} pattern={lone ? null : pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
     {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {enterPaper} setPaper={setPaperTo} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {toFlat} away={!bendHere} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
     {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 

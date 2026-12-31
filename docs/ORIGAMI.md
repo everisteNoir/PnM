@@ -78,6 +78,8 @@ Where the crease touches, two equal lengths are marked: to the point, and to the
 
 **Mountain / valley** says which creases stay folded, and which way: a valley is dashed, a mountain has a dash and a dot, and a crease that is not folded stays thin. Tap a line, or a segment or a ray drawn with the pencil. A part of it goes from one line that crosses it to the next, so the parts round a point can go different ways; **Whole line** marks them all. Tapping a part again the same way takes the mark off. A part is kept by the lines that end it, so it stays the same part while the figure is dragged.
 
+**Folded by**, in Properties of a line that is marked, is the angle it is folded by when all is folded: 180° until it is changed, where the paper lies on itself. At less the crease stops there, as the wings of a crane do, which are only bent down. The slider keeps to it also when that crease is folded alone. When everything else can close flat without them, such creases wait for it: the slider first closes the paper, up to 0.8, and then turns what lies beyond them. Otherwise all creases go to their angles together, like the pleats of an umbrella. Paper with such creases that meet in the middle of the sheet is turned so that this middle stays level, and a crane stands upright.
+
 **Vertex check** looks at a point where creases meet and says whether the paper can lie flat round it. It colours every other angle, and writes both sums and the difference of mountains and valleys:
 
 - **Kawasaki**: the angles taken in turn, every other one, add up to 180°. That needs an even number of creases.
@@ -106,6 +108,7 @@ On the way it says what is seen of all that is marked:
 
 - **Simulated**: on the way all creases turn at once, and the paper comes to rest where it is strained least. That is a simulation, and the paper is stretched by a few parts in ten thousand. Where a tip of several layers is turned inside out, as the neck of a crane is, those creases begin when the rest is more than half closed, as they would by hand; paper cannot do it sooner, and there it is stretched by up to one part in a hundred.
 - **Folded flat**: this state is exact, for every face is put there by the reflections in the creases before it.
+- **Folded**: the same with creases that stop at an angle. What has waited for the rest to close is exact as well; what is folded together with it is simulated.
 - **Does not fold flat**: round the points with a red ring the paper would have to tear. It is folded as far as it goes.
 - **A crease stops short**: at the red rings a marked segment ends where no other crease goes on, and paper cannot be folded along such a line.
 
@@ -155,7 +158,7 @@ In a `.pnm.json` document:
 { "id": 20, "kind": { "type": "fold", "data": { "conditions": [{ "type": "onto", "point": 1, "target": 11 }, { "type": "through", "point": 2 }], "index": 0 } } }
 ```
 
-A line that is folded for good lists its parts in `folds`, as `[{ "way": "mountain", "from": 21, "to": 23 }]`: `way` is `mountain` or `valley`, and `from` and `to` are the lines that end the part; without one of them it goes on to the end of the line.
+A line that is folded for good lists its parts in `folds`, as `[{ "way": "mountain", "from": 21, "to": 23 }]`: `way` is `mountain` or `valley`, and `from` and `to` are the lines that end the part; without one of them it goes on to the end of the line. `angle`, between 0 and 180, is how far a part is folded that stops short of lying on the rest.
 
 A fold that is kept, or was made on folded paper, says so in `folded`; its creases in the other layers, a repeated cell and a cut are objects of their own:
 

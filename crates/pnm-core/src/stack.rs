@@ -779,9 +779,9 @@ impl Construction {
         }
         let done = (at.floor() as usize).min(folds.len());
         let part = at - done as f64;
-        let creases: Vec<(Vec2, Vec2, FoldWay)> = marks
+        let creases: Vec<_> = marks
             .iter()
-            .map(|m| (m.ends[0], m.ends[1], m.way))
+            .map(|m| (m.ends[0], m.ends[1], m.way.into()))
             .collect();
         let pattern = Pattern::cut(&sheet, &creases, &self.cuts());
         let last = stacks.last()?;
@@ -865,7 +865,9 @@ impl Construction {
         let most = last.levels().into_values().max().unwrap_or(0);
         let thick = crate::layers::thickness(most) * reach;
         Some(Laid {
-            raise: keys.iter().map(|key| level(*key) * thick).collect(),
+            raise: (keys.iter())
+                .map(|key| Vec3::new(0.0, 0.0, level(*key) * thick))
+                .collect(),
             pieces,
             pattern: Rc::new(pattern),
             rings,

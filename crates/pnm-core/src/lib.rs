@@ -3939,6 +3939,12 @@ impl Construction {
                     "only straight lines on a sheet of paper are folded, each in a limited number of parts".into(),
                 ));
             }
+            let mut angles = object.folds.iter().filter_map(|part| part.angle);
+            if angles.any(|a| !(a > 0.0 && a < 180.0)) {
+                return Err(GeometryError::InvalidProject(
+                    "a crease is folded by an angle between 0 and 180 degrees".into(),
+                ));
+            }
         }
 
         self.metadata.validate()?;

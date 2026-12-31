@@ -80,11 +80,12 @@ FOLD is a JSON format for origami, by Erik Demaine, Jason Ku and Robert Lang. `c
 | `M` and `V` | A segment folded as a mountain or a valley; edges that go straight on in the same way become one |
 | `F`, `U` | A segment that is not folded |
 | No assignment | The sign of the fold angle |
-| Fold angles other than 0° and ±180° | Folded all the way, and reported |
+| Fold angles between 0° and ±180° | The angle the crease stops at |
+| Fold angles beyond ±180° | Folded by 180°, and reported |
 | `C`, `J`, other frames, `faceOrders` and other fields | Left out, and reported |
 | A folded form, vertices at different heights, an outline that goes in or has holes, more than 8 corners, more than 4,000 folded creases | Refused, with the reason |
 
-Written are the sheet, every line on it with the way it is folded, the copies of a repeated cell, cut edges as border, and the faces. Left out, and listed when the file is saved, are points on no crease, circles, texts, measurements, sliders, constraints, hidden objects and the steps of a presentation. A round sheet is written as a polygon, and that one, like a sheet with a hole, cannot be read back.
+Written are the sheet, every line on it with the way it is folded and how far, the copies of a repeated cell, cut edges as border, and the faces. Left out, and listed when the file is saved, are points on no crease, circles, texts, measurements, sliders, constraints, hidden objects and the steps of a presentation. A round sheet is written as a polygon, and that one, like a sheet with a hole, cannot be read back.
 
 ## GeoGebra `.ggb` — what is supported (Phase 3)
 

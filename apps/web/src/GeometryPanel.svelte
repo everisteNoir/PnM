@@ -105,6 +105,8 @@
   /** Whether there are curves that a crease has to touch. */
   export let explains: boolean;
   export let pattern: { flat: boolean; stiff: unknown[]; loose: number } | null;
+  /** Whether the paper stops at an angle, and does not lie on itself in the end. */
+  export let short: boolean;
   /** How many folds the paper is kept in. */
   export let kept: number;
   /** How far the slider asks it to be folded, and how far it is. */
@@ -531,7 +533,7 @@
   }
 
   /** What is to be known of the paper as it is folded: between the flat sheet and the end it only bends as paper would. */
-  $: foldNote = lone && moving < 1 ? `The ${lone} crease` : pattern?.loose && moving > 0 ? 'A crease stops short' : pattern && !pattern.flat && moving > 0 ? 'Does not fold flat' : moving > 0 && moving < 1 ? kept ? `Fold ${Math.min(kept, Math.floor(moving * kept) + 1)} of ${kept}` : 'Simulated' : moving === 1 ? 'Folded flat' : kept ? 'Open' : 'All marked creases';
+  $: foldNote = lone && moving < 1 ? `The ${lone} crease` : pattern?.loose && moving > 0 ? 'A crease stops short' : pattern && !pattern.flat && moving > 0 ? 'Does not fold flat' : moving > 0 && moving < 1 ? kept ? `Fold ${Math.min(kept, Math.floor(moving * kept) + 1)} of ${kept}` : 'Simulated' : moving === 1 ? short ? 'Folded' : 'Folded flat' : kept ? 'Open' : 'All marked creases';
 
   // --- The finite plane ---
   /** What it counts by; 0 in every other plane. */

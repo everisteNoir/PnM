@@ -2,7 +2,7 @@
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import MathText from './lib/MathText.svelte';
-  import { foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
+  import { creaseAngle, foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
   import { glide } from './lib/motion';
   import { scrolls } from './lib/scroll';
   import Slider from './Slider.svelte';
@@ -73,6 +73,16 @@
     else status = 'A coordinate is a number, such as 1.5';
     // Shows where the point is, whatever was typed; on its way it is followed.
     input.value = at[axis].toFixed(3);
+  }
+
+  /** Folds a crease by another angle; what is no such angle is put back. */
+  function typeAngle(input: HTMLInputElement): void {
+    if (!selectedObject) return;
+    const typed = input.value.trim().replace(',', '.').replace(/\s*°$/, ''), angle = Number(typed);
+    if (typed && angle > 0 && angle <= 180) { engine!.fold_to(selectedObject.id, angle); refresh(); status = angle < 180 ? `The crease is folded by ${angle}°` : 'The crease is folded until the paper lies on itself'; }
+    else status = 'A crease is folded by more than 0° and up to 180°';
+    const now = creaseAngle(selectedObject);
+    input.value = now === null ? '' : `${now}°`;
   }
 
   /** Gives a point another formula for one of its coordinates; one that means nothing is put back. */
@@ -315,6 +325,10 @@
         {#if isAngle(selectedObject)}
           <div class="property-row"><span>Size on canvas</span><button class="mini-toggle" aria-label="Size on canvas" aria-pressed={!currentStyle.size_hidden} onclick={() => applyStyle({ size_hidden: !currentStyle.size_hidden || undefined }, isAngle)}>{currentStyle.size_hidden ? 'hidden' : 'shown'}</button></div>
           <div class="property-row"><span>At 90°</span><button class="mini-toggle" aria-label="Square at 90°" aria-pressed={!!currentStyle.square} onclick={() => applyStyle({ square: !currentStyle.square || undefined }, isAngle)}>{currentStyle.square ? 'square' : 'arc'}</button></div>
+        {/if}
+        {#if selectedObject.folds?.length}
+          {@const angle = creaseAngle(selectedObject)}
+          <div class="property-row" transition:slide={{ duration: 220 }}><span>Folded by</span><input class="name-input" type="text" inputmode="decimal" autocomplete="off" aria-label="How far the crease is folded, in degrees" data-tip="180° when all is folded; less, and the crease stops there" value={angle === null ? '' : `${angle}°`} placeholder="several" onchange={(event) => typeAngle(event.currentTarget)} /></div>
         {/if}
         <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
         {#if onSide}<div class="property-row" transition:slide={{ duration: 220 }}><span>Part of {onSide.side}</span><strong>{onSide.part}</strong></div>{/if}

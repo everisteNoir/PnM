@@ -2920,6 +2920,39 @@ const TESTS = [
     await page.press('.paper-fold button', 'folded');
     await page.until(`!!document.querySelector('.fold-note.wrong')`, 'the paper that does not fold flat');
   })],
+  ['stops a crease at the angle that is typed, alone and with the rest', (page) => watched(page, async () => {
+    const paper = await sheet(page), { fold, tap } = paper;
+    await fold(1, () => paper.drag([0, -4], [0, 4]));
+    // The crease goes across: the middle of the lower side came onto that of the upper one.
+    await page.key('n');
+    await still(page);
+    await tap(1, 0);
+    await page.key('v');
+    await still(page);
+    await tap(1, 0);
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    const box = 'input[aria-label="How far the crease is folded, in degrees"]', value = () => page.evaluate(`document.querySelector('${box}').value`);
+    await page.until(`!!document.querySelector('${box}')`, 'the field for the angle');
+    expect(await value() === '180°', `the field says ${await value()}`);
+    const type = (words) => page.evaluate(`(() => { const box = document.querySelector('${box}'); box.value = '${words}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const angle = () => page.evaluate(`eng.snapshot().objects.find((o) => o.folds?.length).folds[0].angle ?? 180`);
+    for (const wrong of ['0', '200', 'half']) { await type(wrong); expect(await value() === '180°' && await angle() === 180, `${wrong} is taken as ${await angle()}`); }
+    await type('90');
+    expect(await value() === '90°' && await angle() === 90, `90 is taken as ${await angle()}`);
+    // Seen from above the part that stands upright has no area: with the crease alone, and with all that is marked.
+    const seen = async () => (await faces(page)).map(({ area }) => Math.round(area)).sort((a, b) => a - b).join();
+    const shut = async () => { await page.press('.paper-fold button', 'folded'); await page.until(`document.querySelector('.fold-note:last-of-type')?.textContent === 'Folded'`, 'the paper to be folded'); };
+    await shut();
+    expect(await seen() === '0,32', `folded alone it has the faces ${await seen()}`);
+    await page.press('.paper-fold button', 'flat');
+    await page.until(`document.querySelector('.paper-fold input').value === '0'`, 'the paper to be open');
+    await page.click(60, 400);
+    await page.until(`document.querySelector('.fold-note:last-of-type')?.textContent === 'All marked creases'`, 'the slider to fold all');
+    await shut();
+    expect(await seen() === '0,32', `folded with all it has the faces ${await seen()}`);
+    await page.key('z', 'ctrl');
+    await page.until(`!eng.snapshot().objects.find((o) => o.folds?.length).folds[0].angle`, 'the angle to be undone');
+  })],
   ['keeps the paper folded, folds all its layers, and opens it fold by fold', (page) => watched(page, async () => {
     const paper = await sheet(page), count = async () => (await faces(page)).map(({ area }) => +area.toFixed(6)).join();
     await quarter(page, paper);
@@ -3110,10 +3143,11 @@ const TESTS = [
     }
     const said = await page.evaluate(`JSON.stringify(eng.live_texts())`);
     expect(said.includes('0.6667'), `Haga's thirds: ${said}`);
-    for (const [title, view, faces] of [['Folded flat round a point', '2D', 4], ['Miura-ori', '3D', 72], ['Crane', '3D', 52]]) {
+    for (const [title, view, faces] of [['Folded flat round a point', '2D', 4], ['Miura-ori', '3D', 72], ['Lonely crane', '3D', 62], ['Crane', '3D', 58]]) {
       await example(page, title, view);
       const [state, count] = await page.evaluate(`(() => { const all = eng.two_colours(); let n = 0; for (let i = 0; i < all.length; i += 2 + all[i + 1]) n++; return [eng.pattern_state()[0], n]; })()`);
-      expect(state === 1 && count === faces, `${title}: flat ${state}, ${count} faces`);
+      // The creases of the cranes stop at angles, so they are not flat in the end.
+      expect(state === (title.endsWith('rane') ? 2 : 1) && count === faces, `${title}: flat ${state}, ${count} faces`);
     }
     // While it folds in space nothing the graphics card has drawn is copied back onto the canvas, which some browsers are slow at.
     await page.evaluate(`(() => { window.copied = 0; const draw = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (of, ...rest) { if (this.canvas.classList.contains('space3d') && of.width === this.canvas.width && of.height === this.canvas.height) copied++; return draw.call(this, of, ...rest); }; })()`);
@@ -3121,20 +3155,21 @@ const TESTS = [
     await page.until(`document.querySelector('.paper-fold input').value === '1'`, 'the crane to be folded');
     await page.evaluate(`new Promise((done) => { let n = 0; const next = () => (++n < 60 ? requestAnimationFrame(next) : done()); next(); })`);
     expect(await page.evaluate('copied') === 0, `${await page.evaluate('copied')} copies of a layer while the crane folds`);
-    // The crane folded all but a little: its head and its tail are up beside the wings, not down at the tips of its legs.
-    const span = (share) => page.evaluate(`(() => { eng.set_folded(${share}); const all = eng.folded_view(), at = {}; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 2) at[all[i + 1]] = [all[i + 4], all[i + 5]]; return Math.hypot(at[2][0] - at[4][0], at[2][1] - at[4][1]); })()`);
-    const [nearly, shut] = [await span(.99), await span(1)];
-    expect(shut > 3 && Math.abs(nearly - shut) < .3, `head and tail are ${nearly} apart just before the end, and ${shut} at it`);
+    // Seen from above, the wings are together while the crane closes, and spread in the end; its head and its tail are before and behind them.
+    const span = (share, a, b) => page.evaluate(`(() => { eng.set_folded(${share}); const all = eng.folded_view(), at = {}; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 2) at[all[i + 1]] = [all[i + 4], all[i + 5]]; return Math.hypot(at[${a}][0] - at[${b}][0], at[${a}][1] - at[${b}][1]); })()`);
+    const [shut, spread, long] = [await span(.8, 2, 4), await span(1, 2, 4), await span(1, 1, 3)];
+    expect(shut < .1 && spread > 4.5 && long > 4, `the wings are ${shut} apart when it is closed and ${spread} in the end, head and tail ${long}`);
+    await page.until(`document.querySelector('.fold-note:last-of-type')?.textContent === 'Folded'`, 'what is said of a crane that does not lie flat');
     await page.evaluate('eng.set_folded(0)');
     await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { if (/json/.test(blob.type)) void blob.text().then((text) => saved.push(text)); return make(blob); }; })()`);
     await page.press('button[aria-label="Menu"]');
     await page.press('[role="menuitem"]', 'Export crease pattern');
     await page.until('saved.length === 1', 'the .fold file');
     const file = JSON.parse(await page.evaluate('saved[0]')), ways = (way) => file.edges_assignment.filter((a) => a === way).length;
-    expect(file.frame_classes[0] === 'creasePattern' && ways('M') + ways('V') === 89 && file.faces_vertices.length === 52, `the file has ${ways('M')} mountains, ${ways('V')} valleys and ${file.faces_vertices.length} faces`);
+    expect(file.frame_classes[0] === 'creasePattern' && ways('M') + ways('V') === 99 && file.faces_vertices.length === 58 && file.edges_foldAngle.filter((a) => Math.abs(a) === 85).length === 6, `the file has ${ways('M')} mountains, ${ways('V')} valleys and ${file.faces_vertices.length} faces`);
     await page.evaluate(`(() => { const data = new DataTransfer(); data.items.add(new File([saved[0]], 'bird.fold')); document.querySelector('.canvas-wrap, main').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); })()`);
     await page.until(`document.querySelector('.report')?.textContent.includes('FOLD import')`, 'the report of the import');
-    expect(await page.evaluate(`document.querySelector('.file-name').textContent.trim() === 'bird' && eng.pattern_state()[0] === 1 && eng.snapshot().geometry.paper.kind === 'square'`), 'the crane is not what it was');
+    expect(await page.evaluate(`document.querySelector('.file-name').textContent.trim() === 'bird' && eng.pattern_state()[0] === 2 && eng.snapshot().geometry.paper.kind === 'square'`), 'the crane is not what it was');
   })],
   ['folds the paper in a presentation', (page) => watched(page, async () => {
     const paper = await sheet(page), { fold, tap } = paper;

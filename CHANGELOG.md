@@ -31,6 +31,10 @@ All notable changes to PnM are documented here.
   the rest, and the slider opens it fold by fold; paper that would tear is not folded. **Repeat a cell of creases** fills the sheet with what is
   marked in one cell, so that eight short creases make a Miura fold. **Cut** cuts the folded paper along a line, the smaller part falls off, and what
   is left opens to a star. SVG, PDF, TikZ and PNG show the sheet as it was cut.
+- **Creases that stop at an angle.** **Folded by**, in Properties of a crease that is marked, says how far it goes when all is folded: 180° or less. What
+  closes flat without such creases closes first, and then they bend what lies beyond them; `.fold` files keep the angle. So the example **Crane** is a
+  crane in the end, standing with its wings spread, and there is a second one, **Lonely crane**, that sits and hugs its knees: a star out of a square, folded in half
+  four times and cut once, with eight limbs that each go their own way.
 - **Crease patterns as `.fold` files.** The menu opens and writes the format that other origami programs share, and says what could not be kept. A
   pattern whose tips are turned inside out, as the neck and the tail of a crane, folds those after the rest, as hands do.
 - **A fold is a step of a presentation.** **+ Fold selected** folds the paper along the crease that is chosen and opens it again, and with none chosen

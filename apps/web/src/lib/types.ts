@@ -142,7 +142,7 @@ export interface KeptPaper { folds: number[]; crease: Crease; way: 1 | 2; layers
 export interface CircleCompassObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'circle_compass'; data: { center: number; a: number; b: number } }; }
 
 /** A part of a line that is folded for good, between the lines `from` and `to` that cross it (`null` for its end). */
-export interface FoldedPart { way: 'mountain' | 'valley'; from?: number | null; to?: number | null }
+export interface FoldedPart { way: 'mountain' | 'valley'; /** How far it is folded when all is, in degrees; half a turn without it. */ angle?: number; from?: number | null; to?: number | null }
 export type GeometryObject = { layer?: number; folds?: FoldedPart[] } & (
   | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
   | CircleRadiusObject
@@ -670,7 +670,7 @@ export interface PnmEngine {
   prepare_fold(): boolean;
   /** Tells the faces between the creases apart in the 3D view, for their two colours. */
   set_faces(on: boolean): void;
-  /** `[flat, n, x, y, ...]`: whether what is marked folds flat, the `n` corners round which it does not, and the places where a crease ends on the paper; empty when nothing is marked. */
+  /** `[flat, n, x, y, ...]`: whether what is marked folds flat (1), stops short of it as some creases do (2) or cannot be folded so (0), the `n` corners round which it does not, and the places where a crease ends on the paper; empty when nothing is marked. */
   pattern_state(): Float64Array;
   /** `[id, way, n, ax, ay, bx, by, ...]` for every line that is folded somewhere, the way being 0 for not at all, 1 for a mountain and 2 for a valley. */
   folded_parts(): Float64Array;
@@ -678,6 +678,8 @@ export interface PnmEngine {
   crease_part_at(id: number, x: number, y: number): Float64Array;
   /** Folds that part, or the whole line, as a mountain (1), a valley (2) or not at all (0). */
   fold_part(id: number, x: number, y: number, way: number, whole: boolean): void;
+  /** How far the folded parts of a line are folded when all is, in degrees up to 180. */
+  fold_to(id: number, angle: number): void;
   /** The JSON of a list of `CornerCheck`. */
   corner_checks(): string;
   /** Makes the paper fold flat round the point: `[added, turned, marked]`, the crease that was added and the one that was turned (0 for none), and how many are marked another way. */

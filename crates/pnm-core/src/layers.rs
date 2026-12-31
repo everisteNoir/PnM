@@ -250,7 +250,7 @@ impl Laid {
 
     /// How far the face is raised so that layers which lie on each other can be told apart.
     fn raised(&self, face: usize) -> Vec3 {
-        Vec3::new(0.0, 0.0, self.raise[face])
+        self.raise[face]
     }
 }
 
@@ -872,7 +872,8 @@ mod tests {
         c.fold_part(h, at(1.0, 0.0), Some(Mountain)).unwrap();
         let shut = laid(&c, 1.0);
         let layer = thickness(3) * shut.reach;
-        let mut levels: Vec<f64> = shut.raise.iter().map(|up| (up / layer).round()).collect();
+        let levels = shut.raise.iter().map(|up| (up.z / layer).round());
+        let mut levels: Vec<f64> = levels.collect();
         levels.sort_unstable_by(f64::total_cmp);
         assert_eq!(levels, [0.0, 1.0, 2.0, 3.0]);
         let view = c.laid_view(&shut);
