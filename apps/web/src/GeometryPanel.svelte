@@ -95,6 +95,8 @@
   export let creased: boolean;
   export let creasesOn: boolean;
   export let toggleCreases: () => void;
+  export let showArrows: boolean;
+  export let toggleArrows: () => void;
   /** Whether anything on the paper is folded for good, and what comes of it. */
   export let marked: boolean;
   /** Which crease the slider folds as long as nothing is: the chosen one or the last, if there is any. */
@@ -991,6 +993,7 @@
         <!-- Each is there only while there is something for it to show. -->
         <div class="paper-shows" transition:slide={{ duration: 260 }}>
           {#if creased}<button class="bend-switch" role="switch" aria-checked={creasesOn} aria-label="Creases" data-tip="Folded paper hides its creases until you ask for them" onclick={toggleCreases} transition:unfold={{ gap: 14 }}><span class:on={creasesOn}>Creases</span><i class:on={creasesOn}></i></button>{/if}
+          {#if lone}<button class="bend-switch" role="switch" aria-checked={showArrows} aria-label="Arrows" data-tip="Which way the paper goes, here and in the pictures you export" onclick={toggleArrows} transition:unfold={{ gap: 14 }}><span class:on={showArrows}>Arrows</span><i class:on={showArrows}></i></button>{/if}
           {#if marked}<button class="bend-switch" role="switch" aria-checked={twoColours} aria-label="Two colours" data-tip="Paints the faces between the creases in the two colours of the paper" onclick={toggleTwo} transition:unfold={{ gap: 14 }}><span class:on={twoColours}>Two colours</span><i class:on={twoColours}></i></button>{/if}
           {#if explains}<button class="bend-switch" role="switch" aria-checked={showWhy} aria-label="Show why" data-tip="The curves that a crease has to touch" onclick={toggleWhy} transition:unfold={{ gap: 14 }}><span class:on={showWhy}>Show why</span><i class:on={showWhy}></i></button>{/if}
         </div>

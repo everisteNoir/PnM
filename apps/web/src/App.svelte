@@ -2,7 +2,8 @@
   import { CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
-  import { fixedPoints, toneOf } from './lib/palette';
+  import { paintArrow, paintPlace } from './lib/drawnCrease';
+  import { arrowColor, fixedPoints, toneOf } from './lib/palette';
   import { Pins } from './lib/pins';
   import { ShapeHandles } from './lib/shapeHandles';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
@@ -10,13 +11,13 @@
   import { readDraft } from './lib/draftStore';
   import { Draft, downloadFile, MAX_IMPORT_BYTES, PRESETS, readFile, saveFigure, saveFold, saveGeogebra, type PdfFace, type PresetId } from './lib/files';
   import { isFunctionObject } from './lib/objectGroups';
-  import { graphFormula, isTransform, layerBit, objectTitle, setStrings } from './lib/objects';
+  import { graphFormula, isTransform, layerBit, objectTitle, setPaperFacts, setStrings } from './lib/objects';
   import { onMount, tick } from 'svelte';
   import Space3D from './Space3D.svelte';
   import FoldTool from './FoldTool.svelte';
   import CutTool from './CutTool.svelte';
   import MarkTool from './MarkTool.svelte';
-  import { isCrease, isSheet, joined, Marks, PAPERS, paperInk, readFolded, VERDICTS, type CornerCheck } from './lib/paper';
+  import { isCrease, isSheet, joined, Marks, PAPERS, paperInk, paperOnWhite, readFolded, VERDICTS, WAY_NAMES, type CornerCheck, type Way } from './lib/paper';
   import GeometryPanel, { type Blocked } from './GeometryPanel.svelte';
   import Inspector from './Inspector.svelte';
   import KnowledgeGuide from './KnowledgeGuide.svelte';
@@ -486,6 +487,7 @@
             tinted = window.localStorage.getItem('pnm-curvature-colour') !== 'false';
             showWhy = window.localStorage.getItem('pnm-show-why') === 'true';
             twoColours = window.localStorage.getItem('pnm-two-colours') === 'true';
+            showArrows = window.localStorage.getItem('pnm-fold-arrows') === 'true';
             twoP = twoColours ? 1 : 0;
             engine.set_dual((showDual = window.localStorage.getItem('pnm-show-dual') === 'true'));
           }
@@ -557,6 +559,7 @@
       if (mode === '3d' && !round) {
         if (key === 'escape') { openGroup = null; menuOpen = false; keysOpen = false; toolbarOpen = false; return; }
         if (key === '?') { keysOpen = !keysOpen; return; }
+        if (key === '0') { fitView(); return; }
         const item = traits.paper ? keyed(key) : TOOL_META.find((entry) => entry.shortcut.toLowerCase() === key);
         if (item && !event.shiftKey && (traits.paper || IN_3D.has(item.id)) && item.id !== 'function') { event.preventDefault(); setTool(item.id as Tool); }
         return;
@@ -701,6 +704,7 @@
       circles = readCircles(engine.circle_geometries());
       arcs = readArcs(engine.arc_geometries());
       conics = readConics(engine.conic_geometries());
+      readFacts();
       readCreases();
       // Everything a step brings into being is drawn in, not only the one object a tool selects.
       if (!previewing) arrive(snapshot.objects.filter((o) => !before.has(o.id)));
@@ -787,7 +791,12 @@
     circles = readCircles(engine.circle_geometries());
     arcs = readArcs(engine.arc_geometries());
     conics = readConics(engine.conic_geometries());
+    readFacts();
     readCreases();
+  }
+  /** The names of creases and the places of points on the sides of a sheet, before the panels ask for them. */
+  function readFacts(): void {
+    setPaperFacts(snapshot.geometry?.family === 'origami' ? JSON.parse(engine!.paper_facts()) : null, snapshot.objects);
   }
 
   let silent = new Set<number>();
@@ -1768,16 +1777,28 @@
   $: loners = traits.paper && !kept ? snapshot.objects.filter((o) => o.kind.type === 'fold' && !o.hidden) : [];
   $: chosenCrease = embedded || presenting ? null : loners.find((o) => o.id === selectedId) ?? null;
   $: lone = paperShare > 0 && marked && !lone ? null : (paperShare > 0 && loners.find((o) => o.id === lone?.id)) || (chosenCrease ?? (marked ? null : loners[loners.length - 1] ?? null));
+  const isMountain = ({ folds }: GeometryObject): boolean => !!folds?.length && folds.every(({ way }) => way === 'mountain');
   function putShare(share: number): void {
     const was = loneAt;
     paperShare = share;
     loneAt = lone && share ? positions : null;
     // What is marked as a mountain goes beneath the rest.
-    if (loneAt) engine!.set_folding(engine!.crease(lone!.id), foldTool!.sideFor(lone!.id), share, lone!.folds?.length && lone!.folds.every(({ way }) => way === 'mountain') ? 1 : 0, 0, 0);
+    if (loneAt) engine!.set_folding(engine!.crease(lone!.id), foldTool!.sideFor(lone!.id), share, isMountain(lone!) ? 1 : 0, 0, 0);
     else if (was || !marked) engine!.set_folding([], [], 0, 0, 0, 0);
     engine!.set_folded(loneAt ? 0 : share);
   }
   $: if (ready && paperShare > 0 && !marked && !lone) { paperGoal = null; putShare(0); }
+  /** The paper as a presentation folds it: along one crease, or along all that are marked. */
+  function presentFold(share: number, along: number | null): void {
+    const was = paperShare, next = along === null ? (marked ? null : lone) : loners.find((o) => o.id === along) ?? null;
+    // Played, it moves little by little; what is gone to at once fades over.
+    if (Math.abs(share - was) > .3 || (next !== lone && was > .05)) crossfade();
+    paperGoal = null;
+    if (foldTool?.folding()) foldTool.reset();
+    if (next !== lone) { if (was) putShare(0); lone = next; }
+    putShare(share);
+    if (mode === '3d' && paperShare !== was) space3d?.sync(false, true, true);
+  }
   /** The sheet is opened out before anything is drawn on it; whether it was folded. */
   function openSheet(): boolean {
     if (!paperShare) return false;
@@ -1794,6 +1815,34 @@
     creasesShown[at] = !creasesShown[at];
     status = creasesShown[at] ? 'The creases are shown' : 'The creases are hidden: the paper alone';
     kick();
+  }
+  /** Whether a fold is shown with its arrows: its crease, and from each thing that it brings somewhere the way to there. Then the
+   * crease whose arrows are there and how much of them, and how they were drawn last. */
+  let showArrows = false, arrowOf: GeometryObject | null = null, arrowP = 0, arrowRuns: Float64Array = new Float64Array();
+  function toggleArrows(): void {
+    showArrows = !showArrows;
+    try { window.localStorage.setItem('pnm-fold-arrows', String(showArrows)); } catch { /* Storage may be unavailable. */ }
+    status = showArrows ? 'Arrows · which way the paper goes, here and in the pictures you export' : 'The paper without arrows';
+    kick();
+  }
+  /** Moves the arrows on: those of one crease are gone before those of another come, and all when the paper is about to land. */
+  function stepArrows(dt: number): boolean {
+    const on = showArrows && lone && paperShare < .9 && !foldTool?.folding() && (!presenting || paperShare > 0) ? lone : null, was = arrowP;
+    if (arrowOf && arrowOf.id !== on?.id) { if (!(arrowP = Math.max(0, arrowP - dt / 180))) arrowOf = null; }
+    else if ((arrowOf = on)) arrowP = Math.min(1, arrowP + dt / 420);
+    // Those of a crease that is gone fade where they were.
+    if (!arrowOf || snapshot.objects.some((o) => o.id === arrowOf!.id)) engine!.set_fold_arrows(arrowOf?.id, arrowOf ? foldTool!.sideFor(arrowOf.id) : [], paperShare, !!arrowOf && isMountain(arrowOf), eased(arrowP));
+    return arrowP !== was;
+  }
+  function drawArrows(context: CanvasRenderingContext2D): void {
+    if (!arrowOf) return;
+    if (snapshot.objects.some((o) => o.id === arrowOf!.id)) arrowRuns = engine!.fold_arrows(1 / (WORLD_SCALE * view.zoom));
+    const light = Math.min(1, 3 * eased(arrowP));
+    for (let i = 0; i < arrowRuns.length;) {
+      const [n, x, y] = arrowRuns.subarray(i, i + 3), run = pairs(arrowRuns, i + 3, i += 3 + 2 * n).map(screenAt);
+      if (n) paintArrow(context, run, arrowColor(), isManim(), light, isMountain(arrowOf));
+      if (!Number.isNaN(x)) paintPlace(context, screenAt({ x, y }), arrowColor(), isManim(), light);
+    }
   }
   /** Whether the faces between the creases are painted in two colours, and how far they are by now. */
   let twoColours = false, twoP = 0;
@@ -1813,6 +1862,9 @@
     }
     return tints.rings;
   }
+  /** How much of an object is seen on the sheet in space, and what a presentation showed of them when it was last drawn. */
+  const shareOf = (id: number): number => (timelineAlpha?.get(id) ?? 1) * (timelineDraw?.get(id) ?? 1) * (folds.has(id) ? Math.max(eased(creaseP), arrowOf?.id === id ? eased(arrowP) : 0) : 1);
+  let seenAt: Map<number, number> | null = null;
   /** Moves the paper and its colours on; whether they are still on their way. */
   function stepPaper(dt: number): boolean {
     if (!traits.paper) return false;
@@ -1831,8 +1883,9 @@
     folded = paperShare > (paperGoal?.to === 0 ? .05 : 0) || (foldTool?.layered() ?? null) !== null;
     const shown = creasesShown[folded ? 'folded' : 'flat'] ? 1 : 0;
     if (creaseP !== shown) creaseP = shown > creaseP ? Math.min(1, creaseP + dt / 240) : Math.max(0, creaseP - dt / 240);
-    const moved = was[0] !== paperShare || was[1] !== twoP || was[2] !== creaseP;
-    if (moved && mode === '3d') space3d?.sync(false, true, true);
+    const arrowing = stepArrows(dt), moved = was[0] !== paperShare || was[1] !== twoP || was[2] !== creaseP || arrowing;
+    if ((moved || seenAt !== timelineAlpha) && mode === '3d') space3d?.sync(false, true, true);
+    seenAt = timelineAlpha;
     const cutting = !!cutTool?.step(dt), framing = stepCell(dt);
     return moved || cutting || framing || !!markTool?.step(dt) || marks.moving(performance.now());
   }
@@ -1865,10 +1918,10 @@
   }
   /** Where the points are seen: on folded paper that is not where they are on the sheet. */
   const seenPlaces = (): PointPositions => (stack || paperShare > 0 ? readFolded(engine!.folded_view(unseen())).points : positions);
-  /** The creases that folded paper hides, but for those that are pointed at or chosen. */
+  /** The creases that folded paper hides, but for those that are pointed at or chosen, and the one that has its arrows. */
   function unseen(): Uint32Array {
     if (creaseP > 0) return new Uint32Array();
-    const lit = new Set([selectedId, hoverId, ...marqueeIds, ...timelineHighlight]);
+    const lit = new Set([selectedId, hoverId, arrowOf?.id, ...marqueeIds, ...timelineHighlight]);
     return new Uint32Array(snapshot.objects.flatMap((o) => (isCrease(o) && !lit.has(o.id) ? o.id : [])));
   }
   function putPoint(at: Vec2): number {
@@ -2361,7 +2414,7 @@
       const [left, right, foot, head] = [along(0, Math.min), along(0, Math.max), along(1, Math.min), along(1, Math.max)];
       const [wide, high] = traits.glued ? engine!.glued_domain() : [right - left, head - foot];
       // It stands between the tools and the panel, with room for a line of words above and under it.
-      const free = clearing(), ring = surfaceKind === 'ring', top = embedded ? 24 : free.top + (traits.paper ? (low ? 28 : 50) : 34), bottom = embedded ? rect.height - takenBelow() - 24 : free.bottom - (traits.paper && !low ? 66 : low && barred ? scant ? 28 : 80 : 34);
+      const free = clearing(), ring = surfaceKind === 'ring', top = embedded ? 24 : free.top + (traits.paper ? (low ? presenting ? 44 : 28 : 50) : 34), bottom = embedded ? rect.height - takenBelow() - 24 : free.bottom - (traits.paper && !low ? presenting && rect.width <= 760 ? 88 : 66 : low && barred ? scant ? 28 : 80 : 34);
       const scale = Math.min(ring ? .88 * free.right / wide : traits.glued ? frame.share * Math.min(free.right, rect.height) : 2 * frame.share * Math.min(free.right / wide, rect.height / high), Math.max(80, bottom - top) / high);
       const [x, y] = traits.glued ? [0, 0] : [(left + right) / 2 * scale, (foot + head) / 2 * scale];
       return { x: (free.right - rect.width) / 2 - x, y: y + (ring || low || traits.net || traits.finite || traits.paper ? (top + bottom - rect.height) / 2 : Math.min(0, bottom - (rect.height + high * scale) / 2)), zoom: scale / WORLD_SCALE };
@@ -2389,7 +2442,10 @@
 
   /** The frame the camera was last sent to. */
   let frameShown: CanvasView | null = null;
-  function glideToFrame(): void { glideTo(frameShown = frameOf(model)); }
+  function glideToFrame(): void {
+    glideTo(frameShown = frameOf(model));
+    if (presenting) presentation.rebase(frameShown);
+  }
   /** A glued surface, a net or a domain stands between the tools and the panel. Until the camera is moved, it goes along as they
    * take more room or less. */
   function followPanel(resized = false): void {
@@ -2414,6 +2470,20 @@
   /** Whether a tool of the paper has its bar over the bottom of a low window. */
   $: barred = !!traits.paper && (isFold(tool) || tool === 'mark');
   $: if (bendHeight || (low && !bendShown) || barred !== undefined || scant) followPanel();
+  /** How much of the sheet's room the presentation takes in 3D, from the right or, where it is as wide as the window, from below. */
+  let presentSide = 0, presentFoot = 0;
+  /** Where a caption stands: under the middle of the sheet. */
+  let sayAt = '';
+  $: if (traits.paper || presentSide || presentFoot) besidePresentation(presenting, presentHeight);
+  function besidePresentation(..._of: unknown[]): void {
+    void tick().then(() => {
+      const steps = traits.paper && presenting ? document.querySelector<HTMLElement>('.present') : null, room = clearing(), beside = room.right < canvas.clientWidth;
+      if (steps) sayAt = `--say-x: ${room.right / 2}px; --say-y: ${canvas.clientHeight - room.bottom + 8}px`;
+      presentSide = steps && beside ? canvas.clientWidth - steps.offsetLeft : 0;
+      presentFoot = steps && !beside ? canvas.clientHeight - steps.offsetTop : 0;
+      if (traits.paper) followPanel();
+    });
+  }
   $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron ?? { ...snapshot.geometry?.paper, colours: null });
   $: if (extent) followPanel(true);
   /** How far down the tools at the top reach. */
@@ -2421,7 +2491,13 @@
   /** The part of the canvas that the tools and the panel leave free, from the left edge to `right`. */
   function clearing(): { top: number; bottom: number; right: number } {
     const panel = bendShown ? document.getElementById('bend-panel') : null, { clientWidth: width, clientHeight: height } = canvas;
-    return low ? { top: dockFoot() + 20, bottom: height - 36, right: panel?.offsetLeft ?? width } : { top: dockFoot(), bottom: panel?.offsetTop ?? height - 125, right: width };
+    const room = low ? { top: dockFoot() + 20, bottom: height - 36, right: panel?.offsetLeft ?? width } : { top: dockFoot(), bottom: panel?.offsetTop ?? height - 125, right: width };
+    // The sheet stands beside the presentation or above it, where it can be larger.
+    const steps = traits.paper && presenting ? document.querySelector<HTMLElement>('.present') : null;
+    if (!steps) return room;
+    const beside = { ...room, right: Math.min(room.right, steps.offsetLeft - 8) }, above = { ...room, bottom: Math.min(room.bottom, steps.offsetTop) };
+    const size = ({ top, bottom, right }: typeof room) => Math.min(right, bottom - top);
+    return size(beside) > size(above) ? beside : above;
   }
   /** How much of the 3D view the panel covers. */
   // In a frame the paper stands clear of its slider, once that is there.
@@ -2937,6 +3013,7 @@
   // --- Reference of the formula language ---
   interface DocEntry { name: string; aliases: string[]; signature: string; doc: string; }
   let referenceOpen = false;
+  $: if (traits.paper) referenceOpen = false; // functions are not drawn there
   let reference: { functions: DocEntry[]; constants: [string, string, string][] } | null = null;
   let referenceFilter = '';
   function openReference(): void {
@@ -3509,6 +3586,7 @@
       const at = ring.id === null ? undefined : shown.get(ring.id);
       drawShape(context);
       foldTool?.draw(context, screenAt, accent(), isManim());
+      drawArrows(context);
       markTool?.draw(context, screenAt);
       cutTool?.draw(context, screenAt);
       drawCell(context);
@@ -3525,7 +3603,7 @@
     placed = all ? folded!.points : null;
     return {
       faces: folded?.faces ?? [{ ring: engine!.paper_outline(), back: false, other: false, shade: 0 }], ink: paperInk(snapshot.geometry?.paper?.colours), folded, all, share: all ? layers ?? paperShare : foldTool?.share() ?? 0,
-      creases: (all && !paperShare && layers === null ? null : folded?.creases) ?? marks.read(engine!, snapshot.objects, positions, performance.now()), shown: eased(creaseP), two: twoP, tint: twoP > 0 && !all ? tintsNow() : [], checks: corners, stiff: all && pattern && !pattern.flat ? stiffNow() : [],
+      creases: (all && !paperShare && layers === null ? null : folded?.creases) ?? marks.read(engine!, snapshot.objects, positions, performance.now()), shown: eased(creaseP), told: arrowOf && { id: arrowOf.id, share: eased(arrowP) }, two: twoP, tint: twoP > 0 && !all ? tintsNow() : [], checks: corners, stiff: all && pattern && !pattern.flat ? stiffNow() : [],
     };
   }
 
@@ -5176,7 +5254,8 @@
     }
     try {
       // While presenting, exports are still frames of the current timeline position.
-      engine.set_export_time(presenting ? presentTime : -1);
+      // Creases that are hidden on the paper are left out.
+      engine.set_export_time(presenting ? presentTime : -1, traits.paper && creaseP <= 0 ? unseen() : undefined);
       await saveFigure(engine, format, filename, exportPreset, pdfFace, customFont, textWords.flatMap(({ id, text, source }) => (source === undefined ? [] : [{ id, shown: text, source }])));
       status = `${format.toUpperCase()} exported · ${PRESETS[exportPreset].label}${presenting ? ` · frame at ${(presentTime / 1000).toFixed(1)} s` : ''}${engine.export_leaves_copies_out() ? ' · without the smallest copies' : ''}`;
     } catch (error) {
@@ -5459,6 +5538,27 @@
     box?.select();
   }
 
+  /** Whether paper can be folded along a line that is drawn on it. */
+  const isFoldable = ({ id, kind }: GeometryObject): boolean => !!traits.paper && !kind.type.startsWith('paper_') && straights.has(id);
+  /** What the menu of a crease begins with: the paper folded along it, and the way it is folded for good. */
+  function foldItems(object: GeometryObject): MenuItem[] {
+    const { id, folds: parts = [] } = object, all = parts.length === 1 && !parts[0].from && !parts[0].to ? parts[0].way : null, over = paperShare > 0 && lone?.id === id;
+    const mark = (way: Way) => {
+      const [ax, ay, bx, by] = lineEnds(id);
+      try {
+        engine!.fold_part(id, (ax + bx) / 2, (ay + by) / 2, way, true);
+        status = way ? `The whole line is a ${WAY_NAMES[way].toLowerCase()}` : 'Not folded any more';
+        markedNow();
+      } catch (error) { status = error instanceof Error ? error.message : String(error); }
+    };
+    return [
+      ...(loners.some((o) => o.id === id) ? [{ label: over ? 'Open the paper' : 'Fold along this', run: () => { selectedId = id; marqueeIds = []; void tick().then(() => foldPaper(over ? 0 : 1, 280)); } }] : []),
+      ...(all === 'mountain' ? [] : [{ label: 'Mountain', run: () => mark(1) }]),
+      ...(all === 'valley' ? [] : [{ label: 'Valley', run: () => mark(2) }]),
+      ...(parts.length ? [{ label: 'Not folded', run: () => mark(0) }] : []),
+    ];
+  }
+
   function openObjectMenu(ids: number[], x: number, y: number): void {
     const objects = snapshot.objects.filter((o) => ids.includes(o.id));
     if (!objects.length) return;
@@ -5474,7 +5574,8 @@
     const named = corners.length ? snapshot.objects.filter(isSide) : objects.filter((o) => isPointObject(o) || isNamedCurve(o));
     const nameless = named.every((o) => (isPointObject(o) ? o.style?.name_hidden : !o.style?.name_shown));
     const items: MenuItem[] = [
-      { label: 'Duplicate', keys: 'Ctrl D', run: () => duplicate(ids) },
+      ...(objects.length === 1 && isFoldable(first) ? foldItems(first) : []),
+      { label: 'Duplicate', keys: 'Ctrl D', separated: objects.length === 1 && isFoldable(first), run: () => duplicate(ids) },
       { label: hidden ? 'Show' : 'Hide', run: () => setVisible(ids, hidden), disabled: layerHidden },
       ...(named.length ? [{ label: `${nameless ? 'Show' : 'Hide'} ${corners.length ? 'the names of its sides' : named.length === 1 ? 'the name' : 'the names'}`, run: () => showNames(named, nameless) }] : []),
       ...(objects.length === 1 ? [{ label: 'Rename…', run: () => void renameObject(first.id) }] : []),
@@ -5512,7 +5613,7 @@
     const concealed = hiddenLayers;
     const items: MenuItem[] = [
       { label: 'Select all', keys: 'Ctrl A', run: selectAll, disabled: !snapshot.objects.length },
-      { label: 'Fit to view', keys: 'F', run: fitView },
+      { label: 'Fit to view', keys: '0', run: fitView },
       ...(canGrid ? [{ label: 'Grid', keys: 'Shift G', separated: true, run: toggleGrid }] : []),
       ...(canAxes ? [{ label: 'Axes', keys: 'Shift A', separated: !canGrid, run: toggleAxes }] : []),
       ...(concealed ? [{ label: 'Show all layers', run: () => { for (let l = 0; l <= 9; l++) if (layerBit(concealed, l)) setLayerState(l, false, layerBit(lockedLayers, l)); } }] : []),
@@ -5558,7 +5659,7 @@
         action('delete', 'Delete the selection', deleteSelected, 'Del'),
         action('select-all', 'Select all', selectAll, 'Ctrl A'),
       ] : []),
-      action('fit', 'Fit to view', flat ? fitView : () => space3d?.fit(), 'F', 'View'),
+      action('fit', 'Fit to view', fitView, '0', 'View'),
       ...(canGrid ? [action('grid', 'Toggle the grid', toggleGrid, 'Shift G', 'View')] : []),
       ...(canAxes ? [action('axes', 'Toggle the axes', toggleAxes, 'Shift A', 'View')] : []),
       ...(flat && bendable ? [action('curvature-panel', bendOpen && !bendAside ? 'Fold the curvature panel' : 'Open the curvature panel', toggleBend, 'Shift K', 'View')] : []),
@@ -5567,7 +5668,7 @@
       action('dimension', flat ? 'Switch to 3D' : 'Switch to 2D', turnView, undefined, 'View'),
       action('keys', 'Keyboard shortcuts', () => (keysOpen = true), '?', 'Help'),
       action('toolbar', 'Customize the toolbar', () => (toolbarOpen = true), undefined, 'View'),
-      action('formulas', 'Functions and equations', openReference, undefined, 'Help'),
+      ...(traits.paper ? [] : [action('formulas', 'Functions and equations', openReference, undefined, 'Help')]),
       ...(['svg', 'pdf', 'tikz', 'png'] as const).map((format) => action(`export-${format}`, `Export ${format === 'tikz' ? 'TikZ' : format.toUpperCase()}`, () => void exportAs(format), undefined, 'Export')),
       ...tools,
     ];
@@ -5594,7 +5695,7 @@
   <meta name="theme-color" content="#000000" />
 </svelte:head>
 
-<div class="app-shell" class:passing={!!passing} class:landing class:mode-3d={mode === '3d'} class:on-paper={traits.paper} class:stack-dock={stackDock} class:low class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
+<div class="app-shell" style={sayAt} class:passing={!!passing} class:landing class:mode-3d={mode === '3d'} class:on-paper={traits.paper} class:stack-dock={stackDock} class:low class:bending={bendShown} class:presenting class:inspecting={showInspector} style:--bend-room={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} style:--pm-h={parameters.length ? `${paramsHeight + 10}px` : '0px'} style:--present-h={presenting ? `${presentHeight + 10}px` : null}>
   <!-- The sky and the construction fill the whole window; everything else floats on top. -->
   <main class="stage" class:drag-over={dragOver} style:--above-bend={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} ondragover={(event) => { event.preventDefault(); dragOver = !embedded; }} ondragleave={() => dragOver = false} ondrop={handleDrop}>
     <canvas bind:this={cosmosCanvas} class="cosmos" class:faded={lagging || look === 'manim'} data-paused={skyStopped} aria-hidden="true" ontransitionend={() => (skyStopped = lagging || look === 'manim')}></canvas>
@@ -5624,7 +5725,7 @@
     </div>
     <p id="canvas-keys" class="visually-hidden">Tab goes from point to point, the arrow keys move the point, and Escape lets go of it.</p>
     {#if embedded}<p class="visually-hidden" role="status">{spoken}</p>{/if}
-    <Space3D bind:this={space3d} {engine} foot={panelFoot} aside={bendSide} head={dockFoot() + (low && traits.paper ? 30 : 0)} onfocus={canvasFocus} onblur={canvasBlur} {...scene} finite={!!traits.finite} leaving={passing === 'down'} onpass={passed} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} {creases} {folds} foldsShown={eased(creaseP)} edgesShown={(1 - eased(creaseP)) * Math.min(1, 4 * paperShare)} table={tableView} trail={tool === 'fold'} paper={traits.paper ? paperInk(snapshot.geometry?.paper?.colours) : null} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={traits.paper ? overPaper : drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={traits.paper ? (cutLines.length ? cutLines : markLines.length ? markLines : cellLines.length ? cellLines : foldLines) : plane3d} two={twoP} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !traits.paper && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !traits.paper && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
+    <Space3D bind:this={space3d} {engine} foot={Math.max(panelFoot, presentFoot)} aside={Math.max(bendSide, presentSide)} head={dockFoot() + (low && traits.paper ? presenting ? 52 : 30 : 0)} onfocus={canvasFocus} onblur={canvasBlur} {...scene} finite={!!traits.finite} leaving={passing === 'down'} onpass={passed} tint={tinted} onspot={(id) => positions.get(id)} tones={globeTones} {creases} {shareOf} foldsShown={eased(creaseP)} edgesShown={(1 - eased(creaseP)) * Math.min(1, 4 * paperShare)} table={tableView} trail={tool === 'fold'} paper={traits.paper ? paperInk(snapshot.geometry?.paper?.colours) : null} pale={paperOnWhite(snapshot.geometry?.paper?.colours)} words={family === 'spherical' || (spaceCone && family === 'euclidean') || (spaceTexts && !onSurface) ? textWords : []} half={halfAngle} tilt={tiltAngle} base={baseRadius} top={topRadius} turning={revolved} bind:cone={spaceCone} onglobe={globeEvent} over={traits.paper ? overPaper : drawRim} angle={angleDegrees} factor={Number(dilationFactor)} radius={radiusValue} plane={traits.paper ? (cutLines.length ? cutLines : markLines.length ? markLines : cellLines.length ? cellLines : foldLines) : plane3d} two={twoP} room={freeRoom} onplanemove={movePlanePoint} onplanedone={planePointDone} visible={mode === '3d'} {filename} mesh={modelGrid && globeGrid} grid={(round ? globeGrid : showGrid) && !traits.paper && !landing && !hyper && !closed && !modelGrid} axes={(round ? globeAxes : showAxes) && !traits.paper && !landing && !hyper && !closed} bind:perspective={perspective3d} bind:showHidden={showHidden3d} bind:technical={technical3d} bind:workZ={workZ3d} bind:count={spaceItems} onmenu={openSpaceMenu} onzoom={(z) => (zoom3d = z)} onstatus={(text) => (status = text)} onchange={spaceChanged} onmoving={() => { if (liveTexts()) readTexts(); }} />
     <div bind:this={aura} class="aura" aria-hidden="true"></div>
     {#if marquee}
       <div class="marquee-box" style="left:{Math.min(marquee.x0, marquee.x1)}px;top:{Math.min(marquee.y0, marquee.y1)}px;width:{Math.abs(marquee.x1 - marquee.x0)}px;height:{Math.abs(marquee.y1 - marquee.y0)}px"></div>
@@ -5647,7 +5748,7 @@
   </main>
 
   {#if !embedded}
-    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} creased={folds.size > 0} creasesOn={creasesShown[folded ? 'folded' : 'flat']} {toggleCreases} {marked} lone={lone && (marked || lone.id === selectedId ? 'chosen' : 'last')} {explains} pattern={lone ? null : pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
+    <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} {showArrows} {toggleArrows} creased={folds.size > 0} creasesOn={creasesShown[folded ? 'folded' : 'flat']} {toggleCreases} {marked} lone={lone && (marked || presenting || lone.id === selectedId ? 'chosen' : 'last')} {explains} pattern={lone ? null : pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
       {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {enterPaper} setPaper={setPaperTo} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {toFlat} away={!bendHere} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
       {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 
@@ -5670,7 +5771,7 @@
             {#if traits.paper}<button role="menuitem" transition:slide={{ duration: 240 }} onclick={() => { menuOpen = false; exportOther('FOLD'); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Export crease pattern (.fold)</button>{/if}
             <button role="menuitem" onclick={cycleFace}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>PDF font: {pdfFace === 'custom' ? customFontName : pdfFace[0].toUpperCase() + pdfFace.slice(1)}</button>
             <button role="menuitem" onclick={() => fontInput?.click()}><svg viewBox="0 0 24 24">{@html ICONS.export}</svg>Choose PDF font file (.ttf)…</button>
-            <button role="menuitem" onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>
+            {#if !traits.paper}<button role="menuitem" transition:slide={{ duration: 240 }} onclick={() => { menuOpen = false; openReference(); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Functions &amp; equations…</button>{/if}
             <button role="menuitem" onclick={() => { menuOpen = false; paletteOpen = true; }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Command palette<kbd>Ctrl K</kbd></button>
             <button role="menuitem" onclick={() => { menuOpen = false; keysOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Keyboard shortcuts<kbd>?</kbd></button>
             <button role="menuitem" onclick={() => { menuOpen = false; toolbarOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg>Customize toolbar…</button>
@@ -5872,7 +5973,7 @@
     </aside>
   {/if}
 
-  <Presentation bind:this={presentation} bind:presenting bind:presentHeight bind:presentTime bind:timelineAlpha bind:timelineHighlight bind:timelineDraw bind:timelineIndicate bind:baseParameters {marked} {putShare} bind:view bind:viewTarget bind:status
+  <Presentation bind:this={presentation} bind:presenting bind:presentHeight bind:presentTime bind:timelineAlpha bind:timelineHighlight bind:timelineDraw bind:timelineIndicate bind:baseParameters {marked} creases={loners} {presentFold} openPaper={() => foldPaper(0, 150)} onmoved={() => besidePresentation()} bind:view bind:viewTarget bind:status
     {engine} {canvas} {cosmosCanvas} {snapshot} {positions} {selectedId} {mode} {space3d} {parameters} {filename}
     {kick} {scheduleSave} {readParameters} {readGeometry} {downloadFile} />
 

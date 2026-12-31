@@ -68,7 +68,11 @@ fn top<T: Copy>(on: &On<T>, ranks: &[usize]) -> Option<(usize, T)> {
 }
 
 /// What the paper hides of a stroke: from where to where along it, under how many layers.
-fn hidden(ends: [Vec2; 2], rings: &[(&Vec<Vec2>, [f64; 4])], slack: f64) -> Vec<(f64, f64, usize)> {
+pub(crate) fn hidden(
+    ends: [Vec2; 2],
+    rings: &[(&Vec<Vec2>, [f64; 4])],
+    slack: f64,
+) -> Vec<(f64, f64, usize)> {
     let [a, b] = ends;
     let (way, long) = (b - a, a.distance(b));
     let mut stops = vec![0.0, 1.0];

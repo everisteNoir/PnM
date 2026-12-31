@@ -29,6 +29,12 @@ const MANIM: Record<PaperColours, [string, string]> = {
   blue: ['28,64,84', '70,108,126'], red: ['94,34,26', '132,78,68'], green: ['20,78,60', '66,116,98'],
   gold: ['98,66,20', '134,106,64'], violet: ['66,50,96', '104,90,132'], white: ['62,60,56', '104,100,92'],
 };
+/** The same in pictures on white, as the engine has it. */
+const PRINT: Record<PaperColours, [string, string]> = {
+  blue: ['225,234,246', '246,249,252'], red: ['246,229,229', '252,246,246'], green: ['225,240,235', '245,250,248'],
+  gold: ['245,236,214', '251,248,240'], violet: ['234,228,243', '249,246,252'], white: ['239,240,242', '251,252,252'],
+};
+export const paperOnWhite = (colours: PaperColours | undefined): [string, string] => PRINT[colours ?? 'blue'];
 export const paperInk = (colours: PaperColours | undefined): [string, string] => (isManim() ? MANIM : SPACE)[colours ?? 'blue'];
 export const COLOURS: PaperColours[] = ['blue', 'red', 'green', 'gold', 'violet', 'white'];
 /** What its size is, and from where to where the slider takes it. */

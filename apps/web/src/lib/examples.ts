@@ -561,9 +561,9 @@ export const EXAMPLES: readonly Example[] = [
       engine.add_text('DM = {DM/CD:4} of the side', -1.2, -2.2);
       engine.add_text('DX = {DX/CD:4} of the side', -1.2, -2.9);
       steps(engine, [
-        { action: 'draw', targets: [crease], duration_ms: 1800, caption: 'The corner B onto M, the middle of the side' },
-        { action: 'draw', targets: [side], duration_ms: 1600, caption: 'The lower side of the paper lands here' },
-        { action: 'draw', targets: [cut], duration_ms: 1600, caption: 'It crosses the left side at two thirds' },
+        { action: 'fold', targets: [crease], from: 0, to: 1, back: true, duration_ms: 4200, caption: 'The corner B onto M, the middle of the side' },
+        { action: 'draw', targets: [side, image], duration_ms: 1600, caption: 'The lower side of the paper lands here' },
+        { action: 'draw', targets: [cut, x], duration_ms: 1600, caption: 'It crosses the left side at two thirds' },
       ]);
     },
   },

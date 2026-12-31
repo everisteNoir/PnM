@@ -1,6 +1,6 @@
 import { BESIDE_SANS, formulaSource, laidText, paint } from './formula';
 import type { FormulaText } from './outlines';
-import { curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
+import { arrowOnWhite, curvatureInk, isTone, MANIM_GOLD, MANIM_INK } from './palette';
 import { behind, legible, legibleHex, onLight } from './ground';
 import { NAME_MS, nameGlides, nameSpotNow, nextNames, type CurveName, type SpaceName } from './curveNames';
 import { accent, AXIS_ALPHA, drawTexName, GRID_MS, nameWidth } from './renderer';
@@ -39,8 +39,9 @@ export type SpaceItem = {
   dashes?: number[];
   /** How much is seen of what is only shown at times, such as a crease; all of it while it is chosen. */
   share?: number;
-  /** A part of a sheet of paper: its front and its back, as `r,g,b`, and how much of a stroke is seen through it. */
+  /** A part of a sheet of paper: its front and its back, as `r,g,b`, the same in pictures on white, and how much of a stroke is seen through it. */
   paper?: [string, string];
+  pale?: [string, string];
   shows?: number;
   kind:
     | { type: 'point'; data: { position: Vec3 } }
@@ -98,7 +99,7 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
-interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** A point of a curve of a finite plane. */ hollow?: boolean; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; shows?: number; /** That part is a fan of triangles about its first corner. */ fan?: boolean; }
+interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** A point of a curve of a finite plane. */ hollow?: boolean; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; /** Its colour in pictures on white. */ pale?: string; shows?: number; /** That part is a fan of triangles about its first corner. */ fan?: boolean; }
 
 const DASHES = [6, 5];
 /** How much of a stroke is seen through a sheet of paper. */
@@ -1258,8 +1259,8 @@ export class Viewer3D {
       if (d.ball) return; // the Manim stage's shaded ball: the paper keeps the sphere's own facets
       const color = ink(d.color), strength = d.dim ?? 1;
       if (d.kind === 'polygon') {
-        out.faces.push({ rings: (d.rings ?? [d.pts]).map((ring) => ring.map(at)), color, strength: Math.min(.3, d.opacity * .5) });
-        if (!d.clear && !d.turned && !d.bare) out.lines.push({ points: [...d.pts, d.pts[0]].map(at), color, strength: .5, dashed: false });
+        out.faces.push({ rings: (d.rings ?? [d.pts]).map((ring) => ring.map(at)), color: d.pale ?? color, strength: d.head || d.pale ? 1 : Math.min(.3, d.opacity * .5) });
+        if (!d.clear && !d.turned && !d.bare) out.lines.push({ points: [...d.pts, d.pts[0]].map(at), color, strength: d.head ? 1 : .5, dashed: false });
       } else if (d.kind === 'line') out.lines.push({ points: d.pts.map(at), color, strength: Math.max(.05, d.opacity) * strength, dashed: !!d.dashed, dashes: d.dashes });
       else if (d.textOnly) {
         const p = d.pts[0], lines = (d.label ?? '').split('\n'), t = typeset.get(d.id!), h = t?.h ?? 1.25 * lines.length;
@@ -1905,11 +1906,11 @@ export class Viewer3D {
         if ((item.body === 'hull' || item.body === 'turned') && manim && this.facing(newell(k.data.ring)) < 0) continue;
         if (item.paper) {
           // Lit by how it is turned to the light above, so that a part on its way over is told from the one that lies.
-          const n = newell(k.data.ring), tilt = Math.abs(n.z) / (Math.hypot(n.x, n.y, n.z) || 1), side = item.paper[this.facing(n) < 0 ? 1 : 0];
-          const color = `#${side.split(',').map((v) => Math.round(Number(v) * (.72 + .28 * tilt)).toString(16).padStart(2, '0')).join('')}`;
+          const n = newell(k.data.ring), tilt = Math.abs(n.z) / (Math.hypot(n.x, n.y, n.z) || 1), side = this.facing(n) < 0 ? 1 : 0;
+          const lit = (tone: string, depth = .28) => `#${tone.split(',').map((v) => Math.round(Number(v) * (1 - depth * (1 - tilt))).toString(16).padStart(2, '0')).join('')}`;
           // A part that is folded up stands over the one that lies: the eye sees it in front from above, and behind it from below.
           sheet = sheet === null ? ok.reduce((a, p) => a + p.depth, 0) / ok.length : sheet - Math.sign(this.pc.sp) * 1e-6 * this.room;
-          list.push({ kind: 'polygon', dim, pts: ok, depth: sheet, fade, color, opacity: 1, bare: true, paper: true, shows: item.shows, fan: fans(k.data.ring, n) });
+          list.push({ kind: 'polygon', dim, pts: ok, depth: sheet, fade, color: lit(item.paper[side]), pale: item.pale && lit(item.pale[side], .12), opacity: 1, bare: true, paper: true, shows: item.shows, fan: fans(k.data.ring, n) });
           continue;
         }
         const skin = item.label === 'skin';
@@ -2843,7 +2844,7 @@ function truncate(pts: Screen[], fraction: number, away: number): Screen[] {
 
 /** Light-background ink: the item's colour, or near-black when it is white (the dark theme default). */
 function ink(color?: string): string {
-  return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' && !isTone(color) ? color : '#111111';
+  return color && /^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase() !== '#ffffff' && !isTone(color) ? arrowOnWhite(color) ?? color : '#111111';
 }
 
 const rgbOf = new Map<string, string | null>();

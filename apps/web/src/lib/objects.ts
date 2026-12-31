@@ -1,5 +1,6 @@
 import { degreesOf } from './geometries';
-import { isInequality, type GeometryObject, type PointPositions } from './types';
+import { WAY_NAMES } from './paper';
+import { isInequality, type FoldCondition, type GeometryObject, type PaperFacts, type PointPositions } from './types';
 
 // What an object is called and how it is described, wherever the interface lists or names one.
 
@@ -9,6 +10,37 @@ export const graphFormula = (expression: string): string => expression.replace(/
 /** Whether what stands as a hole in the document is a cosmic string here. */
 let strings = false;
 export function setStrings(on: boolean): void { strings = on; }
+
+/** What the engine says of the creases and the points of a sheet of paper, and the objects they are among. */
+let paper: { facts: PaperFacts; objects: readonly GeometryObject[] } | null = null;
+export function setPaperFacts(facts: PaperFacts | null, objects: readonly GeometryObject[]): void { paper = facts && { facts, objects }; }
+
+/** What an object is called on paper: its own name, or a side of the sheet or a segment by its ends. */
+export function paperName(id: number, objects: readonly GeometryObject[]): string {
+  const object = objects.find((o) => o.id === id);
+  if (!object) return `#${id}`;
+  if (object.label) return object.label;
+  const { kind } = object, labelOf = (is: (o: GeometryObject) => boolean) => objects.find(is)?.label;
+  let ends: (string | undefined)[] = [];
+  if (kind.type === 'segment') ends = [kind.data.start, kind.data.end].map((end) => labelOf((o) => o.id === end));
+  else if (kind.type === 'paper_edge') {
+    const corners = objects.filter((o) => o.kind.type === 'paper_corner').length;
+    ends = [kind.data.index, (kind.data.index + 1) % corners].map((at) => labelOf((o) => o.kind.type === 'paper_corner' && o.kind.data.index === at));
+  }
+  return ends.length === 2 && ends.every(Boolean) ? ends.join('') : objectTitle(object);
+}
+/** What a crease has to do, in the names of what it does it to. */
+export function foldWords(condition: FoldCondition, objects: readonly GeometryObject[]): string {
+  const name = (id: number) => paperName(id, objects);
+  if (condition.type === 'through') return `through ${name(condition.point)}`;
+  if (condition.type === 'itself') return `${name(condition.line)} onto itself`;
+  return `${name(condition.type === 'onto' ? condition.point : condition.line)} → ${name(condition.target)}`;
+}
+/** Where a point on a side of the sheet is: the side, and how much of it is before the point. */
+export function sidePlace(id: number): { side: string; part: string } | null {
+  const place = paper?.facts.places[id];
+  return place ? { side: paperName(place.side, paper!.objects), part: place.fraction ? place.fraction.join('/') : place.ratio.toFixed(3) } : null;
+}
 
 export function objectTitle(object: GeometryObject): string {
   if (object.label) return object.label;
@@ -72,7 +104,11 @@ export function objectTitle(object: GeometryObject): string {
     case 'paper_corner': return `Corner ${object.kind.data.index + 1} of the paper`;
     case 'paper_middle': return 'Middle of the paper';
     case 'paper_rim': return 'Rim of the paper';
-    case 'fold': return `Fold ${object.id}`;
+    // By the axiom that makes it, and what is brought together or gone through.
+    case 'fold': {
+      const axiom = paper?.facts.axioms[object.id];
+      return paper ? `${axiom ? `O${axiom} · ` : ''}${object.kind.data.conditions.map((c) => foldWords(c, paper!.objects)).join(', ')}` : `Fold ${object.id}`;
+    }
     case 'fold_layer': return `Crease ${object.id}`;
     case 'repeat': return `Repeated cell ${object.id}`;
     case 'cut': return `Cut ${object.id}`;
@@ -201,10 +237,10 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'rotate': return `P${object.kind.data.point} turned ${object.kind.data.degrees}° about P${object.kind.data.center}`;
     case 'boost': return `P${object.kind.data.point} boosted by ${object.kind.data.rapidity} about P${object.kind.data.center}`;
     case 'paper_corner': case 'paper_edge': case 'paper_middle': case 'paper_rim': return 'Part of the sheet';
-    case 'fold_layer': return `Fold #${object.kind.data.fold} in another layer`;
+    case 'fold_layer': return `${paper ? paperName(object.kind.data.fold, paper.objects) : `Fold #${object.kind.data.fold}`} in another layer`;
     case 'repeat': return `The creases between ${object.kind.data.corners.map((id) => `P${id}`).join(' ')}, over and over`;
     case 'cut': return `Through P${object.kind.data.from} and P${object.kind.data.to}${object.kind.data.on?.length ? ` · ${object.kind.data.on.length === 1 ? '1 fold' : `${object.kind.data.on.length} folds`} deep` : ''}`;
-    case 'fold': return object.kind.data.conditions.map((c) => (c.type === 'through' ? `through #${c.point}` : c.type === 'onto' ? `#${c.point} onto #${c.target}` : c.type === 'align' ? `#${c.line} onto #${c.target}` : `#${c.line} onto itself`)).join(' · ');
+    case 'fold': return [`Fold ${object.id}`, ...new Set(object.folds?.map(({ way }) => WAY_NAMES[way === 'mountain' ? 1 : 2].toLowerCase()))].join(' · ');
     case 'null_line': return `Light through P${object.kind.data.through}, ${object.kind.data.index ? 'to the left' : 'to the right'}`;
     case 'hole': return `At P${object.kind.data.center} · ${strings ? `${degreesOf(object.kind.data.mass)} missing` : `mass ${+object.kind.data.mass.toFixed(3)}`}`;
     case 'beam': return `Light from P${object.kind.data.source} towards P${object.kind.data.toward}`;
@@ -221,6 +257,12 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'dilate': return `P${object.kind.data.point} scaled ×${object.kind.data.by ?? object.kind.data.factor} from P${object.kind.data.center}`;
     default: return `Centre P${object.kind.data.center} · through P${object.kind.data.through}`;
   }
+}
+
+/** The same in the list of objects, where a point on a side of the paper is said to be there first. */
+export function objectLine(object: GeometryObject, shown: PointPositions | null): string {
+  const place = sidePlace(object.id), made = place && (object.kind.type === 'point' || object.kind.type === 'point_on') ? '' : objectDetails(object, shown);
+  return [place && `${place.part} of ${place.side}`, made].filter(Boolean).join(' · ');
 }
 
 export const isTransform = (object: GeometryObject | undefined) => !!object && ['reflect', 'rotate', 'boost', 'dilate', 'translate', 'projective_image', 'inversion', 'perspectivity', 'involution'].includes(object.kind.type);

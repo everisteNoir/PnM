@@ -88,6 +88,11 @@ export function toneOf(object: { id: number; kind: { type: string } }, fixed: Re
   return fixed.has(object.id) ? tones.fixed : toneOfKind(object.kind.type) ?? (finite && object.kind.type !== 'point' ? tones.trace : undefined);
 }
 
+/** The arrows that show which way the paper goes. */
+const ARROWS = ['#ff8a80', '#fc6255'];
+export const arrowColor = (): string => ARROWS[isManim() ? 1 : 0];
+/** The same on white paper, as the engine has it. */
+export const arrowOnWhite = (color: string): string | undefined => (ARROWS.includes(color) ? '#d0453a' : undefined);
 /** The colour of a part of a line that is folded, 1 a mountain and 2 a valley: warm for what rises, cool for what sinks. */
 export const wayColor = (way: number): string => (way === 1 ? (isManim() ? '#fc6255' : '#ff9a72') : isManim() ? '#58c4dd' : '#7cc4ff');
 

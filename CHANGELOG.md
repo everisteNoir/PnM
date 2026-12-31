@@ -33,6 +33,17 @@ All notable changes to PnM are documented here.
   is left opens to a star. SVG, PDF, TikZ and PNG show the sheet as it was cut.
 - **Crease patterns as `.fold` files.** The menu opens and writes the format that other origami programs share, and says what could not be kept. A
   pattern whose tips are turned inside out, as the neck and the tail of a crane, folds those after the rest, as hands do.
+- **A fold is a step of a presentation.** **+ Fold selected** folds the paper along the crease that is chosen and opens it again, and with none chosen
+  there is one step for each crease, one by one. The crease comes with its fold. A step can also leave the paper folded; the next one then opens it
+  first. While the presentation is open its panel stands beside or below the sheet, not on it, captions stand under the sheet, and the sheet in
+  space shows an object no sooner than its step.
+- **Folded paper in SVG, PDF, TikZ and PNG.** The sheet is drawn as it lies on the screen: its layers, front and back, and its creases only if they are
+  shown. Pictures of one fold at different angles have the same frame, so they can follow each other on slides.
+- **Arrows of a fold.** With **Arrows** on in the panel of the paper, the crease that is being folded stays dashed and an arrow goes from each
+  thing that the fold moves to where it comes to lie, with a dot where that is a place on a line, as in the drawings of the axioms: from where
+  it is now, so a sheet that is folded a quarter of the way shows both. In 2D and in 3D, and in every picture that is exported.
+- **Creases and points by what they are.** A crease is called by its axiom and what it brings together, `O2 · A → E`, and a point on a side of the sheet
+  says which part of the side is before it, `1/3 of AB`. The right-click menu of a crease folds the paper along it and makes it a mountain or a valley.
 - **Six examples of folding**: three folds that solve a cubic, an angle cut in three, thirds after Haga, four creases round a point, Miura-ori and a crane.
 - **More solids, and any of them opened to its net.** In flat space there are tools for the tetrahedron, octahedron, dodecahedron, icosahedron,
   cuboctahedron and truncated octahedron on an edge of your own, and **Polyhedron on chosen points** makes the solid that four or more points
@@ -339,6 +350,8 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Menus give the key that fits the view, **0**: **F** takes a tool. It works in 3D too.
+- On a sheet of paper the menu no longer offers **Functions & equations**, which are not drawn there.
 - The row **Examples** of the menu had a switch beside its number, which switched nothing.
 - The globe opened in 3D while the copies of a figure were still spreading, or their tiles fading, came out tiny in the middle of the
   screen. It now has its full size at once.

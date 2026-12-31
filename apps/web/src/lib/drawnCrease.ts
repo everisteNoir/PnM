@@ -39,42 +39,59 @@ export class FoldArrow {
     });
   }
 
-  /** In Space a trace of light that grows towards its head, in Manim a plain stroke; `high` is how high over the table it begins in space. */
+  /** `high` is how high over the table it begins in space. */
   paint(context: CanvasRenderingContext2D, screen: (at: Vec3) => Vec2 | null, px: (n: number) => number, accent: string, plain: boolean, high: number | null = null): void {
     const run = this.now ? this.run(px(high === null ? 30 : 38), high === null, high ?? 0).flatMap((p) => screen(p) ?? []) : [];
-    if (run.length < 25) return;
-    const long = run.reduce((sum, p, i) => sum + (i ? Math.hypot(p.x - run[i - 1].x, p.y - run[i - 1].y) : 0), 0), head = Math.min(plain ? 15 : 13, long * .6);
-    // The head points along the last stretch, as long as it is itself, and the stroke ends in it.
-    const tip = run[24], first = Math.max(1, run.findIndex((p) => Math.hypot(tip.x - p.x, tip.y - p.y) < head)), from = run[first - 1], angle = Math.atan2(tip.y - from.y, tip.x - from.x);
-    const back = (turn: number, far = head): Vec2 => ({ x: tip.x - far * Math.cos(angle + turn), y: tip.y - far * Math.sin(angle + turn) });
-    const body = [...run.slice(0, first), back(0, head * .86)];
-    const shape = (wide: number) => {
-      const off = body.map((p, i) => {
-        const a = body[Math.max(0, i - 1)], b = body[Math.min(body.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, w = (wide / 2) * (plain ? 1 : .15 + (.85 * i) / (body.length - 1));
-        return { x: (-(b.y - a.y) / l) * w, y: ((b.x - a.x) / l) * w };
-      });
-      context.beginPath();
-      body.forEach((p, i) => (i ? context.lineTo(p.x + off[i].x, p.y + off[i].y) : context.moveTo(p.x + off[i].x, p.y + off[i].y)));
-      for (let i = body.length - 1; i >= 0; i--) context.lineTo(body[i].x - off[i].x, body[i].y - off[i].y);
-      context.closePath();
-      context.fill();
-    };
-    const { light, mountain } = this.now!;
-    context.save();
-    context.fillStyle = context.strokeStyle = `rgb(${accent})`;
-    context.lineJoin = 'round';
-    if (!plain) for (const wide of [13, 7]) { context.globalAlpha = .1 * eased(light); shape(wide); }
-    context.globalAlpha = eased(light);
-    shape(plain ? 3 : 2.4);
-    const [a, b] = [back(-.38), back(.38)];
-    context.beginPath();
-    context.moveTo(tip.x, tip.y);
-    context.lineTo(a.x, a.y);
-    context.lineTo(b.x, b.y);
-    context.closePath();
-    if (mountain) { context.lineWidth = plain ? 2 : 1.4; context.stroke(); } else context.fill();
-    context.restore();
+    if (run.length === 25) paintArrow(context, run, `rgb(${accent})`, plain, eased(this.now!.light), this.now!.mountain);
   }
+}
+
+/** An arrow along places of the screen: in Space a trace of light that grows towards its head, in Manim a plain stroke. */
+export function paintArrow(context: CanvasRenderingContext2D, run: Vec2[], ink: string, plain: boolean, light: number, hollow: boolean): void {
+  const long = run.reduce((sum, p, i) => sum + (i ? Math.hypot(p.x - run[i - 1].x, p.y - run[i - 1].y) : 0), 0), head = Math.min(plain ? 15 : 13, long * .6);
+  if (!head) return;
+  // The head points along the last stretch, as long as it is itself, and the stroke ends in it.
+  const tip = run[run.length - 1], first = Math.max(1, run.findIndex((p) => Math.hypot(tip.x - p.x, tip.y - p.y) < head)), from = run[first - 1], angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+  const back = (turn: number, far = head): Vec2 => ({ x: tip.x - far * Math.cos(angle + turn), y: tip.y - far * Math.sin(angle + turn) });
+  const body = [...run.slice(0, first), back(0, head * .86)];
+  const shape = (wide: number) => {
+    const off = body.map((p, i) => {
+      const a = body[Math.max(0, i - 1)], b = body[Math.min(body.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, w = (wide / 2) * (plain ? 1 : .15 + (.85 * i) / (body.length - 1));
+      return { x: (-(b.y - a.y) / l) * w, y: ((b.x - a.x) / l) * w };
+    });
+    context.beginPath();
+    body.forEach((p, i) => (i ? context.lineTo(p.x + off[i].x, p.y + off[i].y) : context.moveTo(p.x + off[i].x, p.y + off[i].y)));
+    for (let i = body.length - 1; i >= 0; i--) context.lineTo(body[i].x - off[i].x, body[i].y - off[i].y);
+    context.closePath();
+    context.fill();
+  };
+  context.save();
+  context.fillStyle = context.strokeStyle = ink;
+  context.lineJoin = 'round';
+  if (!plain) for (const wide of [13, 7]) { context.globalAlpha = .1 * light; shape(wide); }
+  context.globalAlpha = light;
+  shape(plain ? 3 : 2.4);
+  const [a, b] = [back(-.38), back(.38)];
+  context.beginPath();
+  context.moveTo(tip.x, tip.y);
+  context.lineTo(a.x, a.y);
+  context.lineTo(b.x, b.y);
+  context.closePath();
+  if (hollow) { context.lineWidth = plain ? 2 : 1.4; context.stroke(); } else context.fill();
+  context.restore();
+}
+
+/** The place where a point comes to lie: a dot of the same ink. */
+export function paintPlace(context: CanvasRenderingContext2D, at: Vec2, ink: string, plain: boolean, light: number): void {
+  context.save();
+  context.fillStyle = ink;
+  for (const [radius, share] of plain ? [[5.5, 1]] : [[11, .1], [7, .2], [4, 1]]) {
+    context.globalAlpha = share * light;
+    context.beginPath();
+    context.arc(at.x, at.y, radius, 0, 2 * Math.PI);
+    context.fill();
+  }
+  context.restore();
 }
 
 /** A crease that is drawn across the paper as it lies: from one place to another, each caught by what is there, and then the side is

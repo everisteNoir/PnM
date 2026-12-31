@@ -223,6 +223,8 @@ export type PaperColours = 'blue' | 'red' | 'green' | 'gold' | 'violet' | 'white
 /** A sheet of paper: `size` is a side, the width of a rectangle (`ratio` is that by its height), or the radius of a round one. */
 export interface PaperConfig { kind: PaperKind; size: number; ratio?: number; corners?: Vec2[]; colours: PaperColours }
 /** What a fold has to do: go through a point, bring a point onto a point, line or circle, a line onto a line, or a line onto itself. */
+/** By crease the number of the axiom that made it, and by point on a side of the sheet how much of that side is before it, also as a fraction if it is one. */
+export interface PaperFacts { axioms: Record<number, number>; places: Record<number, { side: number; ratio: number; fraction: [number, number] | null }> }
 export type FoldCondition =
   | { type: 'through'; point: number }
   | { type: 'onto'; point: number; target: number }
@@ -503,7 +505,7 @@ export interface PnmEngine {
   set_hidden(id: number, hidden: boolean): void;
   set_style(ids: number[] | Uint32Array, styleJson: string): void;
   set_label(id: number, label?: string): void;
-  set_export_time(timeMs: number): void;
+  set_export_time(timeMs: number, unseen?: Uint32Array): void;
   suggest(prefix: string, limit: number): string;
   check_expression(source: string): string;
   parameters_json(): string;
@@ -626,6 +628,8 @@ export interface PnmEngine {
   add_fold_trace(point: number, target: number, x: number, y: number): number;
   /** The crease that takes the place `(px, py)` as near to `(x, y)` as the condition given before allows; empty when there is none. */
   fold_toward(before: FoldCondition | null, px: number, py: number, x: number, y: number, places: ArrayLike<number>): Float64Array;
+  /** `PaperFacts` as JSON. */
+  paper_facts(): string;
   /** The crease `[nx, ny, d]` of a fold in the document; empty while there is none. */
   crease(id: number): Float64Array;
   /** Makes a crease, and the same one in the other layers of folded paper. With a `way` (1 beneath the rest, 2 over it) the paper stays folded, `layers` of it or all (0). `places` are `[id, x, y, ...]`, where each line of the conditions was pointed at. */
@@ -653,6 +657,10 @@ export interface PnmEngine {
   /** The place of the paper as it lies kept folded that a ray in space meets, or with `table` that of the plane it lies on. */
   kept_under(ray: ArrayLike<number>, table: boolean): Float64Array;
   /** Shows the sheet folded, `share` of the way, with the side of the place `toward` turning (empty for the smaller one); an empty crease opens it. `folds` is how many of the kept folds lie under it. False where the paper would tear: it stays as it was. */
+  /** The arrows of a fold, `grown` of their way: from what is brought onto something to where it comes to lie. None without a `crease`. */
+  set_fold_arrows(crease: number | undefined, toward: ArrayLike<number>, share: number, below: boolean, grown: number): void;
+  /** Each as `[n, x, y, ...n points]`, the tip last; `x, y` is the place of a line where a point comes to lie, or NaN. `px` is the size of a pixel. */
+  fold_arrows(px: number): Float64Array;
   set_folding(crease: ArrayLike<number>, toward: ArrayLike<number>, share: number, way: number, layers: number, folds: number): boolean;
   /** The sheet as it is folded now, seen from above (see `readFolded`). The strokes of `unseen` may be left out. */
   folded_view(unseen?: Uint32Array): Float64Array;

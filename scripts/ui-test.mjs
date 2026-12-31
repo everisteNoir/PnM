@@ -3150,6 +3150,159 @@ const TESTS = [
     await page.until(`${share} === 0 && [...document.querySelectorAll('.present button')].some((b) => b.textContent === 'Play')`, 'the paper to be opened');
     await page.press('.present button', 'Exit');
   })],
+  ['folds the paper crease by crease in a presentation, which stands beside the sheet', (page) => inked(page, async () => {
+    const paper = await sheet(page);
+    await paper.fold(1, () => paper.drag([-4, -4], [4, 4]));
+    await paper.fold(1, () => paper.drag([4, -4], [-4, 4]));
+    await page.key('v');
+    await page.key('Escape');
+    await page.press('button[aria-label="Presentation mode"]');
+    const steps = `[...document.querySelectorAll('.present li > span')].map((s) => s.textContent)`;
+    await page.press('.present button', '+ Fold 2 creases, one by one');
+    await page.until(`${steps}.length === 2 && ![...document.querySelectorAll('.present button')].some((b) => /^\\+ Fold/.test(b.textContent))`, 'a step for each crease');
+    expect(await page.evaluate(`${steps}.join()`) === 'fold O2 · A → C · 3200 ms,fold O2 · B → D · 3200 ms', `the steps are ${await page.evaluate(`${steps}.join()`)}`);
+    await still(page);
+    /** How much of the panel lies on the sheet, whose colour is nowhere else. */
+    const covered = `(() => {
+      const whole = ${drawn()}, box = whole.getBoundingClientRect(), panel = document.querySelector('.present').getBoundingClientRect(), k = whole.width / box.width;
+      const { data } = whole.getContext('2d').getImageData((panel.x - box.x) * k, (panel.y - box.y) * k, panel.width * k, panel.height * k);
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i + 2] > 40 && data[i + 2] > 2 * data[i]) n++;
+      return n;
+    })()`;
+    expect(await page.evaluate(covered) === 0, `${await page.evaluate(covered)} pixels of the sheet lie under the panel`);
+    // Every frame of the first step: the paper goes over and comes back, along the first crease alone.
+    await page.evaluate(`(() => {
+      window.seen = { most: 0, now: 0, along: new Set() };
+      const { set_folding } = eng.constructor.prototype;
+      eng.constructor.prototype.set_folding = function (crease, toward, share, ...rest) { seen.now = crease.length ? share : 0; seen.most = Math.max(seen.most, seen.now); if (crease.length && share) seen.along.add([...crease].map((v) => v.toFixed(3)).join(' ')); return set_folding.call(this, crease, toward, share, ...rest); };
+    })()`);
+    const rests = `[...document.querySelectorAll('.present button')].some((b) => b.textContent === 'Play')`, crease = async (nth) => (await creases(page))[nth].crease.map((v) => v.toFixed(3)).join(' ');
+    await page.key('ArrowRight');
+    await page.until(`${rests} && seen.most > .99 && seen.now === 0`, 'the paper to go over and come back');
+    expect(await page.evaluate(`[...seen.along].join()`) === await crease(0), `it was folded along ${await page.evaluate(`[...seen.along].join()`)}`);
+    // The second one stays folded when it is told to, and the paper opens as the presentation is left.
+    await page.evaluate(`(() => { seen.most = 0; seen.along.clear(); [...document.querySelectorAll('.present .step-edit button')][1].click(); })()`);
+    await page.until(`[...document.querySelectorAll('.present .step-edit button')].map((b) => b.textContent).join() === 'opens again,stays folded'`, 'the second step to stay folded');
+    await page.key('ArrowRight');
+    await page.until(`${rests} && seen.now === 1`, 'the paper to stay folded');
+    expect(await page.evaluate(`[...seen.along].join()`) === await crease(1), `then along ${await page.evaluate(`[...seen.along].join()`)}`);
+    await page.press('.present button', 'Exit');
+    await page.until(`seen.now === 0 && !document.querySelector('.present')`, 'the paper to open');
+    await still(page);
+    // In space a crease is not seen before its step either.
+    await page.press('button[aria-label="Switch to 3D"]');
+    await still3d(page);
+    await page.press('button[aria-label="Presentation mode"]');
+    await still3d(page);
+    const space = () => page.evaluate(`document.querySelector('canvas.space3d').toDataURL()`), before = await space();
+    await page.evaluate('seen.most = 0');
+    await page.key('ArrowRight');
+    await page.until(`${rests} && seen.most > .99 && seen.now === 0`, 'the paper to go over and come back in space');
+    await still3d(page);
+    expect(await space() !== before, 'a crease is seen in space before it is folded');
+  })],
+  ['calls creases and points on paper by what they are, and folds along a crease from its menu', (page) => watched(page, async () => {
+    const paper = await sheet(page);
+    await paper.fold(1, () => paper.drag([-4, -4], [4, 4]));
+    await page.key('p');
+    await paper.tap(0, 4);
+    await page.key('v');
+    await page.key('Escape');
+    if (await page.evaluate(`document.querySelector('button[aria-label="Objects and properties"]').getAttribute('aria-expanded') !== 'true'`)) await page.press('button[aria-label="Objects and properties"]');
+    const row = `(name) => [...document.querySelectorAll('.object-text')].find((r) => r.querySelector('.object-label').textContent === name)?.querySelector('small').textContent`;
+    await page.until(`(${row})('O2 · A → C')?.startsWith('Fold ')`, 'the crease by its axiom');
+    const half = await page.evaluate(`[...document.querySelectorAll('.object-text small')].map((s) => s.textContent).filter((s) => s.startsWith('1/2 of ')).join()`);
+    expect(half === '1/2 of CD', `the point in the middle of the side is ${half}`);
+    // The menu of the crease, at a place where nothing else is.
+    const menu = `[...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent.trim())`;
+    const open = async () => { await still(page); await page.click(...await paper.at(1, -1), 'right'); await page.until(`${menu}.length > 0`, 'the menu'); return page.evaluate(menu); };
+    let has = await open();
+    expect(has.slice(0, 3).join() === 'Fold along this,Mountain,Valley', `the menu has ${has}`);
+    await page.press('[role="menuitem"]', 'Fold along this');
+    await page.until(`document.querySelector('.paper-fold input').value === '1'`, 'the paper to be folded');
+    expect((await faces(page)).length === 2, 'it is not folded along one crease');
+    await page.press('.paper-fold button', 'flat');
+    await page.until(`document.querySelector('.paper-fold input').value === '0'`, 'the paper to be flat');
+    has = await open();
+    await page.press('[role="menuitem"]', 'Mountain');
+    const ways = `eng.snapshot().objects.find((o) => o.kind.type === 'fold').folds?.map((f) => f.way).join() ?? ''`;
+    await page.until(`${ways} === 'mountain'`, 'a mountain');
+    has = await open();
+    expect(has.slice(0, 3).join() === 'Fold along this,Valley,Not folded', `the menu of a mountain has ${has}`);
+    await page.press('[role="menuitem"]', 'Not folded');
+    await page.until(`${ways} === ''`, 'a crease that is not folded');
+    // The key that fits the view is the one the menu names, and no functions are offered on paper.
+    await page.click(...await paper.at(5.6, 0), 'right');
+    await page.until(`${menu}.includes('Fit to view0')`, 'the key of the view');
+    await page.key('Escape');
+    await page.press('button[aria-label="Menu"]');
+    await page.until(`${menu}.some((t) => t.startsWith('Keyboard shortcuts'))`, 'the main menu');
+    expect(!await page.evaluate(`${menu}.some((t) => t.startsWith('Functions'))`), 'the menu offers functions on paper');
+    await page.key('Escape');
+  })],
+  ['exports the paper as it lies folded', (page) => watched(page, async () => {
+    const paper = await sheet(page);
+    await paper.fold(1, () => paper.drag([-4, -4], [4, 4]));
+    await page.key('v');
+    await page.key('Escape');
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { void blob.text().then((text) => saved.push(text)); return make(blob); }; })()`);
+    const svg = async () => { const n = await page.evaluate('saved.length'); await pick(page, 'Export SVG'); await page.until(`saved.length === ${n + 1}`, 'the picture'); return page.evaluate(`saved[${n}]`); };
+    const count = (text, part) => text.split(part).length - 1;
+    const flat = await svg();
+    await page.press('.paper-fold button', 'folded');
+    await page.until(`document.querySelector('.paper-fold input').value === '1'`, 'the paper to be folded');
+    await still(page);
+    const over = await svg();
+    expect(count(flat, 'fill-opacity="1"') === 0 && count(over, 'fill-opacity="1"') === 2, `${count(flat, 'fill-opacity="1"')} faces flat, ${count(over, 'fill-opacity="1"')} folded`);
+    // The frame is the same, A lies on C, and a crease that is hidden on the screen is not drawn.
+    const size = (text) => text.match(/viewBox="[^"]+"/)[0];
+    expect(size(flat) === size(over), `${size(flat)} flat and ${size(over)} folded`);
+    expect(count(flat, 'stroke-dasharray') === 1 && count(over, 'stroke-dasharray') === 0, 'the crease is drawn on the folded paper');
+    await page.press('button[aria-label="Creases"]');
+    await still(page);
+    expect(count(await svg(), 'stroke-dasharray') > 0, 'the crease is not drawn though it is shown');
+  })],
+  ['shows with arrows which way the paper goes, on the page, in space and in the exports', (page) => inked(page, async () => {
+    const paper = await sheet(page);
+    await paper.fold(1, () => paper.drag([4, -4], [-4, 4]));
+    await paper.fold(1, () => paper.drag([-4, -4], [4, 4]));
+    await page.key('v');
+    await page.key('Escape');
+    await still(page);
+    /** The pixels of a view in the ink of the arrows. */
+    const red = (view) => page.evaluate(`(() => { const c = ${view}, { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] > 180 && data[i] > 1.4 * data[i + 1] && data[i] > 1.4 * data[i + 2] && data[i + 3] > 200) n++; return n; })()`);
+    expect(await red(drawn()) === 0, 'there are arrows before they are asked for');
+    // They grow little by little.
+    await page.evaluate(`(() => { window.grown = []; const { set_fold_arrows } = eng.constructor.prototype; eng.constructor.prototype.set_fold_arrows = function (id, toward, share, below, much) { if (id !== undefined && much !== grown[grown.length - 1]) grown.push(much); return set_fold_arrows.call(this, id, toward, share, below, much); }; })()`);
+    await page.press('button[aria-label="Arrows"]');
+    await page.until('grown[grown.length - 1] === 1', 'the arrow to grow');
+    expect(await page.evaluate('grown.length > 2 && grown.every((v, i) => !i || v > grown[i - 1])'), `the arrow comes at once: ${await page.evaluate('grown.join()')}`);
+    const slide = async (share) => { await page.evaluate(`(() => { const s = document.querySelector('.paper-fold input'); s.value = ${share}; s.dispatchEvent(new Event('input', { bubbles: true })); })()`); await page.until(`Math.abs(document.querySelector('.paper-fold .time-name b').textContent - ${share}) < .006`, `the paper to be at ${share}`); await still(page); };
+    await slide(.25);
+    expect(await red(drawn()) > 100, `${await red(drawn())} pixels of the arrow on the page`);
+    // The picture has the arrow and its head, and of the two creases the one that is folded.
+    await page.evaluate(`(() => { window.saved = []; const make = URL.createObjectURL.bind(URL); URL.createObjectURL = (blob) => { void blob.text().then((text) => saved.push(text)); return make(blob); }; })()`);
+    const svg = async () => { const n = await page.evaluate('saved.length'); await pick(page, 'Export SVG'); await page.until(`saved.length === ${n + 1}`, 'the picture'); return page.evaluate(`saved[${n}]`); };
+    const count = (text, part) => text.split(part).length - 1, told = (text) => `${count(text, '#d0453a')} of the arrow and ${count(text, 'stroke-dasharray')} of creases`; // each half of a crease by itself
+    let picture = await svg();
+    expect(told(picture) === '2 of the arrow and 2 of creases', `the picture has ${told(picture)}`);
+    // In space it rises with the paper.
+    await page.press('button[aria-label="Switch to 3D"]');
+    await still3d(page);
+    expect(await red(`document.querySelector('canvas.space3d')`) > 60, `${await red(`document.querySelector('canvas.space3d')`)} pixels of the arrow in space`);
+    await page.press('button[aria-label="Switch to 2D"]');
+    await page.until(`!document.querySelector('.passing')`, 'the page');
+    await still(page);
+    // It is gone as the paper lands, and without the switch.
+    await slide(1);
+    picture = await svg();
+    expect(told(picture) === '0 of the arrow and 0 of creases', `the picture of the paper that has landed has ${told(picture)}`);
+    await slide(.25);
+    await page.press('button[aria-label="Arrows"]');
+    await still(page);
+    expect(await red(drawn()) === 0, 'the arrows stay though they are switched off');
+  })],
   ['presents one step at a time with the keys of a clicker', async (page) => {
     await start(page);
     await page.press('button[aria-label="Presentation mode"]');

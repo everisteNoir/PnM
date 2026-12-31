@@ -4,6 +4,8 @@
 //! so every format shows the same drawing. Output is built only from numbers and escaped text; no
 //! user-provided markup is ever embedded verbatim.
 
+use crate::export_folded::FoldedPaper;
+use crate::fold_arrows::FoldArrows;
 use crate::geometry::GeometryFamily;
 use crate::tex::latex_line;
 use crate::typeset::{SceneShape, Stroke, Typeset};
@@ -50,6 +52,10 @@ pub struct ExportOptions {
     pub labels: bool,
     /// The texts with formulas as the page has typeset them; without that they are written as plain words.
     pub typeset: Vec<Typeset>,
+    /// The sheet of paper as it lies folded, in place of the open one.
+    pub folded: Option<FoldedPaper>,
+    /// The fold whose arrows are drawn on it.
+    pub arrows: Option<FoldArrows>,
 }
 
 impl Default for ExportOptions {
@@ -61,6 +67,8 @@ impl Default for ExportOptions {
             axes: true,
             labels: true,
             typeset: Vec::new(),
+            folded: None,
+            arrows: None,
         }
     }
 }
@@ -796,8 +804,18 @@ fn manim_tone(kind: &str) -> Option<&'static str> {
 
 /// The scene to export: in the Manim theme, objects without a colour of their own take their kind's.
 fn scene_for(construction: &Construction, options: &ExportOptions) -> Result<Scene, GeometryError> {
+    let build = |c: &Construction| {
+        let mut scene = match &options.folded {
+            Some(paper) => crate::export_folded::scene(c, paper, options.theme),
+            None => build_scene(c),
+        }?;
+        if let Some(arrows) = &options.arrows {
+            crate::fold_arrows::add(c, arrows, options.theme, &mut scene);
+        }
+        Ok(scene)
+    };
     if options.theme != Theme::Manim {
-        return build_scene(construction);
+        return build(construction);
     }
     let fixed: std::collections::HashSet<crate::ObjectId> = construction
         .constraints
@@ -827,7 +845,7 @@ fn scene_for(construction: &Construction, options: &ExportOptions) -> Result<Sce
             });
         }
     }
-    build_scene(&toned)
+    build(&toned)
 }
 
 /// Colour with `opacity` blended toward `background` (for formats without transparency).
