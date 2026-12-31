@@ -9,10 +9,10 @@
   import type { SpaceItem, Vec3 } from './lib/viewer3d';
   import { isPointObject, isStraight, type Construction, type Crease, type FoldChoice, type FoldCondition, type FoldReasons, type KeptPaper, type PnmEngine, type PointPositions, type Vec2 } from './lib/types';
 
-  // One tool with two ways to fold. A crease is drawn across the paper, and the side is chosen that turns over; or what is to land
-  // where is said by tapping and dragging, for all seven axioms, and the engine finds every fold that does it. While something is
-  // dragged the paper is folded under the hand. It is opened again afterwards or stays folded, and then the next fold goes through
-  // its layers: every place here is one of the paper as it lies.
+  // The seven folds. For O1 a crease is drawn across the paper, and the side is chosen that turns over; for the others what is to
+  // land where is said by tapping and dragging, and the engine finds every fold that does it. While something is on its way the
+  // paper is folded under the hand. It is opened again afterwards or stays folded, and then the next fold goes through its layers:
+  // every place here is one of the paper as it lies.
 
   export let engine: PnmEngine | null;
   export let snapshot: Construction;
@@ -22,11 +22,13 @@
   export let kept: KeptPaper | null;
   export let flat: boolean;
   export let active: boolean;
+  /** Which of the seven axioms a fold is asked for by. */
+  export let nth: number;
   export let status: string;
   /** Where the bar stands when the panel at the bottom is open. */
   export let foot: string | null = null;
   /** What of the figure is at a place of the paper. */
-  export let probe: (at: Vec2, finger: boolean) => { point: number | null; curve: number | null };
+  export let probe: (at: Vec2, finger: boolean, lines?: boolean) => { point: number | null; curve: number | null };
   /** So many pixels as a length on the paper. */
   export let reach: (px: number) => number;
   /** Whether a place is beside the paper. */
@@ -41,13 +43,27 @@
   /** Whether the curves behind a fold are shown, and the object that is selected, which may be a crease. */
   export let why: boolean;
   export let selectedId: number | null;
+  /** Whether there is such a curve behind what is being said, or behind the crease that is chosen. */
+  export let explains = false;
   /** The folds to choose from and what explains them, as lines of the 3D view. */
   export let waiting: SpaceItem[] = [];
 
   const DRAW_HINT = 'Drag across the paper, or tap two places, to draw a crease';
-  const HINT = 'Drag a point or a side to where it is to land, or tap a point or a line the crease goes through';
+  /** What a fold is told: a point meets a point, a line a line, a point lands on a line, the crease goes through a point, a line is
+   * folded onto itself. */
+  type Step = 'meet' | 'lines' | 'land' | 'through' | 'itself';
+  /** What each axiom has to be told, in this order; O4 in any. */
+  const STEPS: Step[][] = [[], [], ['meet'], ['lines'], ['through', 'itself'], ['land', 'through'], ['land', 'land'], ['land', 'itself']];
+  /** What to do for it, and what is left to do once the first of two things was tapped. */
+  const SAY: Record<Step, [string, string]> = {
+    meet: ['Drag a point onto another, or tap the one and then the other', 'Now the point it lands on'],
+    lines: ['Drag a line onto another, or tap the one and then the other', 'Now the line it lands on'],
+    land: ['Drag a point onto a line, or tap the point and then the line', 'Now the line it lands on'],
+    through: ['Tap the point the crease goes through', ''],
+    itself: ['Tap the line that is folded onto itself: the crease is square to it', ''],
+  };
   /** Whether creases are drawn, or something is brought onto something else. */
-  let drawing = true;
+  $: drawing = nth === 1;
   const drawn = new DrawnCrease();
   /** What the pointer pressed while a crease is drawn. */
   let pressed: { at: Vec2; finger: boolean; moved: boolean } | null = null;
@@ -57,19 +73,16 @@
   let stale = false;
   /** How far a part of the paper is lifted that the pointer is at. */
   const LIFT = .27;
-  export const hint = (): string => (drawing ? DRAW_HINT : HINT);
-  function turnTo(on: boolean): void {
-    if (drawing === on) return;
-    clear();
-    drawing = on;
-    status = hint();
-  }
+  export const hint = (of = nth): string => (of === 1 ? DRAW_HINT : of === 4 ? 'Tap a point and a line: the crease goes through the one and square to the other' : SAY[STEPS[of][0]][0]);
+  let told = nth;
+  $: if (nth !== told) { told = nth; clear(); }
 
   /** How long the paper takes over and back, and how long it lies folded in between. */
   const OVER_MS = 420, BACK_MS = 640, HURRY_MS = 200, REST_MS = 260;
 
   /** What the pointer holds: a point, a line, or (without `id`) an empty place of the paper; or it is on one of the folds to choose from. */
-  interface Held { id: number | null; line: boolean; at: Vec2; moved: boolean; finger: boolean; choice: number | null; /** The choice was tried before the press. */ known: boolean }
+  interface Held { id: number | null; line: boolean; /** What it is there for; a fold to choose is there for nothing. */ step?: Step; at: Vec2; moved: boolean; finger: boolean; choice: number | null; /** The choice was tried before the press. */ known: boolean;
+    /** It was tapped, and stays in the hand until the next press, `again`. */ stuck?: boolean; again?: boolean }
   let held: Held | null = null;
   let cursor: Vec2 | null = null;
   let conditions: FoldCondition[] = [];
@@ -104,10 +117,10 @@
   /** Whether creases are drawn now. */
   export const draws = (): boolean => drawing;
   /** Whether something was said of the crease already. */
-  export const pending = (): boolean => conditions.length > 0 || !!drawn.from || drawn.choosing;
+  export const pending = (): boolean => conditions.length > 0 || !!held?.stuck || !!drawn.from || drawn.choosing;
 
   $: usable = choices.filter((c) => c.cuts);
-  $: said = conditions.length && (choices.length || axiom !== null || complete(conditions)) ? `${axiom === null ? 'Fold' : `O${axiom}`} · ${count(usable.length)}` : '';
+  $: said = `O${nth}${conditions.length && (choices.length || axiom !== null || complete(conditions)) ? ` · ${count(usable.length)}` : ''}`;
   $: if (!active) clear();
   $: if (how.layers >= (kept?.deep ?? 1)) how.layers = 0;
   // What a condition speaks of may have been deleted.
@@ -119,6 +132,14 @@
   /** A condition that leaves no freedom: it is a fold alone. */
   const whole = (c: FoldCondition) => c.type === 'align' || (c.type === 'onto' && isPoint(c.target));
   const complete = (list: FoldCondition[]) => list.length === 2 || (list.length === 1 && whole(list[0]));
+  const stepOf = (c: FoldCondition): Step => (c.type === 'onto' ? (isPoint(c.target) ? 'meet' : 'land') : c.type === 'align' ? 'lines' : c.type);
+  /** What is to be told next; when nothing is left, another fold begins. */
+  function asks(): Step[] {
+    const left = [...STEPS[nth]];
+    if (!complete(conditions)) for (const c of conditions) left.splice(left.indexOf(stepOf(c)), 1);
+    return nth === 4 ? left : left.slice(0, 1);
+  }
+  const ofLines = (step: Step) => step === 'lines' || step === 'itself';
 
   /** What an object is called in a condition: a side of the paper or a segment by its ends. */
   function nameOf(id: number): string {
@@ -151,8 +172,8 @@
 
   /** What a held thing can be brought onto at a place. */
   function targetAt(at: Vec2, h: Held): number | null {
-    const { point, curve } = probe(at, h.finger);
-    if (!h.line && point !== null && point !== h.id) return point;
+    const meets = h.step === 'meet', { point, curve } = probe(at, h.finger, !meets);
+    if (meets) return point === h.id ? null : point;
     const on = curve === null || curve === h.id ? undefined : object(curve);
     if (!on) return null;
     return isStraight(on) || (!h.line && /circle|rim/.test(on.kind.type)) || on.kind.type === 'implicit' ? on.id : null;
@@ -165,13 +186,21 @@
     if (!engine) return false;
     if (staying()) return true;
     if (drawing) return press(at, finger);
+    if (held?.stuck) {
+      if (beside(at) && targetAt(at, held) === null) return false;
+      held.again = true;
+      cursor = at;
+      return true;
+    }
     const known = tried;
     hover(at, finger);
-    const { point, curve } = probe(at, finger), line = curve === null ? undefined : object(curve);
-    const on = point !== null ? { id: point, line: false } : line && isStraight(line) ? { id: line.id, line: true } : null;
+    const steps = asks(), dots = steps.some((step) => !ofLines(step)), { point, curve } = probe(at, finger, !dots), line = curve === null ? undefined : object(curve);
+    const on = dots && point !== null ? { id: point, line: false } : steps.some(ofLines) && line && isStraight(line) ? { id: line.id, line: true } : null;
     if (!on && tried === null && beside(at)) return false;
+    // Only a point can be put where there is nothing.
+    if (!on && tried === null && !dots) { status = `O${nth} · ${SAY[steps[0]][0]}`; return true; }
     const from = (on && !on.line && positions.get(on.id)) || at;
-    held = { id: on?.id ?? null, line: !!on?.line, at: { x: from.x, y: from.y }, moved: false, finger, choice: tried, known: known !== null && known === tried };
+    held = { id: on?.id ?? null, line: !!on?.line, step: steps.find((step) => ofLines(step) === !!on?.line), at: { x: from.x, y: from.y }, moved: false, finger, choice: tried, known: known !== null && known === tried };
     cursor = at;
     return true;
   }
@@ -179,6 +208,7 @@
   export function move(at: Vec2, finger: boolean): void {
     if (pressed) { rule(at, finger); return; }
     if (!held) { hover(at, finger); return; }
+    if (!held.moved && !(held.step && SAY[held.step][1])) return; // it is only tapped
     if (!held.moved && Math.hypot(at.x - (cursor ?? at).x, at.y - (cursor ?? at).y) < reach(finger ? 9 : 5)) return;
     if (!held.moved) {
       held.moved = true;
@@ -191,11 +221,14 @@
 
   export function up(): void {
     if (pressed) { lift(); return; }
+    if (held?.stuck && !held.again) return;
     const h = held;
     held = null;
     if (!h || !engine) return;
     try {
-      if (h.moved) drop(h);
+      // Tapped once more it is let go of; in the wrong place it stays in the hand.
+      if (h.stuck && Math.hypot(h.at.x - cursor!.x, h.at.y - cursor!.y) < reach(h.finger ? 14 : 8)) { open(); status = `O${nth} · ${SAY[h.step!][0]}`; }
+      else if (h.moved) { if (!drop(h) && h.stuck) { h.again = false; held = h; } }
       else tap(h);
     } catch (error) {
       open();
@@ -263,10 +296,11 @@
     const { crease, a, b } = drawn.line!, toward = drawn.toward(side), chord = drawn.chordTo(side), stays = how.way > 0, anew = stays && !kept && snapshot.objects.some((o) => o.folds?.length);
     try {
       const ids = [...engine!.draw_fold([a.raw.x, a.raw.y, a.reach, b.raw.x, b.raw.y, b.reach], toward, how.way, how.layers)];
+      turned.set(ids[0], toward);
       drawn.clear();
       show(crease, 'drawn', !stays, toward, stays, chord);
       last = !stays && !kept ? ids[0] : null;
-      status = stays ? `The paper stays folded${anew ? ', and what was folded before is only creased now' : ''}` : 'Folded, and opened again: the crease stays on the paper';
+      status = stays ? `The paper stays folded${anew ? ', and what was folded before is only creased now' : ''}` : 'Folded, and opened again · the slider Fold folds it as far as you like';
       made(ids);
     } catch (error) {
       drawn.clear();
@@ -306,6 +340,7 @@
   }
 
   export function hover(at: Vec2 | null, finger = false): void {
+    if (!flat && !kept) at = null; // folded by the slider, the paper has none of its places where they are on the sheet
     if (drawing && active) { if (engine && !staying() && !finger) point(at, finger); return; }
     if (held?.moved || usable.length < 2 || staying()) return;
     let best: number | null = null, near = reach(finger ? 24 : 14);
@@ -331,23 +366,27 @@
     // Beside the folds to choose from, a click has only missed them.
     if (h.id === null && usable.length > 1) return;
     if (h.line && h.id !== null) spots.set(h.id, h.at);
-    if (h.id === null) add({ type: 'through', point: place(h.at) });
-    else add(h.line ? { type: 'itself', line: h.id } : { type: 'through', point: h.id });
+    const step = h.step!;
+    if (step === 'through') add({ type: 'through', point: h.id ?? place(h.at) });
+    else if (step === 'itself') add({ type: 'itself', line: h.id! });
+    else { held = { ...h, moved: true, stuck: true }; status = `O${nth} · ${SAY[step][1]}`; }
   }
 
-  function drop(h: Held): void {
+  /** Brings what was held to where it is; false when it cannot land there. */
+  function drop(h: Held): boolean {
     grabbed = h.at;
     landed = cursor;
-    const target = targetAt(cursor!, h);
-    if (target === null && (h.line || before() || beside(cursor!))) {
-      open();
-      status = h.line ? 'Drop a line on another line' : before() ? 'Drop the point on a line or a circle' : 'Drop it on the paper: on a point, a line, or an empty place';
-      return;
+    const target = targetAt(cursor!, h), { step } = h;
+    if (target === null && (step !== 'meet' || beside(cursor!))) {
+      if (!h.stuck) open();
+      status = step === 'lines' ? 'A line lands on another line' : step === 'land' ? 'The point lands on a line or a circle' : 'It lands on the paper: on a point or an empty place';
+      return false;
     }
     const id = h.id ?? place(h.at);
     if (h.line) spots.set(id, h.at);
     if (target !== null) spots.set(target, landed!);
     add(landing({ ...h, id }, target ?? place(cursor!)));
+    return true;
   }
 
   function add(c: FoldCondition): void {
@@ -373,18 +412,15 @@
       return;
     }
     open();
-    const [first] = conditions, name = axiom === null ? 'Fold' : `O${axiom}`;
+    const name = `O${nth}`;
     if (found.length) status = `${name} · ${count(found.length)} · point at one to try it, click it to make it`;
     else if (complete(conditions)) status = choices.length ? `${name} · the crease misses the paper` : `${name} · no fold does this`;
-    else status = !first ? HINT
-      : first.type === 'through' ? 'Through a point · now a second point, a line to fold onto itself, or drag a point onto a line'
-      : first.type === 'itself' ? 'A line onto itself · now tap a point, or drag a point onto another line'
-      : 'A point onto a line · now tap a point or a line, or drag a second point onto a line';
+    else status = conditions.length ? `${name} · ${nth === 6 ? 'Now a second point and its line' : SAY[asks()[0]][0]}` : hint();
   }
 
   /** Makes the creases, the paper folded along the last one and opened again, unless it stays folded. */
   function take(list: FoldChoice[]): void {
-    const of = conditions, name = axiom === null ? 'Fold' : `O${axiom}`, stays = how.way > 0, anew = stays && !kept && snapshot.objects.some((o) => o.folds?.length);
+    const of = conditions, name = `O${nth}`, stays = how.way > 0, anew = stays && !kept && snapshot.objects.some((o) => o.folds?.length);
     const chord = list.length === 1 ? chordOf(list[0].crease, sideOf(of)) : null;
     const ids = list.flatMap(({ index }) => [...engine!.add_fold(of, index, placesOf(of), sideOf(of), how.way, how.layers)]), [one] = list;
     if (list.length === 1) show(one.crease, one, !stays, sideOf(of), stays, chord); else open();
@@ -423,6 +459,7 @@
   const SWEEP_MS = 1500, REASON_MS = 260;
   const keyOf = (list: FoldCondition[]) => list.map((c) => Object.values(c).join(' ')).sort().join();
   $: chosen = [selectedId, active ? last : null].map((id) => snapshot.objects.find((o) => o.id === id)).find((o) => o?.kind.type === 'fold');
+  $: explains = (active && nth > 4) || (chosen?.kind.type === 'fold' && chosen.kind.data.conditions.some((c) => c.type === 'onto' && !isPoint(c.target)));
   $: explain(why && flat, conditions, tried, chosen, positions, engine);
   $: sweep(snapshot, positions, engine, flat);
 
@@ -452,6 +489,8 @@
     const toward = (now: number, goal: number, ms: number) => { const next = goal > now ? Math.min(goal, now + dt / ms) : Math.max(goal, now - dt / ms); if (next !== now) busy = true; return next; };
     for (const r of reasons) { r.light = toward(r.light, r.goal, REASON_MS); r.shown = toward(r.shown, r.goal && r.touching ? 1 : 0, REASON_MS); }
     for (const f of swept) f.light = toward(f.light, f.goal, f.goal ? SWEEP_MS : REASON_MS);
+    if (held?.stuck && pick?.at !== held.at) pick = { at: held.at, light: 0 };
+    if (pick) { pick.light = toward(pick.light, held?.stuck ? 1 : 0, 200); if (!pick.light && !held?.stuck) pick = null; }
     const kept = reasons.filter((r) => r.light > 0 || r.goal), left = swept.filter((f) => f.light > 0 || f.goal);
     if (kept.length !== reasons.length) reasons = kept;
     if (left.length !== swept.length) swept = left;
@@ -463,6 +502,13 @@
   function sideOf(list: FoldCondition[]): number[] {
     const onto = list.filter((c) => c.type === 'onto').pop(), at = onto?.type === 'onto' ? positions.get(onto.point) : list.some((c) => c.type === 'align') ? grabbed : null;
     return at ? [at.x, at.y] : [];
+  }
+  /** From which side each crease was folded that was drawn. */
+  const turned = new Map<number, number[]>();
+  /** Which place of the paper turns over when it is folded again along a crease that is there. */
+  export function sideFor(id: number): number[] {
+    const { kind } = object(id)!, onto = kind.type === 'fold' ? kind.data.conditions.filter((c) => c.type === 'onto').pop() : undefined, at = onto?.type === 'onto' ? positions.get(onto.point) : null;
+    return turned.get(id) ?? (at ? [at.x, at.y] : []);
   }
   /** Where a crease goes over the paper as it lies, and which part turns. */
   function chordOf([nx, ny, d]: Crease, toward: number[]): Chord | null {
@@ -488,6 +534,8 @@
 
   /** The crease while something is dragged: the fold that brings it to what is under the pointer, or as near to the pointer as can be. */
   function follow(h: Held, at: Vec2): void {
+    // What was only tapped has not been brought anywhere yet.
+    if (h.stuck && Math.hypot(at.x - h.at.x, at.y - h.at.y) < reach(12)) { if (paper?.by === h) paper.goal = 0; return; }
     const target = targetAt(at, h), free = engine!.fold_toward(h.line ? null : before(), h.at.x, h.at.y, at.x, at.y, placesOf(conditions));
     let crease: Crease | null = free.length ? [free[0], free[1], free[2]] : null;
     if (target !== null && h.id !== null) {
@@ -545,6 +593,20 @@
     return { paper: true, busy: busy || !settled || p.then || p.t !== p.goal };
   }
 
+  /** The ring round what was tapped first, and how much of it is there. */
+  let pick: { at: Vec2; light: number } | null = null;
+  function drawPick(context: CanvasRenderingContext2D, screen: (at: Vec2) => Vec2 | null, accent: string): void {
+    const at = pick && screen(pick.at), light = eased(pick?.light ?? 0);
+    if (!at || !light) return;
+    context.save();
+    context.beginPath();
+    context.arc(at.x, at.y, 16 - 6 * light, 0, 2 * Math.PI);
+    context.strokeStyle = `rgba(${accent},${.9 * light})`;
+    context.lineWidth = 2;
+    context.stroke();
+    context.restore();
+  }
+
   /** The arrow of the side that is pointed at, or of the paper that goes over. */
   const arrow = new FoldArrow();
   const shownTurn = (): Turn | null => (paper && paper.t < 1 && paper.goal > 0 && paper.chord ? { chord: paper.chord, share: share(), mountain: paper.way === 1 } : null);
@@ -575,7 +637,7 @@
   $: if (usable && high) waiting = lines();
 
   /** The arrow in space: it lies over the whole picture. */
-  export function drawOver(context: CanvasRenderingContext2D, screen: (at: Vec3) => Vec2 | null): void { arrow.paint(context, screen, reach, accent(), isManim(), high); }
+  export function drawOver(context: CanvasRenderingContext2D, screen: (at: Vec3) => Vec2 | null): void { drawPick(context, (at) => screen({ ...at, z: high }), accent()); arrow.paint(context, screen, reach, accent(), isManim(), high); }
   export function draw(context: CanvasRenderingContext2D, screen: (at: Vec2) => Vec2, accent: string, plain: boolean): void {
     context.save();
     context.lineCap = context.lineJoin = 'round';
@@ -583,6 +645,7 @@
     if (usable.length > 1) drawChoices(context, screen, accent);
     context.restore();
     drawn.paint(context, screen, reach, accent, uiFont(12));
+    drawPick(context, screen, accent);
     arrow.paint(context, screen, reach, accent, plain);
   }
   /** The creases that sweep a curve out, and the curves that explain a fold with the two equal lengths at the place it touches. */
@@ -654,14 +717,11 @@
 <svelte:window onkeydown={(event) => { if (event.key === 'Alt' && active && drawing) { free = true; event.preventDefault(); } }} onkeyup={(event) => { if (event.key === 'Alt') free = false; }} onblur={() => (free = false)} />
 {#if active}
   <div class="finish-chip fold-bar glass" role="group" aria-label="What the fold has to do" style:bottom={foot} transition:glide={{ y: 0, duration: 200 }}>
-    <div class="fold-ways" class:second={!drawing} role="radiogroup" aria-label="How to fold">
-      <button role="radio" aria-checked={drawing} data-tip="Draw the crease from one place to another, then choose the side that folds · Alt: not caught by anything" onclick={() => turnTo(true)}>Draw crease</button>
-      <button role="radio" aria-checked={!drawing} data-tip="Drag a point or a side to where it is to land: the crease is found for you" onclick={() => turnTo(false)}>Bring together</button>
-    </div>
+    {#key said}<b class="fold-said" in:glide={{ y: 0, duration: 200 }}>{said}</b>{/key}
     {#each conditions as condition, i (JSON.stringify(condition))}
       <button class="fold-chip" aria-label="Remove: {words(condition, snapshot)}" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => remove(i)}><span>{words(condition, snapshot)}</span><i aria-hidden="true">×</i></button>
     {/each}
-    {#if said}<b class="fold-said" transition:unfold={{ gap: 6, duration: 220 }}>{said}</b>{/if}
+    {#if held?.stuck}<button class="fold-chip" aria-label="Let go of what was tapped" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => { held = null; open(); status = hint(); }}><span>{held.id === null ? 'New point' : nameOf(held.id)} → …</span><i aria-hidden="true">×</i></button>{/if}
     {#if conditions.length === 1 && conditions[0].type === 'onto' && !whole(conditions[0]) && flat}<button class="fold-all" data-tip="All the folds that do this, and the curve they touch" transition:unfold={{ gap: 6, duration: 220 }} onclick={trace}>Trace</button>{/if}
     {#if usable.length > 1 && !how.way}<button class="fold-all" transition:unfold={{ gap: 6, duration: 220 }} onclick={() => { take(usable); kick(); }}>Take all</button>{/if}
     <button class="fold-chip fold-keep" class:on={how.way > 0} aria-pressed={how.way > 0} data-tip="The paper stays folded, and the next fold goes through its layers" onclick={() => { how.way = how.way ? 0 : side; }}><span>Keep folded</span></button>

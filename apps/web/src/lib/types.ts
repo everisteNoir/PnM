@@ -274,7 +274,7 @@ export type Tool =
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
-  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'lands' | 'mark' | 'vertex_check' | 'repeat' | 'cut'
+  | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'fold_2' | 'fold_3' | 'fold_4' | 'fold_5' | 'fold_6' | 'fold_7' | 'lands' | 'mark' | 'vertex_check' | 'repeat' | 'cut'
   | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
   | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'tetrahedron' | 'octahedron' | 'dodecahedron' | 'icosahedron' | 'cuboctahedron' | 'truncated_octahedron' | 'pyramid' | 'prism' | 'hull' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';

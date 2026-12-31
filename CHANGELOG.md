@@ -6,23 +6,25 @@ All notable changes to PnM are documented here.
 
 ### Added
 
-- **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. One tool, **Fold**, does
-  all seven axioms: with **Bring together**, drag a point or a line to where it is to land, or tap what the crease goes through, and the paper is
-  folded under the hand. The app names the axiom and finds every fold there is, up to three; each can be tried before it is taken. So paper can cut an
+- **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool
+  for each of the seven axioms, **O1** to **O7**, on the keys F and 2 to 7: drag what is to land to where it lands, or tap the one and then the other,
+  and the paper is folded under the hand. Every fold there is gets found, up to three; each can be tried before it is taken. So paper can cut an
   angle in three and double a cube, which ruler and compass cannot. The sheet is a square, A4, golden, a strip, any rectangle, a triangle, a pentagon,
   a hexagon, an octagon, a circle or one of your own, with a colour on each side. Creases are dashed, in 2D, in 3D and in exports; the sheet tilts
   from the flat view into space and is folded there too. **Where it lands** gives the image of a point. **Show why** draws the parabolas, ellipses and
   hyperbolas that a crease has to touch, with the two equal lengths at the place it touches, and **Trace** makes every fold that brings a point onto a
   line or a circle, with the curve they sweep out. A sheet has no coordinates, so there is no grid, there are no axes and nothing is typed as a
   formula. See `docs/ORIGAMI.md`.
-- **Creases drawn by hand.** With **Draw crease**, the other way of the Fold tool and the one it begins with, drag across the paper or tap two places.
-  The ends are caught by corners, points, crossings, midpoints and edges, with a word that says by what; Alt lets them lie anywhere. Then click the
-  side that is to fold over: as you point at it, it lifts a little, and a small arrow shows where it goes. A crease through a crossing or a midpoint
-  follows it when the figure changes. In 2D, in 3D, and through the layers of folded paper.
+- **Creases drawn by hand.** With **O1** drag across the paper or tap two places. The ends are caught by corners, points, crossings, midpoints and
+  edges, with a word that says by what; Alt lets them lie anywhere. Then click the side that is to fold over: as you point at it, it lifts a little,
+  and a small arrow shows where it goes. A crease through a crossing or a midpoint follows it when the figure changes. In 2D, in 3D, and through the
+  layers of folded paper.
+- **A slider for the crease you have just made.** The slider **Fold** is there with the first crease, and folds the last one as far as you like.
+  Choose a crease, and it folds that one, whatever else is on the paper; with none chosen it folds everything that is marked at once.
 - **Folded paper without its creases.** When the paper is folded its creases hide, and only its edges and faces are seen. The switch **Creases** shows
   or hides them, and is remembered separately for the flat sheet and for folded paper.
 - **Mountains, valleys, and the whole pattern folded.** **Mountain / valley** marks a line, or the part of it between two others, and the
-  slider **Fold** then folds all that is marked at once, in 2D with its layers and in 3D. **Vertex check** says whether the paper can lie flat round a point:
+  slider then folds all that is marked at once, in 2D with its layers and in 3D. **Vertex check** says whether the paper can lie flat round a point:
   every other angle makes 180° (Kawasaki), mountains and valleys differ by two (Maekawa), and what fails is red until one button puts it
   right. **Two colours** paints the faces so that none is like its neighbour. A presentation can fold the paper as one of its steps.
 - **Paper that stays folded, repeated and cut.** With **Keep folded** the next fold goes through all the layers, or as many as you say, over or under
@@ -332,6 +334,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- The row **Examples** of the menu had a switch beside its number, which switched nothing.
 - In 3D the buttons **Done** and **Cancel** of a tool stand above the panel at the bottom instead of over it.
 - A folder in the list of geometries that is opened near the end of the list is brought into sight; its rows used to open below the edge, so that nothing
   seemed to happen.

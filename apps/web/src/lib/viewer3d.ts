@@ -1397,7 +1397,8 @@ export class Viewer3D {
     const face = (at.upright ?? 0) * Math.PI / 2, turn = mix(yaw, face + whole * Math.round((yaw - face) / whole)), tilt = mix(pitch, at.upright ? 0 : Math.PI / 2);
     this.pc = {
       width, height, centre: mix(across / 2, at.x), middle: mix((free + this.above) / 2, at.y), sy: Math.sin(turn), cy: Math.cos(turn), sp: Math.sin(tilt), cp: Math.cos(tilt),
-      unit: (Math.min(across, free) * 0.42 / this.room * zoom) ** (1 - share) * at.unit ** share, distance: this.room * 3.2, perspective,
+      // A sheet of paper also stands clear of the words under the tools.
+      unit: (Math.min(across, free - (this.onPaper ? this.above : 0)) * 0.42 / this.room * zoom) ** (1 - share) * at.unit ** share, distance: this.room * 3.2, perspective,
       // A trace of the heights is left, by which what lies on top is told.
       rise: at.flat ? Math.max(1 - share, .005) : 1,
     };

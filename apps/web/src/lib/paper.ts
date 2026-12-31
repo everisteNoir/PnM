@@ -41,6 +41,8 @@ export type Way = 0 | 1 | 2;
 export const WAY_NAMES = ['Not folded', 'Mountain', 'Valley'] as const;
 /** Whether an object is a crease, or repeats some. */
 export const isCrease = ({ kind, folds }: GeometryObject): boolean => kind.type === 'fold' || kind.type === 'repeat' || !!folds?.length;
+/** Whether it is a part of the sheet itself: a corner, a side, the middle or the rim. */
+export const isSheet = ({ kind }: GeometryObject): boolean => kind.type.startsWith('paper_');
 /** The dashes of origami drawings. */
 export const WAY_DASH = ['solid', 'dash_dot', 'dashed'] as const;
 /** The parts of one line that are folded one way, as strokes with NaN between them, and how much of them is there. */

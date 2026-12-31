@@ -191,7 +191,7 @@ yellow on white, and a colour that can be read already stays as it is.
 ## What moves in an embedded figure
 
 The reader can drag the free points and move the sliders, and everything built on them follows. A point can be taken by its name as
-well. Paper with creases has the slider **Fold**, and a figure in 3D can be turned. These tools are made for lessons, and work in a frame as they do in the app.
+well. Paper with creases that are marked as mountains or valleys, or that is kept folded, has the slider **Fold**, and a figure in 3D can be turned. These tools are made for lessons, and work in a frame as they do in the app.
 
 **Values in a text.** Take the **Text** tool, click where the words begin and write them in Properties. What stands between braces is worked out
 from the figure and changes as it is dragged:

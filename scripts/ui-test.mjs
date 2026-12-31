@@ -332,15 +332,17 @@ const example = async (page, title, view, paper = true) => {
   await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
   await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)})).scrollIntoView({ block: 'center' })`);
   await page.press('[role="menuitem"]', title);
-  await page.until(`!!document.querySelector('.papers') === ${paper} && !!document.querySelector('button[aria-label="Switch to ${view === '2D' ? '3D' : '2D'}"]')`, `${title} in ${view}`);
+  await page.until(`!!document.querySelector('.paper-pick') === ${paper} && !!document.querySelector('button[aria-label="Switch to ${view === '2D' ? '3D' : '2D'}"]')`, `${title} in ${view}`);
 };
-/** A square sheet of paper with corners at ±4, and what the hand does on it: `Draw crease` or `Bring together`. `at` is where a place of it
- * is on the screen. */
-const sheet = async (page, way = 'Bring together') => {
+/** A square sheet of paper with corners at ±4, and what the hand does on it with the tool of one of the seven axioms. `at` is where a
+ * place of it is on the screen. */
+const sheet = async (page, nth = 2) => {
   await start(page);
   await choose(page, 'Origami');
-  await page.until(`!!document.querySelector('.papers') && !document.querySelector('.geo-list') && !!window.eng`, 'the sheet of paper');
-  await page.press('.fold-ways button', way);
+  await page.until(`!!document.querySelector('.paper-pick') && !document.querySelector('.geo-list') && !!window.eng`, 'the sheet of paper');
+  /** Takes the tool of an axiom. */
+  const by = async (n) => { await page.key(n === 1 ? 'f' : String(n)); await page.until(`document.querySelector('.fold-said:last-of-type')?.textContent === 'O${n}'`, `the tool O${n}`); };
+  await by(nth);
   await still(page);
   // It stands a little higher than in the middle, for what is said of a fold to have room under it.
   const at = async (x, y) => { const [u, v] = await amid(page, x, y); return [u, v - 8]; };
@@ -348,19 +350,28 @@ const sheet = async (page, way = 'Bring together') => {
   /** The points by their names, in the order they were made in. */
   const points = () => page.evaluate(`(() => { const all = eng.point_positions(), rows = []; for (let i = 0; i < all.length; i += 3) rows.push([all[i], all[i + 1], all[i + 2]]); return Object.fromEntries(rows.sort((a, b) => a[0] - b[0]).map(([id, x, y]) => [eng.snapshot().objects.find((o) => o.id === id).label ?? 'P' + id, [x, y]])); })()`);
   return {
-    at, folds, points,
+    at, by, folds, points,
     tap: async (x, y) => page.click(...await at(x, y)),
     drag: async (from, to) => page.drag(await at(...from), await at(...to)),
-    said: () => page.evaluate(`document.querySelector('.fold-said')?.textContent ?? ''`),
-    /** The creases a gesture leaves, `count` of them. */
-    fold: async (count, act) => {
+    said: () => page.evaluate(`document.querySelector('.fold-said:last-of-type')?.textContent ?? ''`),
+    /** The creases a gesture leaves, `count` of them. The first brings the slider, and the sheet makes room for it. */
+    fold: async (count, act, rest = true) => {
       const before = (await folds()).length;
       await act();
       const now = await folds();
       expect(now.length === before + count, `${now.length - before} creases came of a fold, not ${count}: ${JSON.stringify(now.slice(before))}, ${await page.evaluate(`document.querySelector('.hint').textContent`)}`);
+      if (!before && count && rest) await still(page);
       return now.slice(before);
     },
   };
+};
+/** Takes another sheet from the panel, which has them folded away. */
+const takeSheet = async (page, name) => {
+  if (await page.evaluate(`document.querySelector('.paper-pick').getAttribute('aria-expanded') !== 'true'`)) {
+    await page.press('.paper-pick');
+    await still(page);
+  }
+  await page.press('.papers button', name);
 };
 /** The parts of the paper as they are seen from above: how large each is, and whether its back is up. */
 const faces = (page) => page.evaluate(`(() => { const all = eng.folded_view(), out = []; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0) { const ring = [...all.slice(i + 6, i + 4 + all[i + 3])]; let area = 0; for (let k = 0; k < ring.length; k += 2) { const n = (k + 2) % ring.length; area += (ring[k] * ring[n + 1] - ring[n] * ring[k + 1]) / 2; } out.push({ area: Math.abs(area), back: all[i + 2] === 1 }); } return out; })()`);
@@ -2448,58 +2459,70 @@ const TESTS = [
     }
     expect(taken, 'no point can be dragged on the torus');
   })],
-  ['folds a sheet of paper by each of the seven axioms, with one tool', (page) => watched(page, async () => {
-    const paper = await sheet(page), { fold, tap, drag, points, said } = paper;
+  ['folds a sheet of paper by each of the seven axioms, each with its tool', (page) => watched(page, async () => {
+    const paper = await sheet(page), { by, fold, tap, drag, points, said } = paper;
     const all = () => page.press('.fold-all');
     const [A, B, C, D] = [[-4, -4], [4, -4], [4, 4], [-4, 4]];
     const through = ([a, b, d], [x, y]) => Math.abs(a * x + b * y - d) < 1e-9;
-    let [f] = await fold(1, async () => { await tap(...A); await tap(...C); });
+    await by(1);
+    let [f] = await fold(1, async () => { await tap(...A); await tap(...C); await tap(1, -1); });
     expect(f.how === 'through through' && through(f.crease, A) && through(f.crease, C), `O1: ${JSON.stringify(f)}`);
+    await by(2);
     [f] = await fold(1, () => drag(A, B));
     expect(f.how === 'onto' && near(across(f.crease, A), B), `O2: ${JSON.stringify(f)}`);
+    // Tapped one after the other they say the same, and what is tapped again is let go of.
+    [f] = await fold(1, async () => { await tap(...D); await tap(...D); await tap(...A); await tap(...C); });
+    expect(f.how === 'onto' && near(across(f.crease, A), C), `O2 by tapping: ${JSON.stringify(f)}`);
+    await by(3);
+    [f] = await fold(1, async () => { await tap(-4, 1); await tap(4, 1); });
+    expect(f.how === 'align' && Math.abs(f.crease[1]) < 1e-9 && Math.abs(f.crease[2]) < 1e-9, `O3 by tapping: ${JSON.stringify(f)}`);
     [f] = await fold(1, () => drag([2, -4], [4, 1]));
     expect(f.how === 'align' && through(f.crease, B) && through(f.crease, D), `O3: ${JSON.stringify(f)}`);
     // Tapped on the paper, a place becomes a point, named after the corners.
+    await by(4);
     [f] = await fold(1, async () => { await tap(-2.5, 1.5); await tap(-1.6, -4); });
     const { E } = await points();
     expect(E && near(E, [-2.5, 1.5], .05), `the point is ${JSON.stringify(await points())}`);
     expect(f.how === 'through itself' && through(f.crease, E) && Math.abs(f.crease[1]) < 1e-9, `O4: ${JSON.stringify(f)}`);
     // The nearer point is brought onto the lower side in two ways, and a third point is too far from the side to be.
+    await by(5);
     await drag([-1.4, .1], [1.4, -4]);
     await tap(-1, -2);
-    await page.until(`document.querySelector('.fold-said')?.textContent === 'O5 · 2 folds'`, 'the two folds of O5');
+    await page.until(`document.querySelector('.fold-said:last-of-type')?.textContent === 'O5 · 2 folds'`, 'the two folds of O5');
     let two = await fold(2, all);
     const { F, G } = await points();
     expect(two.every(({ how, crease }) => how === 'onto through' && through(crease, G) && Math.abs(across(crease, F)[1] + 4) < 1e-9) && !near(two[0].crease, two[1].crease, .1), `O5: ${JSON.stringify(two)}`);
     const back = async (count) => { for (let i = 0; i < count; i++) await page.key('z', 'ctrl'); };
     await back(2);
+    await by(6);
     await drag([1.5, -3.1], [2.6, -4]);
     await drag([1, 2], [-4, 2.7]);
-    await page.until(`document.querySelector('.fold-said')?.textContent === 'O6 · 3 folds'`, 'the three folds of O6');
+    await page.until(`document.querySelector('.fold-said:last-of-type')?.textContent === 'O6 · 3 folds'`, 'the three folds of O6');
     const three = await fold(3, all), now = await points(), [H, I] = Object.values(now).slice(-2);
     expect(three.every(({ how, crease }) => how === 'onto onto' && Math.abs(across(crease, H)[1] + 4) < 1e-9 && Math.abs(across(crease, I)[0] + 4) < 1e-9), `O6: ${JSON.stringify(three)} for ${H} and ${I}`);
     // Pointed at, one of them is tried, and a click takes it alone.
     await back(3);
-    await drag(H, [2.6, -4]);
-    await drag(I, [-4, 2.7]);
+    for (const spot of [H, [2.6, -4], I, [-4, 2.7]]) await tap(...spot);
     await page.until(`!!document.querySelector('.fold-all')`, 'the three folds again');
     const [na, nb, nd] = three[1].crease, foot = [na * nd, nb * nd];
     [f] = await fold(1, () => tap(...foot));
     expect(near(f.crease, three[1].crease), `the click took ${JSON.stringify(f)}, not ${JSON.stringify(three[1])}`);
+    await by(7);
     [f] = await fold(1, async () => { await drag([2.6, -1], [3.1, -4]); await tap(4, .7); });
     expect(f.how === 'onto itself' && Math.abs(f.crease[0]) < 1e-9, `O7: ${JSON.stringify(f)}`);
-    expect(await said() === '', 'something is still said of a fold that is made');
+    expect(await said() === 'O7', 'something is still said of a fold that is made');
     // What cannot be done is said, and leaves nothing.
+    await by(5);
     await fold(0, async () => { await drag([1.2, 2.6], [2.2, -4]); await tap(2.8, 1.8); });
-    await page.until(`document.querySelector('.fold-said')?.textContent === 'O5 · no fold'`, 'no fold through a point that is too near');
+    await page.until(`document.querySelector('.fold-said:last-of-type')?.textContent === 'O5 · no fold'`, 'no fold through a point that is too near');
     await page.key('Escape');
-    await page.until(`!document.querySelector('.fold-said')`, 'what was said to go');
+    await page.until(`document.querySelector('.fold-said:last-of-type').textContent === 'O5'`, 'what was said to go');
   })],
   ['folds thirds after Haga, the double of a cube after Messer, a triangle, and an angle in three after Abe', (page) => watched(page, async () => {
     const [A, B, C, D] = [[-4, -4], [4, -4], [4, 4], [-4, 4]];
     let paper = await sheet(page);
     const measure = async (from, to) => { await pick(page, 'Distance between two points'); await paper.tap(...from); await paper.tap(...to); return page.evaluate('eng.measurements(52)[1]'); };
-    const meet = async (one, other) => { await page.key('x'); await paper.tap(...one); await paper.tap(...other); await page.key('f'); return Object.values(await paper.points()).at(-1); };
+    const meet = async (one, other) => { await page.key('x'); await paper.tap(...one); await paper.tap(...other); await paper.by(2); return Object.values(await paper.points()).at(-1); };
     // The middle of the upper side, and the corner A onto it: the crease cuts AD at 3/8.
     await paper.fold(1, () => paper.drag(A, B));
     const E = await meet([0, 1], [2, 4]);
@@ -2520,49 +2543,57 @@ const TESTS = [
     expect(Math.abs(apart(C, G) / 8 - 2 / 3) < 1e-9, `CG is ${apart(C, G) / 8} of the side`);
     expect(Math.abs(await measure(C, G) - 16 / 3) < 1e-9, 'the length CG is not measured');
     // Creases at a third and two thirds, then B onto AD while G goes onto the upper one: AD is cut in the ratio of the edges of two cubes.
-    await page.key('f');
+    await paper.by(4);
     await paper.fold(1, async () => { await paper.tap(...G); await paper.tap(4, 1); });
+    await paper.by(3);
     await paper.fold(1, () => paper.drag([-2.5, 4], [-2.5, -4 / 3]));
+    await paper.by(6);
     await paper.drag(B, [-4, 2.6]);
     await paper.drag(G, [-1.6, 4 / 3]);
-    await page.until(`/^O6/.test(document.querySelector('.fold-said')?.textContent ?? '') || eng.snapshot().objects.at(-1).kind.data.conditions?.length === 2`, 'the fold of Messer');
-    if (await paper.said()) await page.press('.fold-all');
+    await page.until(`/^O6 ·/.test(document.querySelector('.fold-said:last-of-type')?.textContent ?? '') || eng.snapshot().objects.at(-1).kind.data.conditions?.length === 2`, 'the fold of Messer');
+    if (/ · /.test(await paper.said())) await page.press('.fold-all');
     const ratios = (await paper.folds()).filter((f) => f.how === 'onto onto').map(({ crease }) => across(crease, B)).map((at) => (4 - at[1]) / (at[1] + 4));
     expect(ratios.some((r) => Math.abs(r - Math.cbrt(2)) < 1e-9 || Math.abs(1 / r - Math.cbrt(2)) < 1e-9), `the ratios are ${ratios}`);
     // B onto the middle line by a crease through A: the third corner of an equilateral triangle.
     paper = await sheet(page);
     await paper.fold(1, () => paper.drag(A, B));
+    await paper.by(5);
     const [third] = await paper.fold(1, async () => { await paper.drag(B, [0, 1]); await paper.tap(...A); }), top = across(third.crease, B);
     expect(Math.abs(apart(A, top) - 8) < 1e-9 && Math.abs(apart(B, top) - 8) < 1e-9, `the third corner is at ${top}`);
     // Abe: two creases at the same distance, then the corner onto the lower one and the end of the upper onto the leg.
     paper = await sheet(page);
     await paper.fold(1, () => paper.drag(A, D));
+    await paper.by(3);
     await paper.fold(1, () => paper.drag([1.5, -4], [1.5, 0]));
     const Q = await meet([1.5, 0], [-4, 1.6]);
     await page.key('s');
     await paper.tap(...A);
     await paper.tap(1, 3);
     const P = Object.values(await paper.points()).at(-1);
-    await page.key('f');
+    await paper.by(6);
     await paper.drag(A, [2.6, -2]);
     await paper.drag(Q, [A[0] + (P[0] - A[0]) * .42, A[1] + (P[1] - A[1]) * .42]);
-    await page.until(`/^O6 · \\d folds/.test(document.querySelector('.fold-said')?.textContent ?? '') || eng.snapshot().objects.at(-1).kind.data.conditions?.length === 2`, 'the folds of Abe');
-    if (await paper.said()) await page.press('.fold-all');
+    await page.until(`/^O6 · \\d folds/.test(document.querySelector('.fold-said:last-of-type')?.textContent ?? '') || eng.snapshot().objects.at(-1).kind.data.conditions?.length === 2`, 'the folds of Abe');
+    if (/ · /.test(await paper.said())) await page.press('.fold-all');
     const angle = Math.atan2(P[1] - A[1], P[0] - A[0]), parts = (await paper.folds()).filter((f) => f.how === 'onto onto').map(({ crease }) => across(crease, A)).map((at) => Math.atan2(at[1] - A[1], at[0] - A[0]));
     expect(parts.some((part) => Math.abs(part - angle / 3) < 1e-9), `an angle of ${angle} has the parts ${parts}`);
   })],
   ['folds a seventh of a turn, which needs three folds of O6 at once', (page) => watched(page, async () => {
-    const paper = await sheet(page), { fold, drag, tap } = paper;
+    const paper = await sheet(page), { by, fold, drag, tap } = paper;
     // Halves of halves: x = 0 and -2, y = 0, ±1 and ±2.
-    for (const [from, to] of [[[-4, -4], [4, -4]], [[-4, -4], [-4, 4]], [[1.5, 4], [1.5, 0]], [[2.6, 2], [2.6, 0]], [[1.5, -4], [1.5, 0]], [[2.6, -2], [2.6, 0]], [[-4, 3], [0, 3]]]) await fold(1, () => drag(from, to));
+    for (const [from, to] of [[[-4, -4], [4, -4]], [[-4, -4], [-4, 4]], [[1.5, 4], [1.5, 0]], [[2.6, 2], [2.6, 0]], [[1.5, -4], [1.5, 0]], [[2.6, -2], [2.6, 0]], [[-4, 3], [0, 3]]]) {
+      const nth = Math.abs(from[0]) === 4 && Math.abs(from[1]) === 4 ? 2 : 3;
+      if (await paper.said() !== `O${nth}`) await by(nth);
+      await fold(1, () => drag(from, to));
+    }
     await page.key('x');
     for (const spot of [[0, 3], [1.5, 1], [-2, 3], [1.5, -2]]) await tap(...spot);
-    await page.key('f');
+    await by(6);
     const { E, F } = await paper.points();
     expect(E && F && near(E, [0, 1]) && near(F, [-2, -2]), `the points are ${JSON.stringify(await paper.points())}, ${await page.evaluate(`document.querySelector('.hint').textContent`)}`);
     await drag(E, [3.2, -1]);
     await drag(F, [0, 3]);
-    await page.until(`document.querySelector('.fold-said')?.textContent === 'O6 · 3 folds'`, 'three folds');
+    await page.until(`document.querySelector('.fold-said:last-of-type')?.textContent === 'O6 · 3 folds'`, 'three folds');
     const slopes = (await fold(3, () => page.press('.fold-all'))).map(({ crease: [a, b] }) => -a / b).sort((a, b) => b - a);
     expect(slopes.every((t, k) => Math.abs(t - 2 * Math.cos(2 * Math.PI * (k + 1) / 7)) < 1e-9), `the slopes are ${slopes}`);
   })],
@@ -2601,10 +2632,13 @@ const TESTS = [
       await page.until(`strokes.some(({ lines }) => lines.some((run) => run.length > 40 && run.every(([sx, sy]) => { const x = (sx - ${ox}) / ${unit}, y = (${oy} - sy) / ${unit}; return Math.abs(${off}) < .03; })))`, what);
     };
     const parabola = 'Math.hypot(x, y + 2) - (y + 4)'; // focus (0, -2), directrix y = -4
-    await page.press('button[aria-label="Show why"]');
     await page.key('p');
     await tap(0, -2);
-    await page.key('f');
+    // Only a fold that lands on a line has such a curve.
+    expect(await page.evaluate(`!document.querySelector('button[aria-label="Show why"]')`), 'there is a switch with nothing to show');
+    await paper.by(5);
+    await page.press('button[aria-label="Show why"]');
+    await still(page);
     await drag([0, -2], [1, -4]);
     await drawn(parabola, 'the parabola of a point that is brought onto a side');
     // The crease through a second point touches it, and the two lengths at that place are equal.
@@ -2625,12 +2659,12 @@ const TESTS = [
     await page.until(`eng.swept_creases().length === 0`, 'the trace to be undone');
     expect(await kinds() === before, await kinds());
     // On a round sheet the rim is the target, and the creases touch an ellipse.
-    await page.press('.papers button', 'Circle');
+    await takeSheet(page, 'Circle');
     await page.until(`!!document.querySelector('.bend-blocked') || eng.snapshot().geometry.paper.kind === 'circle'`, 'the round sheet');
     if (await page.evaluate(`!!document.querySelector('.bend-blocked')`)) await page.press('.bend-blocked button', 'Delete and switch');
     await page.until(`eng.snapshot().geometry.paper.kind === 'circle'`, 'the round sheet');
     await still(page);
-    await page.key('f');
+    await paper.by(5);
     const radius = await page.evaluate('eng.snapshot().geometry.paper.size');
     // The paper is folded over the rim by the time the point is let go there.
     const [from, to] = [await paper.at(0, -2), await paper.at(radius, 0)];
@@ -2641,6 +2675,8 @@ const TESTS = [
     await sleep(300);
     await press(page, 'mouseReleased', ...to);
     await page.press('.fold-all', 'Trace');
+    // The slider comes with the first crease, and the sheet makes room for it.
+    await still(page);
     await drawn(`Math.hypot(x, y) + Math.hypot(x, y + 2) - ${radius}`, 'the ellipse');
   })],
   ['folds lines for good part by part, checks a corner, and mends it', (page) => watched(page, async () => {
@@ -2650,7 +2686,7 @@ const TESTS = [
     // Two creases that cross in the middle: four parts.
     const [{ id: across }] = await fold(1, () => paper.drag([-4, -4], [-4, 4]));
     const [{ id: down }] = await fold(1, () => paper.drag([-4, -4], [4, -4]));
-    expect(await page.evaluate(`!document.querySelector('.paper-fold')`), 'there is a slider while nothing is folded for good');
+    expect(await page.evaluate(`document.querySelector('.fold-note:last-of-type').textContent`) === 'The last crease', 'the slider does not say what it folds');
     await page.key('n');
     await page.until(`document.querySelectorAll('.fold-bar .fold-chip').length === 3`, 'the ways to fold a line');
     await tap(2, 0);
@@ -2696,6 +2732,133 @@ const TESTS = [
     await tap(0, 2);
     expect(JSON.parse(await folded())[down]?.join() === '0,0,2', await folded());
   })],
+  ['folds one crease with the slider, in a panel that nothing sticks out of and that covers no paper', (page) => watched(page, async () => {
+    /** What of the panel sticks out of it, and how the sheet lies between the tools and what is under it. */
+    const lies = () => page.evaluate(`(() => {
+      const panel = document.getElementById('bend-panel').getBoundingClientRect(), out = [...document.querySelectorAll('#bend-panel *')].filter((e) => { const r = e.getBoundingClientRect(); return !e.closest('.ck-menu') && r.width && r.height && (r.left < panel.left - 1 || r.right > panel.right + 1); });
+      const low = document.querySelector('.app-shell.low'), bar = document.querySelector('.fold-bar')?.getBoundingClientRect(), ring = [...eng.paper_outline()].filter((_, i) => i % 2), scale = .52 * parseInt(document.querySelector('.zoom-pill > span').textContent);
+      return { out: out.map((e) => e.getAttribute('aria-label') ?? e.className).join(), high: (Math.max(...ring) - Math.min(...ring)) * scale, room: (low ? bar.top : Math.min(panel.top, bar.top)) - document.querySelector('.dock').getBoundingClientRect().bottom };
+    })()`);
+    /** Which pieces of the interface lie over one another. */
+    const clash = () => page.evaluate(`(() => {
+      const all = ['.fold-bar', '.hint3d', '.guide-button', '.zoom-pill', '#bend-panel', '.dock', '.hud-right'].flatMap((name) => { const e = document.querySelector(name), r = e?.getBoundingClientRect(); return r?.width && getComputedStyle(e).visibility !== 'hidden' ? [[name, r]] : []; });
+      return all.flatMap(([a, p], i) => all.slice(i + 1).filter(([, q]) => Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1).map(([b]) => a + ' over ' + b)).join();
+    })()`);
+    await sheet(page);
+    const blank = await page.evaluate('eng.to_json()');
+    try {
+      for (const [width, height, mobile, theme] of [[800, 653, false, 'space'], [1366, 650, false, 'manim'], [820, 1180, true, 'manim'], [375, 700, true, 'space'], [844, 390, true, 'space'], [667, 331, true, 'manim']]) {
+        const where = `${width}×${height}, ${theme}`;
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+        await page.load('/empty');
+        await page.evaluate(`localStorage.clear(); localStorage.setItem('pnm-theme', '${theme}'); localStorage.setItem('pnm-autosave', ${JSON.stringify(blank)})`);
+        await page.load('/');
+        await page.press('button.origin');
+        await page.until(`!document.querySelector('.landing') && !!window.eng && !!document.querySelector('.paper-pick')`, 'the sheet of paper');
+        await page.key('2');
+        await still(page);
+        expect(await page.evaluate(`!document.querySelector('.paper-fold') && !document.querySelector('.papers')`), `${where}: a slider with nothing to fold, or the sheets unfolded`);
+        const seen = async (what) => { const { out, high, room } = await lies(); expect(out === '' && high < room, `${where}, ${what}: ${out || 'nothing'} sticks out, and the sheet of ${Math.round(high)} px has ${Math.round(room)}`); };
+        await seen('blank');
+        const low = await page.evaluate(`!!document.querySelector('.app-shell.low')`);
+        if (!low) {
+          const at = async (x, y) => { const [u, v] = await amid(page, x, y); return [u, v - 8]; };
+          await page.click(...await at(-4, -4));
+          await page.click(...await at(-4, 4));
+          await page.until(`document.querySelector('.fold-note:last-of-type')?.textContent === 'The last crease'`, `${where}: the slider of the crease`);
+          await still(page);
+          await seen('with a crease');
+          expect(await page.evaluate(`!document.querySelector('button[aria-label="Two colours"], button[aria-label="Show why"]') && !!document.querySelector('button[aria-label="Creases"]')`), `${where}: a switch with nothing to show`);
+          // The slider folds the paper along it, and opens it again.
+          const halves = async () => (await faces(page)).map(({ area }) => Math.round(area)).join();
+          await page.press('.paper-fold button', 'folded');
+          await page.until(`document.querySelector('.fold-note:last-of-type').textContent === 'Folded flat'`, `${where}: the paper to be folded`);
+          expect(await halves() === '32,32', `${where}: folded, the paper has the parts ${await halves()}`);
+          await page.press('.paper-fold button', 'flat');
+          await page.until(`document.querySelector('.paper-fold input').value === '0'`, `${where}: the paper to be flat`);
+        }
+        await page.press('.paper-pick');
+        await page.until(`!!document.querySelector('.papers')`, 'the sheets');
+        await still(page);
+        await seen('with the sheets');
+        await page.press('.paper-pick');
+        await still(page);
+        expect(await clash() === '', `${where}: ${await clash()}`);
+        await page.press('button.mode-toggle');
+        await page.until(`!!document.querySelector('.hint3d')`, 'the words of the 3D view');
+        await still3d(page);
+        expect(await clash() === '', `${where}, in 3D: ${await clash()}`);
+      }
+    } finally { await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }); }
+  })],
+  ['folds the crease that is chosen with the slider, whatever else is on the paper, on the page and in space', (page) => watched(page, async () => {
+    const paper = await sheet(page), note = (text) => page.until(`document.querySelector('.fold-note:last-of-type')?.textContent === '${text}'`, `the words "${text}"`);
+    await paper.fold(1, () => paper.drag([-4, -4], [4, 4]));
+    await paper.fold(1, () => paper.drag([-4, -4], [-4, 4]));
+    /** How many parts the paper has when the slider has folded it, and in how many places its four corners are then. */
+    const folded = async () => {
+      await page.press('.paper-fold button', 'folded');
+      await page.until(`document.querySelector('.paper-fold input').value === '1'`, 'the paper to be folded');
+      await still(page);
+      const out = await page.evaluate(`(() => { const all = eng.folded_view(), corners = new Set(eng.snapshot().objects.filter((o) => o.kind.type === 'paper_corner').map((o) => o.id)), places = new Set(); let parts = 0; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0) parts++; else if (all[i] === 2 && corners.has(all[i + 1])) places.add([all[i + 4], all[i + 5]].map((v) => Math.round(v * 10)).join()); return [parts, places.size].join(); })()`);
+      await page.press('.paper-fold button', 'flat');
+      await page.until(`document.querySelector('.paper-fold input').value === '0'`, 'the paper to be flat');
+      await still(page);
+      return out;
+    };
+    await page.key('v');
+    await note('The last crease');
+    expect(await folded() === '2,2', 'the last crease is not the one that is folded');
+    // Along the diagonal two of the corners stay where they are.
+    await paper.tap(2, -2);
+    await note('The chosen crease');
+    expect(await folded() === '2,3', 'the chosen crease is not the one that is folded');
+    // Both are folded for good: all of it at once as long as none is chosen, or the one that is.
+    await page.key('n');
+    await page.press('.fold-bar button', 'Whole line');
+    await paper.tap(2, -2);
+    await paper.tap(2, 0);
+    await page.key('v');
+    await page.key('Escape');
+    await note('All marked creases');
+    expect((await folded()).startsWith('4,'), 'not everything that is marked is folded');
+    await paper.tap(3, 0);
+    await note('The chosen crease');
+    expect(await folded() === '2,2', 'the chosen crease is not folded alone');
+    // The paper follows the slider little by little, and it does so in space.
+    await page.press('button[aria-label="Switch to 3D"]');
+    await still3d(page);
+    await page.evaluate(`(() => { window.turns = []; const see = () => { const all = eng.folded_view(); let low = Infinity; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0) for (let k = i + 7; k < i + 4 + all[i + 3]; k += 2) low = Math.min(low, all[k]); turns.push(low); if (turns.length < 90) requestAnimationFrame(see); }; see(); })()`);
+    await page.press('.paper-fold button', 'folded');
+    await page.until(`turns.length === 90 && document.querySelector('.paper-fold input').value === '1'`, 'the paper to be folded in space');
+    expect(await page.evaluate(`new Set(turns.map((y) => y.toFixed(1))).size`) > 6, 'the paper is folded at once');
+  })],
+  ['deletes all that was put on the paper, and nothing of the sheet', (page) => watched(page, async () => {
+    const paper = await sheet(page), kinds = () => page.evaluate(`eng.snapshot().objects.map((o) => o.kind.type.split('_')[0]).join()`), alone = 'paper,paper,paper,paper,paper,paper,paper,paper';
+    await paper.fold(1, () => paper.drag([-4, -4], [4, 4]));
+    await paper.by(1);
+    await paper.fold(1, async () => { await paper.drag([-4, 1], [4, 2]); await paper.tap(0, 3); });
+    await page.key('s');
+    await paper.tap(-1, -1);
+    await paper.tap(2, -2);
+    const before = await kinds();
+    await page.key('a', 'ctrl');
+    await page.key('Delete');
+    await page.until(`eng.snapshot().objects.length === 8`, 'the paper to be blank');
+    expect(await kinds() === alone, await kinds());
+    await page.key('z', 'ctrl');
+    expect(await kinds() === before, `undone: ${await kinds()}, not ${before}`);
+    // In space it is the same, also with what is folded for good.
+    await still(page);
+    await page.key('n');
+    await paper.tap(1, -1);
+    await page.press('button[aria-label="Switch to 3D"]');
+    await still3d(page);
+    await page.key('a', 'ctrl');
+    await page.key('Delete');
+    await page.until(`eng.snapshot().objects.length === 8`, 'the paper in space to be blank');
+    expect(await kinds() === alone, `in space: ${await kinds()}`);
+  })],
   ['folds everything that is marked with one slider, on the page and in space, in two colours', (page) => watched(page, async () => {
     const paper = await sheet(page), { fold, tap } = paper;
     await fold(1, () => paper.drag([-4, -4], [-4, 4]));
@@ -2712,7 +2875,7 @@ const TESTS = [
     await page.key('v');
     /** The faces as they are seen: how large each is, and how many show their back. */
     const faces = () => page.evaluate(`(() => { const all = eng.folded_view(), out = []; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0) { const ring = [...all.slice(i + 6, i + 4 + all[i + 3])]; let area = 0; for (let k = 0; k < ring.length; k += 2) { const n = (k + 2) % ring.length; area += (ring[k] * ring[n + 1] - ring[n] * ring[k + 1]) / 2; } out.push({ area: Math.abs(area), back: all[i + 2] }); } return out; })()`);
-    const foldTo = async (name) => { await page.press('.paper-fold button', name); await page.until(`document.querySelector('.fold-note:last-of-type').textContent === '${name === 'folded' ? 'Folded flat' : 'Open'}'`, `the paper to be ${name}`); };
+    const foldTo = async (name) => { await page.press('.paper-fold button', name); await page.until(`document.querySelector('.fold-note:last-of-type').textContent === '${name === 'folded' ? 'Folded flat' : 'All marked creases'}'`, `the paper to be ${name}`); };
     await page.press('.paper-fold button', 'folded');
     await page.until(`[...document.querySelectorAll('.fold-note')].some((n) => n.textContent === 'Simulated')`, 'what is said of the paper on its way');
     await foldTo('folded');
@@ -2774,7 +2937,7 @@ const TESTS = [
     expect(parts.length === 5 && Math.abs(parts[0] - 2) < .1 && Math.abs(parts[0] + parts[1] - 16) < 1e-6, `one layer was to be folded: ${parts}`);
   })],
   ['draws a crease across the paper, caught by corners and middles, and folds the side that is chosen', (page) => watched(page, async () => {
-    const paper = await sheet(page, 'Draw crease'), { fold, drag, tap } = paper;
+    const paper = await sheet(page, 1), { fold, drag, tap } = paper;
     const said = () => page.evaluate(`document.querySelector('.hint').textContent`), through = ([a, b, d], [x, y]) => Math.abs(a * x + b * y - d) < 1e-9;
     /** The parts of the paper that are turned over, by the middle of each. */
     const over = () => page.evaluate(`(() => { const all = eng.folded_view(), out = []; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0 && all[i + 2]) { const ring = all.slice(i + 6, i + 4 + all[i + 3]); let x = 0, y = 0; for (let k = 0; k < ring.length; k += 2) { x += 2 * ring[k] / ring.length; y += 2 * ring[k + 1] / ring.length; } out.push([x, y]); } return out; })()`);
@@ -2782,7 +2945,7 @@ const TESTS = [
     await drag([-3.9, -3.85], [3.9, 3.9]);
     await page.until(`/side that is to fold/.test(document.querySelector('.hint').textContent)`, 'the question for the side');
     expect((await paper.folds()).length === 0, 'it folds before a side is chosen');
-    const [f] = await fold(1, () => tap(2, -2));
+    const [f] = await fold(1, () => tap(2, -2), false);
     expect(f.how === 'through through' && through(f.crease, [-4, -4]) && through(f.crease, [4, 4]), JSON.stringify(f));
     await page.until(`(() => { const all = eng.folded_view(); for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0 && all[i + 2]) return true; return false; })()`, 'the paper to turn over');
     const [flap] = await over();
@@ -2814,7 +2977,7 @@ const TESTS = [
     expect((await paper.folds()).length === 2, 'a line beside the paper was folded');
   })],
   ['keeps what is drawn folded, through all its layers, and folds in space and with a finger', (page) => inked(page, async () => {
-    let paper = await sheet(page, 'Draw crease');
+    let paper = await sheet(page, 1);
     const areas = async () => (await faces(page)).map(({ area }) => +area.toFixed(6)).join(), kept = (n) => page.until(`JSON.parse(eng.kept_paper())?.folds.length === ${n} && document.querySelector('.paper-fold b')?.textContent === '1.00'`, `the paper to stay folded ${n} times`);
     await page.press('.fold-bar button', 'Keep folded');
     // The lower half over the upper one, and then the left over the right, through both layers.
@@ -2830,19 +2993,21 @@ const TESTS = [
     const corner = await page.evaluate(`(() => { const all = eng.folded_view(); let far = Infinity; for (let i = 0; i < all.length; i += 4 + all[i + 3]) if (all[i] === 0) for (let k = i + 6; k < i + 4 + all[i + 3]; k += 2) far = Math.min(far, all[k], all[k + 1]); return far; })()`);
     expect(corner > -1e-9, `the paper goes down to ${corner}, so another side was folded`);
     // In space, on a new sheet: the line follows the pointer, and the side that is clicked turns.
-    paper = await sheet(page, 'Draw crease');
+    paper = await sheet(page, 1);
     await page.press('button[aria-label="Switch to 3D"]');
     await page.until(`!!document.querySelector('.app-shell.mode-3d') && !!words.A`, 'the sheet in space');
     await still3d(page);
     const where = (name) => page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(), { x, y } = words[${JSON.stringify(name)}]; return [b.x + x - 9, b.y + y + 9]; })()`);
-    const [a, b, c, d] = await Promise.all(['A', 'B', 'C', 'D'].map(where)), mid = (...all) => [0, 1].map((k) => all.reduce((sum, p) => sum + p[k], 0) / all.length);
+    let [a, b, c, d] = await Promise.all(['A', 'B', 'C', 'D'].map(where));
+    const mid = (...all) => [0, 1].map((k) => all.reduce((sum, p) => sum + p[k], 0) / all.length);
     await page.drag(a, c);
     expect((await paper.folds()).length === 0, 'it folds before a side is chosen');
     await page.click(...mid(a, b, c));
     const [f] = await creases(page);
     expect(f && Math.abs(f.crease[0] + f.crease[1]) < 1e-9 && Math.abs(f.crease[2]) < 1e-9, `the crease in space is ${JSON.stringify(f)}`);
     await still3d(page);
-    // With a finger: two taps and a third one on the side.
+    // With a finger: two taps and a third one on the side. The sheet has made room for the slider of the first crease.
+    [a, b, d] = await Promise.all(['A', 'B', 'D'].map(where));
     const finger = async ([x, y]) => { await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(120); };
     await finger(b);
     await finger(d);
@@ -2881,7 +3046,7 @@ const TESTS = [
     await page.key('x');
     await tap(0, 0);
     await tap(-4, 2);
-    await page.key('f');
+    await paper.by(2);
     await fold(1, () => paper.drag([-4, -4], [-4, 0]));
     await page.key('n');
     // The sheet moves up a little as the slider comes into the panel.
@@ -2998,13 +3163,13 @@ const TESTS = [
   ['changes the sheet of paper, asks before a fold is lost, and folds in space what it folds on the page', (page) => inked(page, async () => {
     const paper = await sheet(page), { fold, drag, points } = paper;
     const now = () => page.evaluate(`eng.snapshot().geometry.paper`), corners = async () => Object.keys(await points()).join('');
-    const choose = async (name, kind) => { await page.press('.papers button', name); await page.until(`eng.snapshot().geometry.paper.kind === '${kind}'`, `the sheet: ${name}`); await still(page); };
+    const choose = async (name, kind) => { await takeSheet(page, name); await page.until(`eng.snapshot().geometry.paper.kind === '${kind}'`, `the sheet: ${name}`); await still(page); };
     await fold(1, () => drag([-4, 4], [4, -4]));
-    await page.press('.papers button', 'Pentagon');
+    await takeSheet(page, 'Pentagon');
     await still(page);
     expect((await paper.folds()).length === 1 && await corners() === 'ABCDE', `the pentagon has ${await corners()} and ${(await paper.folds()).length} creases`);
     // A triangle has no corner D, which the crease was folded from.
-    await page.press('.papers button', /* the first of the two triangles */ 'Triangle');
+    await takeSheet(page, /* the first of the two triangles */ 'Triangle');
     await page.until(`!!document.querySelector('.bend-blocked')`, 'the question');
     await page.press('.bend-blocked button', 'Delete and switch');
     await page.until(`eng.snapshot().geometry.paper.kind === 'triangle'`, 'the triangle');
@@ -3021,7 +3186,7 @@ const TESTS = [
     await choose('Square', 'square');
     expect((await now()).size === 8, `the square is ${(await now()).size} wide`);
     // The sheet tilts from the page into space: the first picture there has its corners where they were.
-    await page.key('f');
+    await paper.by(2);
     const where = (name) => page.evaluate(`(() => { const b = document.querySelector('canvas.space3d').getBoundingClientRect(), { x, y } = words[${JSON.stringify(name)}]; return [b.x + x - 9, b.y + y + 9]; })()`);
     const flat = await paper.at(4, 4);
     await page.evaluate(`words = {}; window.first = null; (function look() { if (document.querySelector('canvas.space3d') && words.C) first = { ...words.C }; else requestAnimationFrame(look); })(); document.querySelector('button.mode-toggle').click()`);
@@ -3438,6 +3603,7 @@ const TESTS = [
       await page.press('button[aria-label="Menu"]');
       // They are folded away until they are asked for, and unfold gradually.
       expect(await page.evaluate(`!document.querySelector('#menu-examples') && document.querySelector('.menu').textContent.includes('Examples')`), 'the examples are not folded away');
+      expect(await page.evaluate(`![...document.querySelectorAll('.menu [aria-expanded]')].some((row) => row.querySelector('i'))`), 'a row that unfolds looks like a switch');
       await page.evaluate(`(() => { window.heights = []; const see = () => { heights.push(document.querySelector('#menu-examples')?.getBoundingClientRect().height ?? 0); if (heights.length < 400) requestAnimationFrame(see); }; see(); })()`);
       await page.press('[role="menuitem"]', 'Examples');
       await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
@@ -5695,7 +5861,7 @@ const TESTS = [
       if (id === 'hilbert' || id === 'projective') await page.until(`!!document.querySelector('.bend-panel') && document.querySelector('.bend-head strong').textContent.includes('${name}')`, `the panel of ${name}`);
       else await page.until(`((g) => g.${test})(${geometry})`, name);
       await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
-      if (id !== 'lp' && id !== 'hexagonal' && id !== 'hilbert') await page.until(`document.querySelector('.plane-pick').textContent.includes('${name}')`, `the button to say ${name}`);
+      if (id !== 'lp' && id !== 'hexagonal' && id !== 'hilbert') await page.until(`document.querySelector('.plane-pick:not(.paper-pick)').textContent.includes('${name}')`, `the button to say ${name}`);
       // Opened again, the picker shows the one in use.
       await list();
       await page.until(`(() => { const row = document.querySelector('.geo-row.current'); if (row?.dataset.geometry !== '${id}') return false; const r = row.getBoundingClientRect(), box = document.querySelector('.geo-list').getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom + 1; })()`, `${name} in sight in the list`);

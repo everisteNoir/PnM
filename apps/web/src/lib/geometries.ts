@@ -301,7 +301,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
     curved: () => false, grid: null, axes: false, globe: false, paper: true, sheet: true, edge: () => null, step: null,
     welcome: 'A sheet of paper — draw a crease across it, or bring a point or a side to where it is to land: every fold is a construction',
     framed: () => 'The whole sheet',
-    inSpace: 'The sheet in space · draw a crease across it to fold it · drag beside it to orbit',
+    inSpace: 'The sheet in space · it is folded as on the page · drag beside it to orbit',
   },
   projective: {
     curved: (model) => model === 'projective_disk', grid: null, axes: false, globe: true, edge: (model) => (model === 'projective_disk' ? 'horizon' : null), step: 0.25,
@@ -477,9 +477,12 @@ const WITHOUT: Record<GeometryId, ReadonlySet<string>> = {
     ...less(UNEVEN, 'parallel', 'conic_five', 'quadrangle'), 'center', 'segment', 'segment_length', 'ray', 'median', 'circle_radius', 'compass', 'polygon', 'angle',
     'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius',
   ]),
-  // Every line here is a crease, and one tool makes them all; nothing is held in place, and there are no coordinates to write a formula in.
+  // Every line here is a crease, and the seven folds make them all; nothing is held in place, and there are no coordinates to write a
+  // formula in. What a fold does or shows by itself is left to it: bisectors, feet, middles of figures, figures carried about.
   origami: new Set([
-    ...ROOM, ...less(FORMULAS, 'envelope'), ...ARROWS, ...POLARITY, ...HELD, 'line', 'vector', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'reflect',
+    ...ROOM, ...less(FORMULAS, 'envelope'), ...ARROWS, ...POLARITY, ...HELD, ...CENTRES, ...MOTIONS, 'line', 'vector', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent',
+    'center', 'foot', 'segment_length', 'median', 'circle_three', 'compass', 'semicircle', 'arc', 'sector', 'conic_five', 'tangent_at', 'regular_polygon', 'regular_polygon_center',
+    'measure_length', 'measure_perimeter', 'measure_radius',
   ]),
   torus: new Set(GLUED),
   mobius: new Set(GLUED),
@@ -500,7 +503,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
   measure_quadrance: ['finite'],
-  fold: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'], repeat: ['origami'], cut: ['origami'],
+  fold: ['origami'], fold_2: ['origami'], fold_3: ['origami'], fold_4: ['origami'], fold_5: ['origami'], fold_6: ['origami'], fold_7: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'], repeat: ['origami'], cut: ['origami'],
 };
 /** Whether a tool is one the Euclidean plane does not have. */
 export const isExtra = (tool: string): boolean => tool in ONLY_IN;

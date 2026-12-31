@@ -1,20 +1,34 @@
 # Origami: constructing by folding
 
-In **Origami** (folder **Constructions** of the geometry list) the plane is a sheet of paper. Lines are not drawn with a ruler: each is the crease that a fold leaves. Everything else, such as segments, circles, polygons and measurements, is the pencil of the Euclidean plane.
+In **Origami** (folder **Constructions** of the geometry list) the plane is a sheet of paper. Lines are not drawn with a ruler: each is the crease that a fold leaves. Points, segments, rays, circles, conics, polygons and measurements are the pencil of the Euclidean plane. What a fold does by itself, such as bisectors, perpendiculars, feet and mirror images, has no second tool here.
 
 ## The sheet
 
-A square to begin with; also A4, the golden rectangle, a strip or any other rectangle, an equilateral triangle, half a square, a regular pentagon, hexagon or octagon, a circle, or a sheet of one's own whose corners are dragged with the Move tool. Its size and its two colours are set in the panel. The corners A, B, C, D… and the sides are objects that belong to the sheet: they are folded from and onto, and cannot be moved or deleted. Points go on with the next letters.
+A square to begin with; also A4, the golden rectangle, a strip or any other rectangle, an equilateral triangle, half a square, a regular pentagon, hexagon or octagon, a circle, or a sheet of one's own whose corners are dragged with the Move tool. The button with its name, in the panel, unfolds all of these with its size and its two colours, and folds them away again. The corners A, B, C, D… and the sides are objects that belong to the sheet: they are folded from and onto, and cannot be moved or deleted. Points go on with the next letters.
 
 Another sheet has other corners. When something was built on one that the new sheet does not have, it is named and asked about first.
 
-## Fold
+Ctrl A chooses everything that was put on the paper, hidden or not, and Delete then leaves the blank sheet.
 
-One tool makes every fold, in two ways: **Draw crease** and **Bring together**, the two buttons at the start of its bar. The paper is folded over and opens again, unless it is to stay folded, and leaves its crease, dashed. Both ways work in 2D and in 3D, on paper that is kept folded, with the mouse and with a finger. A small arrow shows where the part that turns will land, and the paper takes it up on its way over. Its head is filled for a valley and hollow for a mountain.
+## The seven folds
 
-### Draw crease
+The button **Fold** has seven tools, one for each of the axioms that say what a single fold can do (keys F and 2 to 7):
 
-This is what the tool begins with. Drag across the paper, or tap two places. The line is shown dashed over the whole sheet while it is drawn, and each end is caught by what is near it, with a small ring and a word that says by what:
+| Tool | What it is told | Folds |
+|---|---|---|
+| **O1** · Through two points | two points, or any two places | 1 |
+| **O2** · Point onto point | a point and the point it lands on | 1 |
+| **O3** · Line onto line | a line and the line it lands on | 1 or 2 |
+| **O4** · Through a point, square to a line | a point and a line, in either order; the line is folded onto itself | 1 |
+| **O5** · Point onto line, through a point | a point and the line it lands on, then a point the crease goes through | 0 to 2 |
+| **O6** · Two points onto two lines | a point and its line, then another point and its line | 0 to 3 |
+| **O7** · Point onto line, square to a line | a point and the line it lands on, then a line that is folded onto itself | 0 or 1 |
+
+The words under the tools say what comes next. The paper is folded over and opens again, unless it is to stay folded, and leaves its crease, dashed. All seven work in 2D and in 3D, on paper that is kept folded, with the mouse and with a finger. A small arrow shows where the part that turns will land, and the paper takes it up on its way over. Its head is filled for a valley and hollow for a mountain.
+
+### O1: a crease from place to place
+
+Drag across the paper, or tap two places. The line is shown dashed over the whole sheet while it is drawn, and each end is caught by what is near it, with a small ring and a word that says by what:
 
 - a **corner** of the sheet, or another **point**;
 - a **crossing** of two lines;
@@ -25,33 +39,13 @@ Hold Alt, and an end lies wherever it is put.
 
 Then point at one of the two parts of the paper: it lifts a little, and an arrow shows where it goes. Click it, and it folds over; with a finger, tap it. Esc drops the line, and so does drawing another one. A line that does not go across the paper is not taken.
 
-The two ends are points of the figure. One that is there already is used; at a crossing or a midpoint that very point is made, so the crease follows when the figure changes; on an edge it is a point that runs along it, and anywhere else a free one. The crease is the one through these two points, O1 in the table below.
+The two ends are points of the figure. One that is there already is used; at a crossing or a midpoint that very point is made, so the crease follows when the figure changes; on an edge it is a point that runs along it, and anywhere else a free one.
 
-### Bring together
+### O2 to O7: what has to meet
 
-What has to meet is said by tapping and dragging, and the crease is found. The paper is folded under the hand while something is dragged:
+Drag a point or a line to where it is to land, or tap the one and then the other; the paper is folded under the hand on the way. What was tapped first has a ring round it, and is let go of when it is tapped again. The sides of the sheet are lines too, and a point lands on a circle as well. An empty place that is tapped where a point is asked for becomes one.
 
-| Gesture | What it says |
-|---|---|
-| Tap a point | The crease goes through it |
-| Drag a point onto a point | The two meet |
-| Drag a point onto a line, a side or a circle | It lands on it |
-| Drag a line onto a line | The two meet |
-| Tap a line | It is folded onto itself: the crease is perpendicular to it |
-
-An empty place of the paper that is tapped, or where a point is dropped, becomes a point. What has been said is written over the panel and can be taken back piece by piece. When it is enough for a crease, the app names the axiom and how many folds there are:
-
-| Said | Axiom | Folds |
-|---|---|---|
-| through a point, through a point | O1 | 1 |
-| a point onto a point | O2 | 1 |
-| a line onto a line | O3 | 1 or 2 |
-| through a point, a line onto itself | O4 | 1 |
-| through a point, a point onto a line | O5 | 0 to 2 |
-| a point onto a line, twice | O6 | 0 to 3 |
-| a point onto a line, another line onto itself | O7 | 0 or 1 |
-
-A single fold is made at once. Of several, the one pointed at is tried on the paper, and a click takes it; **Take all** takes them all. A crease that would miss the paper is not offered.
+What has been said is written over the panel and can be taken back piece by piece. When it is enough for a crease, the number of folds stands beside the name of the axiom; **no fold** means that there is none. A single fold is made at once. Of several, the one pointed at is tried on the paper, and a click takes it; **Take all** takes them all. A crease that would miss the paper is not offered.
 
 The example **Three folds that solve a cubic** solves `t³ + at² + bt + c = 0` after Beloch with O6: `(0, 1)` goes onto `y = −1` and `(c − a, b)` onto `x = −a − c`. The slopes of the creases are the roots, and they follow the three sliders a, b and c.
 
@@ -70,7 +64,7 @@ A new fold goes on from the paper as it lies when that is folded all the way; on
 
 ## Why a crease is where it is
 
-**Show why**, in the panel, draws the curves that a crease has to touch, while a fold is being said, for the crease made last and for one that is selected:
+**Show why**, in the panel with the tools O5 to O7 and for a crease made by them, draws the curves that a crease has to touch, while a fold is being said, for the crease made last and for one that is selected:
 
 - a point onto a line: the parabola with that focus and directrix;
 - a point onto a circle: an ellipse when the point is inside, a hyperbola when it is outside, with the point and the centre as foci;
@@ -94,13 +88,20 @@ What does not hold is red. **Make it fold flat**, in Properties, turns or adds o
 
 **Repeat a cell of creases** takes three points, a corner of a cell and the two corners beside it, and repeats what is marked inside that parallelogram over the whole sheet. So eight short creases make a Miura fold. The copies are no objects: they follow the cell while its creases are dragged or marked another way. Properties says how many **Columns** and **Rows** there are, from the cell on, or fills the paper. A crease that is not longer than the cell belongs to it when its middle is inside, and may stick out; of a longer one the part inside is taken. Where a crease is marked already no copy is laid over it.
 
-**Two colours**, in the panel, paints the faces between the creases so that no two along a crease are alike. That works whenever the paper folds flat, and the second colour then shows the faces that lie with their backs up.
+**Two colours**, in the panel as soon as something is marked, paints the faces between the creases so that no two along a crease are alike. That works whenever the paper folds flat, and the second colour then shows the faces that lie with their backs up.
 
-**Creases**, beside it as soon as there are any, shows or hides them. Folded paper hides them by itself, whether the slider **Fold** is above 0 or the paper is kept folded, so that only its edges and faces are seen. What you choose is remembered separately for the flat sheet and for folded paper. A new crease is always shown on the flat sheet, and one that is selected stays visible.
+**Creases**, in the panel as soon as there are any, shows or hides them. Folded paper hides them by itself, whether the slider **Fold** is above 0 or the paper is kept folded, so that only its edges and faces are seen. What you choose is remembered separately for the flat sheet and for folded paper. A new crease is always shown on the flat sheet, and one that is selected stays visible.
 
 ## Folding all of it
 
-As soon as something is marked, the panel has the slider **Fold**: 0 is the flat sheet, and at 1 everything that is marked is folded all the way. It works in 2D and in 3D, and a step of a presentation can move it. Under it stands what is seen:
+As soon as there is a crease, the panel has the slider **Fold**: 0 is the flat sheet, and at 1 it is folded all the way. It works in 2D and in 3D. What it folds is said beside it:
+
+- **The chosen crease**, when one is selected with the Move tool, whatever else is on the paper. The part turns that turned when it was made; after the figure was opened again, the one that holds the point brought over, or else the smaller part. A crease that is a mountain goes beneath the rest.
+- **All marked creases** at once, when none is selected and something is marked as a mountain or a valley. Esc or a click beside the paper lets go of the one that is selected. A step of a presentation can move this too.
+- **The last crease**, when none is selected and nothing is marked.
+- On paper that is kept folded, its folds, one after another.
+
+On the way it says what is seen of all that is marked:
 
 - **Simulated**: on the way all creases turn at once, and the paper comes to rest where it is strained least. That is a simulation, and the paper is stretched by a few parts in ten thousand. Where a tip of several layers is turned inside out, as the neck of a crane is, those creases begin when the rest is more than half closed, as they would by hand; paper cannot do it sooner, and there it is stretched by up to one part in a hundred.
 - **Folded flat**: this state is exact, for every face is put there by the reflections in the creases before it.
