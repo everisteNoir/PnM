@@ -14,7 +14,7 @@ use pnm_core::geometry::{
     PolyhedronConfig, PolyhedronKind, SurfaceConfig, SurfaceKind,
 };
 use pnm_core::origami::FoldCondition;
-use pnm_core::planes::{affine::Affine, moulton::Moulton, PlaneConfig};
+use pnm_core::planes::{affine::Affine, moulton::Moulton, Built, PlaneConfig};
 use pnm_core::style::Style;
 use pnm_core::{Construction, GeometryError, History, ObjectId, Vec2};
 use std::f64::consts::TAU;
@@ -153,6 +153,68 @@ fn inverted(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), Geomet
         tag(c, side, TRIANGLE)?;
     }
     Ok(())
+}
+
+/// In the tropical plane: the conic through five points and the triangle on it.
+fn tropical(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let five = [
+        (-1.0, 0.1),
+        (-0.4, -0.8),
+        (0.9, -0.5),
+        (0.7, 0.9),
+        (-0.2, 0.8),
+    ]
+    .map(|(x, y)| c.add_point(plate.middle + Vec2::new(x, y) * plate.radius))
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    let conic = c.add_conic_through(&five)?;
+    tag(c, conic, CIRCLE)?;
+    let corners = (0..3)
+        .map(|i| {
+            let angle = plate.start + (turn + f64::from(i)) * TAU / 3.0;
+            c.add_point_on(conic, plate.middle + way(angle) * plate.radius)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    sides(c, &corners)
+}
+
+/// In the p-adic plane: three points as small squares, and the two squares that say how far they are from each other. Two of
+/// them go round through the eight outer squares.
+fn digits(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let (first, second, third) = (plate.radius, plate.radius * 0.85 / 3.0, plate.rim);
+    let round = [
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (1, 0),
+    ];
+    let (x, y) = round[(turn * FRAMES as f64).round() as usize % 8];
+    let cell = Vec2::new(f64::from(x), f64::from(y)) * first;
+    let apart = Vec2::new(second, second);
+    let mut corners = Vec::new();
+    for place in [Vec2::ZERO, cell - apart, cell + apart] {
+        let corner = c.add_point(place)?;
+        let near = c.add_point(place + Vec2::new(third, 0.0))?;
+        let square = c.add_circle(corner, near)?;
+        tag(c, square, TRIANGLE)?;
+        corners.push(corner);
+    }
+    let triangle = c.add_built(Built::PadicTriangle, corners, Vec::new())?;
+    tag(c, triangle, CIRCLE)
+}
+
+/// What a geometry with a module of its own answers, as runs; what begins them is told by `skip` numbers.
+fn asked(c: &Construction, what: &str, with: &[f64], skip: usize) -> Vec<Vec<Vec2>> {
+    let all = c.ask_plane(what, with);
+    all.split(|v| v.is_nan())
+        .map(|run| run.get(skip..).unwrap_or_default())
+        .map(|run| run.chunks_exact(2).map(|p| Vec2::new(p[0], p[1])).collect())
+        .filter(|run: &Vec<Vec2>| run.len() > 1)
+        .collect()
 }
 
 /// On paper the sides of the triangle are creases.
@@ -493,6 +555,42 @@ fn plates() -> Vec<Plate> {
                 1.0,
                 1.3,
                 (zero, 1.5),
+            )
+        },
+        Plate {
+            ground: |c| asked(c, "sides", &[], 0),
+            ..plate(
+                "double_torus",
+                || Construction::new_plane(PlaneConfig::DoubleTorus(Default::default())),
+                at(1.4, 0.7),
+                2.6,
+                0.6,
+                (zero, 5.6),
+            )
+        },
+        Plate {
+            build: tropical,
+            ..plate(
+                "tropical",
+                || Construction::new_plane(PlaneConfig::Tropical(Default::default())),
+                zero,
+                2.0,
+                1.3,
+                (zero, 3.6),
+            )
+        },
+        Plate {
+            build: digits,
+            // The places of the last digit, and of the one before it.
+            rim: 10.0 * (1.0 - 0.85 / 3.0) / 2.0 * (0.85 / 3.0) * (0.85 / 3.0),
+            ground: |c| asked(c, "grid", &[-5.0, -5.0, 5.0, 5.0, 1.0], 1),
+            ..plate(
+                "padic",
+                || Construction::new_plane(PlaneConfig::Padic(Default::default())),
+                zero,
+                10.0 * (1.0 - 0.85 / 3.0) / 2.0,
+                0.0,
+                (zero, 5.2),
             )
         },
         Plate {
