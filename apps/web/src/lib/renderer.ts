@@ -1553,19 +1553,28 @@ export function drawSides(context: CanvasRenderingContext2D, runs: ArrayLike<num
 
 /**
  * Where a picture of spacetime ends or changes (see `edges` of `planes::horizon`): a horizon, the middle of a hole and the
- * border of a diagram, each after a mark with its kind, and how strongly it is seen.
+ * border of a diagram, each after a mark with its kind, and how strongly it is seen. `cut` leaves of a line what is on the screen.
  */
-export function drawEdges(context: CanvasRenderingContext2D, runs: ArrayLike<number>, screen: (at: Vec2) => Vec2): void {
+export function drawEdges(context: CanvasRenderingContext2D, runs: Float64Array, screen: (at: Vec2) => Vec2, cut: (run: Float64Array) => Float64Array): void {
   const looks = [{ ink: inkRgb(), alpha: .6, width: 1.5, dash: [7, 6] }, { ink: legible(isManim() ? '210,75,46' : '240,122,140'), alpha: .9, width: 2.6, dash: [] }, { ink: inkRgb(), alpha: .34, width: 1.2, dash: [] }];
   context.save();
   context.lineCap = context.lineJoin = 'round';
   for (let i = 0; i + 3 < runs.length;) {
     const { ink, alpha, width, dash } = looks[runs[i + 1]], strength = runs[i + 2];
-    context.beginPath();
-    for (i += 4; i + 1 < runs.length && Number.isFinite(runs[i]); i += 2) { const at = screen({ x: runs[i], y: runs[i + 1] }); context.lineTo(at.x, at.y); }
     context.setLineDash(dash);
     context.lineWidth = width;
     context.strokeStyle = `rgba(${ink},${alpha * strength})`;
+    const start = i += 4;
+    while (i + 1 < runs.length && Number.isFinite(runs[i])) i += 2;
+    // A line goes on far beyond the screen, with thousands of dashes; those that are left stay where they are on it.
+    const run = cut(runs.slice(start, i)), begins = screen({ x: runs[start], y: runs[start + 1] }), enters = screen({ x: run[0], y: run[1] });
+    context.lineDashOffset = Math.hypot(enters.x - begins.x, enters.y - begins.y) % 13;
+    context.beginPath();
+    for (let k = 0, apart = false; k + 1 < run.length; k += 2) {
+      const at = screen({ x: run[k], y: run[k + 1] });
+      if (apart) context.moveTo(at.x, at.y); else if (Number.isFinite(at.x)) context.lineTo(at.x, at.y);
+      apart = !Number.isFinite(at.x);
+    }
     context.stroke();
   }
   context.restore();
