@@ -5,7 +5,7 @@
 import { formatK, type GeometryId } from './geometries';
 import type { BuiltKind, Vec2 } from './types';
 
-export type OwnId = Extract<GeometryId, 'affine' | 'moulton'>;
+export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic'>;
 export type OwnSettings = Record<string, number>;
 
 export interface OwnSlider {
@@ -18,6 +18,8 @@ export interface OwnSlider {
   step: number;
   /** Where the lit part of the slider begins, if not at its left end. */
   from?: number;
+  /** The only values there are, when there is nothing between them. */
+  only?: number[];
   /** Values with a name; the slider catches there. */
   marks: { at: number; text: string; name: string }[];
 }
@@ -33,6 +35,27 @@ export const OWN: Record<OwnId, OwnPlane> = {
   affine: {
     sliders: [],
     says: () => 'Drag an arrow: lengths and angles change, but what is parallel, a middle or a ratio on a line stays',
+  },
+  double_torus: {
+    sliders: [{
+      key: 'flat', name: 'Flat', label: 'Flat: how much of the curvature sits in the corner', min: 0, max: 1, step: .01,
+      marks: [{ at: 0, text: '0', name: 'curved' }, { at: 1, text: '1', name: 'flat' }],
+    }],
+    says: ({ flat }) => (flat === 0 ? 'Curved evenly: a piece of the hyperbolic plane' : flat === 1 ? 'Flat, but round the one corner there are $6\\pi$' : 'A part of the curvature sits in the corner'),
+  },
+  tropical: {
+    sliders: [{
+      key: 'thin', name: 'Thin', label: 'Thin: how far an ordinary line seen through logarithms has shrunk to the tropical one', min: 0, max: 1, step: .01,
+      marks: [{ at: 0, text: '0', name: 'base e' }, { at: 1, text: '1', name: 'tropical' }],
+    }],
+    says: ({ thin }) => (thin === 1 ? '$x + y$ is the larger one, and $x \\cdot y$ is the sum' : 'Where the ordinary lines lie on paper with logarithmic axes'),
+  },
+  padic: {
+    sliders: [{
+      key: 'p', name: 'p', label: 'p: the prime in whose digits the numbers are written', min: 2, max: 7, step: 1, only: [2, 3, 5, 7],
+      marks: [2, 3, 5, 7].map((p) => ({ at: p, text: String(p), name: '' })),
+    }],
+    says: ({ p }) => `The distance is $1/${p}^k$ when the last $k$ digits agree`,
   },
   moulton: {
     sliders: [{
@@ -52,5 +75,7 @@ export const ownSettings = (geometry: { family: string; plane?: Record<string, R
 
 /** What only these geometries build, in words. `says` is given what it is made of. */
 export const BUILT: Record<BuiltKind, { name: string; /** The sign in front of it in the list. */ sign: string; says: (of: string[], numbers: number[]) => string }> = {
+  tropical_curve: { name: 'Curve', sign: '⋎', says: (_, numbers) => (numbers.length === 6 ? 'A conic by its six numbers' : 'A cubic by its ten numbers') },
+  padic_triangle: { name: 'Triangle', sign: '△', says: (corners) => `Triangle ${corners.join(' ')}` },
   affine_image: { name: 'Image', sign: '◦', says: ([point, a, b, c, d, e, f]) => `Image of ${point} under ${a} ${b} ${c} → ${d} ${e} ${f}` },
 };

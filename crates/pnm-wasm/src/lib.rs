@@ -451,9 +451,10 @@ impl PnmEngine {
                 fresh
             }
             other => {
-                return Err(JsValue::from_str(&format!(
-                    "{other} geometry is not supported yet"
-                )))
+                let config = PlaneConfig::family_named(other).and_then(PlaneConfig::usual);
+                Construction::new_plane(config.ok_or_else(|| {
+                    JsValue::from_str(&format!("{other} geometry is not supported yet"))
+                })?)
             }
         };
         self.construction = fresh.opened().map_err(js_error)?;

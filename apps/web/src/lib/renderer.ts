@@ -1491,6 +1491,43 @@ function drawString(context: CanvasRenderingContext2D, string: HoleShape, width:
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
 
 /**
+ * The sides of an octagon whose opposite sides are glued, as runs with NaN between them: dashed, for they are crossed, with one to
+ * four arrowheads, as many on a side as on the one that it is glued to.
+ */
+export function drawSides(context: CanvasRenderingContext2D, runs: ArrayLike<number>, screen: (at: Vec2) => Vec2): void {
+  const sides: Vec2[][] = [[]];
+  for (let i = 0; i + 1 < runs.length; i += 2) {
+    if (Number.isFinite(runs[i])) sides[sides.length - 1].push(screen({ x: runs[i], y: runs[i + 1] }));
+    else if (sides[sides.length - 1].length) sides.push([]);
+  }
+  const all = sides.filter((side) => side.length > 1);
+  context.save();
+  context.lineCap = context.lineJoin = 'round';
+  for (const [k, side] of all.entries()) {
+    context.beginPath();
+    for (const at of side) context.lineTo(at.x, at.y);
+    context.setLineDash([7, 6]);
+    context.lineWidth = 1.2;
+    context.strokeStyle = `rgba(${inkRgb()},.38)`;
+    context.stroke();
+    context.setLineDash([]);
+    context.lineWidth = 1.8;
+    context.strokeStyle = `rgba(${AMBER},.85)`;
+    const from = side[Math.floor((side.length - 1) / 2)], to = side[Math.floor((side.length - 1) / 2) + 1], long = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    const [dx, dy] = [(to.x - from.x) / long, (to.y - from.y) / long], heads = k % 4 + 1, mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    context.beginPath();
+    for (let i = 0; i < heads; i++) {
+      const off = 7 * (i - (heads - 1) / 2), x = mid.x + dx * off, y = mid.y + dy * off;
+      context.moveTo(x - dx * 8 - dy * 5, y - dy * 8 + dx * 5);
+      context.lineTo(x, y);
+      context.lineTo(x - dx * 8 + dy * 5, y - dy * 8 - dx * 5);
+    }
+    context.stroke();
+  }
+  context.restore();
+}
+
+/**
  * The rectangle that is the whole surface: nothing is drawn beyond it, and arrows on its sides say how they are
  * glued (arrows that point the same way meet head to head).
  */

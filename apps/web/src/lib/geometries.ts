@@ -7,7 +7,7 @@
  */
 import type { DomainKind, PaperKind, PolyhedronKind } from './types';
 
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -45,6 +45,9 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'finite', name: 'Finite', model: 'Whole numbers mod a prime', curvature: { kind: 'none' }, available: true, icon: `<rect x="3.5" y="3.5" width="17" height="17" rx="2" opacity=".5" />${[7.5, 12, 16.5].flatMap((x) => [7.5, 12, 16.5].map((y) => `<circle cx="${x}" cy="${y}" r="1.2" fill="currentColor" stroke="none" />`)).join('')}` },
   { id: 'affine', name: 'Affine', model: 'No ruler, no angles', curvature: { kind: 'none' }, available: true, icon: '<path d="M7 5h14l-4 14H3Z" /><ellipse cx="12" cy="12" rx="6" ry="4" transform="rotate(-32 12 12)" />' },
   { id: 'moulton', name: 'Moulton', model: 'Lines that bend at an axis', curvature: { kind: 'none' }, available: true, icon: '<path d="M12 3v18" stroke-dasharray="2 2.200" /><path d="M3 8l9 3 7 9M3 16l18-9" />' },
+  { id: 'double_torus', name: 'Two-holed torus', model: 'An octagon with its sides glued', curvature: { kind: 'none' }, available: true, icon: '<path d="M8.400 3.500h7.200l5 5v7l-5 5H8.400l-5-5v-7Z" /><path d="M7 12c1.200 1.200 2.800 1.200 4 0M13 12c1.200 1.200 2.800 1.200 4 0" />' },
+  { id: 'tropical', name: 'Tropical', model: 'A sum is a maximum', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 13h8M11 13v8M11 13l8.500-8.500" /><path d="M3 8.500h3.500M6.500 8.500v12.500M6.500 8.500 11 4" opacity=".5" />' },
+  { id: 'padic', name: 'p-adic', model: 'Close means the same last digits', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="8.800" /><circle cx="12" cy="7.300" r="3" /><circle cx="7.900" cy="14.500" r="3" /><circle cx="16.100" cy="14.500" r="3" />' },
   { id: 'origami', name: 'Origami', model: 'A sheet of paper', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 4h16v9.500L13.500 20H4Z" /><path d="M20 13.500h-6.500V20" /><path d="M4 12.500 12.500 4" stroke-dasharray="2 2.200" />' },
 ];
 
@@ -55,12 +58,12 @@ export const bends = (id: string): boolean => id === 'euclidean' || id === 'hype
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
 /** The nine Cayley–Klein planes, however they are kept: the K and Time sliders lead from each to every other. */
 export const ofNine = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein';
-export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral' || id === 'finite' || id === 'origami' || id === 'affine' || id === 'moulton';
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral' || id === 'finite' || id === 'origami' || id === 'affine' || id === 'moulton' || id === 'double_torus' || id === 'tropical' || id === 'padic';
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
-export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton';
+export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: { x: number; y: number } }
 /** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`, `$\ell_2$ · wind`. */
@@ -121,7 +124,7 @@ export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c
  * torus is both: flat, or round as it stands in space. */
 export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'polyhedral' | 'torus' | 'mobius' | 'klein_bottle';
 /** The geometries that are listed beside the table of the nine. */
-export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami' | 'affine' | 'moulton';
+export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic';
 export interface Entry { id: EntryId; name: string; says: string; icon: string }
 /** They stand in folders, each for the larger geometry that they are cases of: the measure changes from place to place
  * (Riemann) or from one direction to another too (Finsler), there is none, or the coordinates are numbers of another kind. In the
@@ -132,6 +135,7 @@ export const FOLDERS: { id: string; name: string; says: string; parts: { name: s
       { id: 'torus', name: 'Torus', says: 'Leave on one side, enter on the other', icon: geometryOf('torus').icon },
       { id: 'mobius', name: 'Möbius strip', says: 'Come back as your mirror image', icon: geometryOf('mobius').icon },
       { id: 'klein_bottle', name: 'Klein bottle', says: 'No inside and no outside', icon: geometryOf('klein_bottle').icon },
+      { id: 'double_torus', name: 'Two-holed torus', says: 'An octagon with opposite sides glued', icon: geometryOf('double_torus').icon },
     ] },
     { name: 'With tips', rows: [
       { id: 'strings', name: 'Cosmic strings', says: 'Flat, with a wedge cut out', icon: '<path d="M18.500 6.500a8.500 8.500 0 1 0 0 11" /><path d="M18.500 6.500 12 12l6.500 5.500" stroke-dasharray="2 2.200" /><circle cx="12" cy="12" r="1.700" fill="currentColor" stroke="none" />' },
@@ -166,6 +170,8 @@ export const FOLDERS: { id: string; name: string; says: string; parts: { name: s
   { id: 'numbers', name: 'Other numbers', says: 'coordinates of another kind', parts: [
     { name: 'Numbers', rows: [
       { id: 'finite', name: 'Finite', says: 'Whole numbers mod a prime', icon: geometryOf('finite').icon },
+      { id: 'tropical', name: 'Tropical', says: 'Adding is taking the larger', icon: geometryOf('tropical').icon },
+      { id: 'padic', name: 'p-adic', says: 'Near means: the same last digits', icon: geometryOf('padic').icon },
     ] },
   ] },
   { id: 'constructions', name: 'Constructions', says: 'with other tools', parts: [
@@ -200,6 +206,8 @@ export interface Traits {
   net?: true;
   /** Whether the plane has only the points of a lattice, whole numbers mod a prime. */
   finite?: true;
+  /** Whether a plane with a module of its own ends at sides, which the engine tells (`sides`). */
+  ends?: true;
   /** Whether the plane is a sheet of paper that is folded. */
   paper?: true;
   /** Whether the 3D view lays the figure on the surface itself (the torus and the strip). */
@@ -308,6 +316,21 @@ export const TRAITS: Record<GeometryId, Traits> = {
     welcome: 'A finite plane — whole numbers mod a prime, so these dots are all the points there are: a line that leaves the square comes back on the other side, and two lines that are not parallel meet exactly once',
     framed: () => 'The square with every point of the plane',
     inSpace: 'The same points on a torus: opposite sides of the square are one · this picture stretches it · drag to orbit · pick a tool to build on it, or drag a point',
+  },
+  double_torus: {
+    curved: () => true, grid: 'own', axes: false, globe: false, space: false, ends: true, edge: () => null, step: 1,
+    welcome: 'The two-holed torus — what leaves the octagon over one side comes back over the opposite one, and all eight corners are one point',
+    framed: () => 'The whole surface', inSpace: '',
+  },
+  tropical: {
+    curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    welcome: 'The tropical plane — the larger of two numbers takes the place of their sum: a line is three rays from one point, and two lines always meet once',
+    framed: () => 'The whole figure', inSpace: '',
+  },
+  padic: {
+    curved: () => true, grid: 'own', axes: false, globe: false, space: false, ends: true, edge: () => null, step: 1,
+    welcome: 'The p-adic plane — two points are close when many of the last digits of their coordinates agree: the distance is read off from the smallest square that has both',
+    framed: () => 'The whole plane', inSpace: '',
   },
   affine: {
     curved: () => false, grid: 'own', axes: true, globe: false, space: false, edge: () => null, step: null,
@@ -468,6 +491,15 @@ const HAS = {
     'select', 'point', 'point_on', 'intersection', 'midpoint', 'center', 'centroid', 'line', 'segment', 'ray', 'median', 'parallel', 'vector', 'vector_sum', 'vector_chain', 'vector_multiple',
     'polygon', 'quadrangle', 'conic_five', 'conic_polar', 'conic_pole', 'tangent_at', 'locus', 'reflect_point', 'translate', 'dilate', 'text',
   ]),
+  // Lengths and angles as on any surface, but no conics, and nothing that carries a figure about.
+  double_torus: new Set([
+    'select', 'point', 'point_on', 'intersection', 'midpoint', 'center', 'foot', 'line', 'segment', 'ray', 'median', 'perpendicular', 'perpendicular_bisector', 'angle_bisector', 'circle', 'circle_radius', 'compass',
+    'polygon', 'angle', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'text',
+  ]),
+  // Two points and a line, two lines and a point, five points and a conic: always one, and nothing is measured.
+  tropical: new Set(['select', 'point', 'point_on', 'intersection', 'line', 'segment', 'polygon', 'conic_five', 'text']),
+  // No order, so nothing has two ends; a distance is one over a power of p.
+  padic: new Set(['select', 'point', 'point_on', 'intersection', 'midpoint', 'foot', 'line', 'parallel', 'perpendicular', 'circle', 'measure_distance', 'measure_radius', 'text']),
   // Which points are on which lines, which lines are parallel, and what lies between two points.
   moulton: new Set(['select', 'point', 'point_on', 'intersection', 'line', 'segment', 'ray', 'parallel', 'polygon', 'text']),
 } satisfies Partial<Record<GeometryId, ReadonlySet<string>>>;
@@ -535,6 +567,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
   measure_quadrance: ['finite'],
+  tropical_conic: ['tropical'], tropical_cubic: ['tropical'], padic_triangle: ['padic'],
   measure_ratio: ['affine'], measure_compare: ['affine'], affine_map: ['affine'], steiner_ellipse: ['affine'],
   fold: ['origami'], fold_2: ['origami'], fold_3: ['origami'], fold_4: ['origami'], fold_5: ['origami'], fold_6: ['origami'], fold_7: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'], repeat: ['origami'], cut: ['origami'],
 };
