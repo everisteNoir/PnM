@@ -399,6 +399,7 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Numbers in space can be read where a line runs behind them, and in the tree of the p-adic plane a distance stands where the branches part.
 - On the Manim globe a filled figure that reaches behind the ball ended in teeth. It now ends where the ball does.
 - The area of a circle that goes round a black hole was a number far too large. It is now that of the ring between the circle and the hole, whose inner edge
   is drawn too.

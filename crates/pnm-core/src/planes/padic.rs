@@ -14,7 +14,7 @@ use super::raised::{dressed, figure, ground};
 use super::{Built, Drawn, Plane};
 use crate::export::{Scene, ScenePath};
 use crate::measure::{Measurement, Quantity};
-use crate::space::{Item, Vec3};
+use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Style, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -817,9 +817,29 @@ impl Plane for Padic {
             out.push(ways);
         }
         let top = rise * self.height();
-        out.extend(figure(c, Vec::new(), &|_, _| Vec::new(), &|p| {
+        let mut told = figure(c, Vec::new(), &|_, _| Vec::new(), &|p| {
             p.is_finite().then(|| Vec3::new(p.x, p.y, top))
-        }));
+        });
+        // A distance goes down to where the branches of its points part, for this is what it says.
+        for item in &mut told {
+            let kind = item.id.and_then(|id| c.get(ObjectId(id))).map(|o| &o.kind);
+            let (Some(ObjectKind::Measure { targets, .. }), ItemKind::Label { position }) =
+                (kind, &mut item.kind)
+            else {
+                continue;
+            };
+            let way = |id: Option<&ObjectId>| {
+                let at = figure_now.points.get(id?)?;
+                Some(self.way(*at, 0, rise))
+            };
+            if let (Some(a), Some(b)) = (way(targets.first()), way(targets.get(1))) {
+                let both = a.iter().zip(&b).take_while(|(a, b)| a == b);
+                if let Some((parts, _)) = both.last() {
+                    *position = position.add(parts.sub(*position).scale(rise));
+                }
+            }
+        }
+        out.extend(told);
         out
     }
 
@@ -950,7 +970,6 @@ mod tests {
     use super::super::PlaneConfig;
     use super::*;
     use crate::geometry::GeometryFamily;
-    use crate::space::ItemKind;
     use crate::PARAMETER_TOLERANCE;
 
     const PRIMES: [i64; 4] = [2, 3, 5, 7];
@@ -1434,6 +1453,29 @@ mod tests {
             assert_eq!(whole(&c, p, a), (4, all - 7));
         }
         assert!(c.with_plane(PlaneConfig::Padic(Padic { p: 11 })).is_err());
+    }
+
+    #[test]
+    fn a_distance_stands_where_the_branches_part() {
+        let mut c = document(3);
+        let all = [0, 3, 1].map(|x| point(&mut c, 3, x, 0));
+        let near = c
+            .add_measure(Quantity::Distance, vec![all[0], all[1]])
+            .unwrap();
+        let far = c
+            .add_measure(Quantity::Distance, vec![all[0], all[2]])
+            .unwrap();
+        let height = |id: ObjectId, rise: f64| {
+            let items = c.plane_items(rise);
+            let found = items.iter().find(|i| i.id == Some(id.0)).unwrap();
+            let ItemKind::Label { position } = found.kind else {
+                panic!("no words")
+            };
+            position.z
+        };
+        // 0 and 3 agree in their last digit and 0 and 1 in none, which is further down.
+        assert!(height(far, 1.0) < height(near, 1.0));
+        assert_eq!(height(far, 0.0), height(near, 0.0));
     }
 
     #[test]
