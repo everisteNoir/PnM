@@ -7,18 +7,24 @@
 
 mod octagon;
 mod polygon;
+mod space;
 
+use super::laid::{under, Corner as Seen, Raised};
 use super::shared::{angle, heading, left, packed, unit, Kept};
 use super::{Drawn, Plane, PlaneConfig};
 use crate::elliptic::RING;
 use crate::export::{Scene, ScenePath};
 use crate::measure::{lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX};
+use crate::space::{Item, Vec3};
 use crate::{Construction, GeometryObject, ObjectId, ObjectKind, Style, Vec2};
 use octagon::{opposite, Arc, Curve, Octagon, Piece, Round, Star, Straight, MOST_RADIUS, SAME};
 use polygon::Region;
 use serde::{Deserialize, Serialize};
+use space::Surface;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+use std::rc::Rc;
 
 /// How much larger the octagon is drawn than its chart has it: about as large as the rectangle of the torus.
 const SCALE: f64 = 3.0;
@@ -56,6 +62,7 @@ struct Figure {
 
 thread_local! {
     static KEPT: Kept<DoubleTorus, Figure> = const { Kept::new() };
+    static SURFACE: RefCell<Option<(f64, Rc<Surface>)>> = const { RefCell::new(None) };
 }
 
 impl Figure {
@@ -396,7 +403,7 @@ fn grid(octagon: &Octagon, step: f64) -> Vec<f64> {
 }
 
 impl DoubleTorus {
-    fn figure(self, c: &Construction) -> std::rc::Rc<Figure> {
+    fn figure(self, c: &Construction) -> Rc<Figure> {
         KEPT.with(|kept| {
             kept.figure(self, c, || {
                 let mut figure = self.empty();
@@ -408,6 +415,28 @@ impl DoubleTorus {
                 figure
             })
         })
+    }
+
+    /// The surface in space, worked out again only for another `flat`.
+    fn surface(self) -> Rc<Surface> {
+        SURFACE.with_borrow_mut(|kept| match kept {
+            Some((flat, surface)) if *flat == self.flat => surface.clone(),
+            _ => {
+                let surface = Rc::new(Surface::new(self.flat));
+                *kept = Some((self.flat, surface.clone()));
+                surface
+            }
+        })
+    }
+
+    /// Where a place lies in space, and whether it is in the octagon as it is or was taken over a side.
+    fn raised(self, rise: f64) -> impl Fn(Vec2) -> Option<(Vec3, bool)> {
+        let (surface, octagon) = (self.surface(), Octagon::new(self.flat));
+        move |p| {
+            let p = p * (1.0 / SCALE);
+            let home = octagon.home(p)?;
+            Some((surface.place(home, rise), home == p))
+        }
     }
 
     fn empty(self) -> Figure {
@@ -689,6 +718,55 @@ impl Plane for DoubleTorus {
             },
         );
         Some(scene)
+    }
+
+    /// The surface with two holes, risen from the octagon that lies on the ground.
+    fn items(&self, c: &Construction, rise: f64) -> Vec<Item> {
+        let (figure, place) = (self.figure(c), self.raised(rise));
+        let raised = Raised {
+            unit: SCALE,
+            step: 0.125,
+            place: &place,
+        };
+        let runs = |curve: &[f64]| -> Vec<Vec<Vec2>> {
+            let points: Vec<Vec2> = curve.chunks(2).map(|p| Vec2::new(p[0], p[1])).collect();
+            let runs = points.split(|p| p.x.is_nan());
+            runs.map(<[Vec2]>::to_vec).collect()
+        };
+        let mut out = vec![raised.ground(&runs(&grid(&figure.octagon, 1.0)))];
+        let sides: Vec<Vec<Vec2>> = (0..8).filter_map(|k| figure.side(k)).collect();
+        let mut border = raised.ground(&sides);
+        border.label = Some("boundary".into());
+        border.opacity = 0.5;
+        out.push(border);
+        out.extend(raised.items(self, c));
+        out
+    }
+
+    fn under(&self, _c: &Construction, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        const ROUND: usize = 96;
+        const OUT: usize = 24;
+        let (surface, octagon) = (self.surface(), Octagon::new(self.flat));
+        let seen = |i: usize, j: usize| -> Seen {
+            let way = (j % ROUND) as f64 * TAU / ROUND as f64;
+            let p = heading(way) * (octagon.edge(way) * i as f64 / OUT as f64);
+            (p * SCALE, surface.place(p, 1.0))
+        };
+        let places: Vec<Seen> = (0..=OUT)
+            .flat_map(|i| (0..=ROUND).map(move |j| (i, j)))
+            .map(|(i, j)| seen(i, j))
+            .collect();
+        let at = |i: usize, j: usize| places[i * (ROUND + 1) + j];
+        let squares = (0..OUT).flat_map(|i| (0..ROUND).map(move |j| (i, j)));
+        let faces = squares.flat_map(|(i, j)| {
+            let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+            [[a, b, c], [a, c, d]]
+        });
+        under(faces, origin, direction).and_then(|p| self.admit(p))
+    }
+
+    fn lies(&self, _c: &Construction) -> Option<(f64, u8, Vec2)> {
+        Some((SCALE, 0, Vec2::ZERO))
     }
 
     /// Every point keeps its direction from the middle and its share of the way to the side: then the sides stay glued.

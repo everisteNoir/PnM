@@ -30,7 +30,7 @@
   import { plainText } from './lib/math';
   import type { GlobeHit } from './lib/viewer3d';
   import { EXCHANGE, risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
-  import { DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
+  import { TRAITS, DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { readMeasurements, type MeasureValue } from './lib/measure';
   import type { BendReport, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView, SpaceGround } from './lib/renderer';
@@ -2502,7 +2502,7 @@
     // While the plane bends, the camera is moved by the bend or not at all.
     if (!canvas || bending) return;
     // Another metric is the same plane: the figure stays where it is.
-    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian' || of === 'inversive';
+    const open = (of: string) => of === 'euclidean' || of === 'minkowski' || of === 'cayley_klein' || of === 'normed' || of === 'riemannian' || of === 'inversive' || (isOwn(of as GeometryId) && !TRAITS[of as GeometryId].ends);
     if (snapshot.objects.length && open(previous) && open(now)) return;
     if ((curved || traits.paper) && !open(now)) glideToFrame(); else resetView();
   }
@@ -3576,7 +3576,7 @@
       netCache = traits.net ? readNet() : null;
       const runs = readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25));
       hcCache = { snapshot, positions, zoom: view.zoom, runs, finite: traits.finite ? { p: prime, strokes: runs, dots: readPacked(engine.finite_dots()) } : null };
-      modelBoundary = hilbert ? engine.metric_boundary() : (isDisk(model) ? !turning || isDisk(turning.from) : !turning && isPlain(family, model)) || traits.glued || traits.net || traits.finite || (chart && !conformal) || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
+      modelBoundary = hilbert ? engine.metric_boundary() : (isDisk(model) ? !turning || isDisk(turning.from) : !turning && isPlain(family, model)) || traits.glued || traits.net || traits.finite || isOwn(family) || (chart && !conformal) || riemann || inversive ? new Float64Array() : model === 'upper_half_plane' && !turning ? 'axis' : engine.model_boundary(WORLD_SCALE * view.zoom) ?? 'circle';
       // A point that was at infinity stays hollow while it fades away after being deleted.
       const present = new Set(snapshot.objects.map((o) => o.id));
       if (family === 'cayley_klein') {
@@ -4971,7 +4971,7 @@
     if (mode === '3d') { space3d?.fit(); return; }
     const rect = { width: canvas.clientWidth, height: canvas.clientHeight };
     const equator = embedded && family === 'spherical' ? engine!.curvature_rim() : 0;
-    if (traits.paper || (curved && !equator && family !== 'cayley_klein' && !normed && !inversive && (!riemann || traits.glued))) { glideToFrame(); status = traits.framed(model); return; }
+    if (traits.paper || (curved && !equator && family !== 'cayley_klein' && !normed && !inversive && (!isOwn(family) || traits.ends) && (!riemann || traits.glued))) { glideToFrame(); status = traits.framed(model); return; }
     const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
     if (inversive) {
       // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.

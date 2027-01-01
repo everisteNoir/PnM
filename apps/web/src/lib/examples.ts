@@ -509,7 +509,7 @@ export const EXAMPLES: readonly Example[] = [
     build: (engine) => {
       engine.new_document('padic');
       // A point is given by its place in the picture: the last digit chooses the square, the one before it the square in that.
-      const corners = [[0, 0], [0.9, 0], [3.4, 1]].map(([x, y]) => { const [px, py] = engine.ask_plane('place', new Float64Array([x, y, 52])); return engine.add_point(px, py); });
+      const corners = [[-1, -1], [1, 1], [3.6, -3.6]].map(([x, y]) => { const [px, py] = engine.ask_plane('place', new Float64Array([x, y, 52])); return engine.add_point(px, py); });
       corners.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
       engine.add_built(JSON.stringify([{ type: 'built', data: { what: 'padic_triangle', of: corners, numbers: [] } }]));
       [[0, 1], [1, 2], [2, 0]].forEach(([from, to]) => engine.add_measure('distance', [corners[from], corners[to]]));

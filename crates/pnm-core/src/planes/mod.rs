@@ -7,6 +7,7 @@
 
 pub mod affine;
 pub mod double_torus;
+mod laid;
 pub mod moulton;
 pub mod padic;
 pub(crate) mod raised;

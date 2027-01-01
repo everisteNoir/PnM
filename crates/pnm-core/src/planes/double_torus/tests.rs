@@ -447,3 +447,72 @@ fn it_is_entered_from_the_flat_plane_and_left_again() {
     let sides = glued.ask_plane("sides", &[]);
     assert_eq!(sides.chunks(2).filter(|p| p[0].is_nan()).count(), 7);
 }
+
+#[test]
+fn the_octagon_closes_into_a_surface_with_two_holes() {
+    for flat in FLATS {
+        let (o, surface) = (Octagon::new(flat), Surface::new(flat));
+        let place = |p: Vec2| surface.place(p, 1.0);
+        for k in 0..8 {
+            let (from, to) = (o.corners[(k + 7) % 8], o.corners[k]);
+            let (way, length) = o.plane.way(from, to).unwrap();
+            for share in [0.02, 0.3, 0.45, 0.499, 0.6, 0.97] {
+                let p = o.plane.along(from, way, length * share);
+                let away = place(p).sub(place(o.sides[k].at(p))).length();
+                assert!(away < 1e-9, "{flat} {k} {share}: {away}");
+            }
+        }
+        // Six points stay where they are in the half turn about the long axis, and only they.
+        let on_axis = |p: Vec2| {
+            let at = place(p);
+            at.x.hypot(at.y)
+        };
+        let mut heights = vec![place(Vec2::ZERO).z, place(o.corners[5]).z];
+        assert!(on_axis(Vec2::ZERO) < 1e-6 && on_axis(o.corners[5]) < 1e-3);
+        for k in 0..4 {
+            let middle = heading(k as f64 * FRAC_PI_4) * o.edge(0.0);
+            assert!(on_axis(middle) < 1e-3, "{flat} {k}");
+            heights.push(place(middle).z);
+        }
+        heights.sort_by(f64::total_cmp);
+        assert!(heights.windows(2).all(|h| h[1] - h[0] > 0.3), "{heights:?}");
+        for p in places().into_iter().skip(1) {
+            let (at, turned) = (place(p), place(p * -1.0));
+            assert!(at.x + turned.x < 1e-9 && at.y + turned.y < 1e-9);
+            assert!((at.z - turned.z).abs() < 1e-9 && on_axis(p) > 1e-2);
+            // It has no tears: a small step is a small step. The steepest place stretches about twentyfold.
+            for way in 0..6 {
+                let step = heading(f64::from(way)) * 1e-4;
+                assert!(place(p + step).sub(at).length() < 30.0 * 1e-4);
+            }
+            // It rises evenly from the flat octagon.
+            assert_eq!(surface.place(p, 0.0), Vec3::new(p.x, p.y, 0.0));
+            let (low, high) = (surface.place(p, 0.5), surface.place(p, 0.5 + 1e-6));
+            assert!(high.sub(low).length() < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn the_figure_is_seen_and_touched_in_space() {
+    let mut c = surface(0.0);
+    let ids: Vec<ObjectId> = PLACES[..4]
+        .iter()
+        .map(|p| point(&mut c, p.0, p.1))
+        .collect();
+    let segment = c.add_segment(ids[1], ids[2]).unwrap();
+    c.add_polygon(&[ids[0], ids[1], ids[3]]).unwrap();
+    c.add_angle(ids[1], ids[0], ids[3]).unwrap();
+    measured(&mut c, Quantity::Length, &[segment]);
+    for rise in [0.0, 0.4, 1.0] {
+        let items = c.plane_items(rise);
+        assert!(items.iter().all(|item| item.validate().is_ok()));
+        assert!(items.iter().any(|item| item.id == Some(segment.0)));
+    }
+    // The middle of the octagon is the top: a ray straight down meets a place beside it first.
+    let down = Vec3::new(0.0, 0.0, -1.0);
+    let found = c.plane_under(Vec3::new(0.02, 0.01, 9.0), down).unwrap();
+    assert!(found.length() < 0.5, "{found:?}");
+    let missed = c.plane_under(Vec3::new(5.0, 0.0, 9.0), down);
+    assert!(missed.is_none());
+}
