@@ -3,6 +3,7 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 pub mod aim;
+pub mod always;
 mod bend;
 mod calls;
 mod carry;
