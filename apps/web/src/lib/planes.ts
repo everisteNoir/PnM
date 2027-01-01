@@ -6,7 +6,7 @@ import type { GeometryId } from './geometries';
 import { measureNumber } from './measure';
 import type { BuiltKind, Vec2 } from './types';
 
-export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe'>;
+export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon'>;
 export type OwnSettings = Record<string, number>;
 
 export interface OwnSlider {
@@ -63,6 +63,13 @@ export const OWN: Record<OwnId, OwnPlane> = {
     sliders: [],
     says: () => '$ds^2 = -dt^2 + a(t)^2\\,dx^2$ · the curve is $a$',
   },
+  horizon: {
+    sliders: [{
+      key: 'mass', name: 'Mass', label: 'Mass of the hole: its horizon is twice as far from the middle', min: 0, max: 2, step: .1,
+      marks: [{ at: 0, text: '0', name: 'no hole' }, { at: 1, text: '1', name: 'usual' }, { at: 2, text: '2', name: 'most' }],
+    }],
+    says: ({ mass }) => (mass === 0 ? 'No mass and no hole: the plane of Minkowski' : `The horizon is at $r = 2M = ${Number((2 * mass).toFixed(2))}$`),
+  },
   moulton: {
     sliders: [{
       key: 'bend', name: 'Bend', label: 'Bend: how much a falling line changes its slope at the axis', min: 1, max: 3, step: .01,
@@ -75,7 +82,7 @@ export const OWN: Record<OwnId, OwnPlane> = {
 /** The tools with a picture of what is being drawn, by the number that the engine knows them by. */
 export const OWN_TOOLS = ['segment', 'line', 'ray', 'circle'];
 /** Those that are of space and time. */
-export const isSpacetime = (id: string): boolean => id === 'universe';
+export const isSpacetime = (id: string): boolean => id === 'universe' || id === 'horizon';
 export const isOwn = (id: string): id is OwnId => id in OWN;
 /** The settings of a document in such a geometry. */
 export const ownSettings = (geometry: { family: string; plane?: Record<string, Record<string, number | Vec2 | Vec2[]>> } | undefined): OwnSettings | null =>
@@ -89,5 +96,7 @@ export const BUILT: Record<BuiltKind, { name: string; /** The sign in front of i
   particle_horizon: { name: 'Particle horizon', sign: '⌄', says: ([event]) => `The farthest whose light has come to ${event}` },
   event_horizon: { name: 'Event horizon', sign: '⌃', says: ([event]) => `The farthest whose light will still come to ${event}` },
   signals: { name: 'Signals', sign: '⇝', says: ([from, to], [every, count]) => `${count} from ${from.replace('P', '#')} to ${to.replace('P', '#')}, one in ${measureNumber(every)}` },
+  faller: { name: 'Falling body', sign: '↯', says: ([event]) => `From rest far away, through ${event}` },
+  hovering: { name: 'Hovering clock', sign: '⌷', says: ([event]) => `Stays at the distance of ${event}` },
   affine_image: { name: 'Image', sign: '◦', says: ([point, a, b, c, d, e, f]) => `Image of ${point} under ${a} ${b} ${c} → ${d} ${e} ${f}` },
 };

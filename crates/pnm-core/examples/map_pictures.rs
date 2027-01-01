@@ -220,6 +220,21 @@ fn galaxies(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), Geomet
     Ok(())
 }
 
+/// About a black hole: on either side a body that falls, and the light from one event of its way.
+fn fallers(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    for side in [-1.0, 1.0] {
+        let away = plate.radius + 0.9 * (turn * TAU).cos();
+        let event = c.add_point(Vec2::new(side * away, 0.0))?;
+        let body = c.add_built(Built::Faller, vec![event], Vec::new())?;
+        tag(c, body, CIRCLE)?;
+        for index in [0, 1] {
+            let light = c.add_null_line(event, index)?;
+            tag(c, light, TRIANGLE)?;
+        }
+    }
+    Ok(())
+}
+
 /// What a geometry with a module of its own answers, as runs; what begins them is told by `skip` numbers.
 fn asked(c: &Construction, what: &str, with: &[f64], skip: usize) -> Vec<Vec<Vec2>> {
     let all = c.ask_plane(what, with);
@@ -622,6 +637,29 @@ fn plates() -> Vec<Plate> {
                 1.0,
                 0.0,
                 (at(0.0, 3.2), 3.2),
+            )
+        },
+        Plate {
+            build: fallers,
+            ground: |c| {
+                let mut lines = asked(c, "grid", &[-3.2, -3.2, 3.2, 3.2, 1.0], 1);
+                lines.push(vec![Vec2::new(0.0, -3.2), Vec2::new(0.0, 3.2)]);
+                lines
+            },
+            ..plate(
+                "horizon",
+                || {
+                    Construction::new_plane(PlaneConfig::Horizon(
+                        pnm_core::planes::horizon::Horizon {
+                            mass: 0.5,
+                            penrose: 0.0,
+                        },
+                    ))
+                },
+                zero,
+                1.5,
+                0.0,
+                (zero, 3.2),
             )
         },
         Plate {

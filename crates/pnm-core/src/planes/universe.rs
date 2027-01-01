@@ -346,9 +346,8 @@ impl World for Cosmos {
         [Vec2::new(way, 1.0), Vec2::new(-way, 1.0)]
     }
 
-    fn crossed(&self, e: Vec2) -> Vec2 {
-        let time = self.conformal(e.y);
-        Vec2::new(time - e.x, time + e.x)
+    fn arrival(&self, e: Vec2) -> f64 {
+        self.conformal(e.y) + e.x
     }
 
     fn leaves_late(&self, e: Vec2) -> bool {
@@ -664,6 +663,14 @@ impl Plane for Universe {
                     (Some(other), Some(begun)) => flat(&begun.toward(&other, *part)),
                     _ => Vec::new(),
                 }
+            }
+            // What the surface in space depends on: one number, which is another one for another curve.
+            ("flat", []) => {
+                let nodes = flat(self.nodes.as_slice()).into_iter();
+                let digest = nodes.fold(0u64, |sum, n| {
+                    sum.rotate_left(7).wrapping_mul(31) ^ n.to_bits()
+                });
+                vec![(digest >> 12) as f64]
             }
             ("name", []) => {
                 let name = NAMES

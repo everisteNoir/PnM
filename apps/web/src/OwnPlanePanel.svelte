@@ -8,9 +8,10 @@
   import type { Construction, PnmEngine, Vec2 } from './lib/types';
 
   /** The sliders of a geometry that has a module of its own, and what is so with its settings. */
-  let { engine, snapshot, id, settings, refresh, say }: {
+  let { engine, snapshot, mode, id, settings, refresh, say }: {
     engine: PnmEngine;
     snapshot: Construction;
+    mode: '2d' | '3d';
     id: OwnId;
     settings: OwnSettings;
     /** Shows what has changed; `true` while it goes on changing. */
@@ -56,6 +57,7 @@
     cancelAnimationFrame(frame);
     frame = 0;
     led = false;
+    turning = undefined;
     goals = {};
   }
   /** The universes to begin with, in the order of the engine. */
@@ -82,6 +84,31 @@
     frame = requestAnimationFrame(step);
     say(GROWTHS[which].says);
   }
+  /** The two pictures of a black hole. */
+  const VIEWS = [
+    { name: 'Falling', says: 'As those who fall from rest far away see it: a moment is what their clocks show' },
+    { name: 'Penrose', says: 'All of space and time at once, with light at 45° everywhere: what is inside can only go up, to where it ends' },
+  ];
+  /** Which one it is, or is becoming. */
+  let turning = $state<number>();
+  const view = $derived(turning ?? (id === 'horizon' && settings.penrose > .5 ? 1 : 0));
+  function show(which: number): void {
+    if (view === which) return;
+    // A mass that is still on its way arrives with it.
+    const { mass, penrose: from } = settings, goal = goals.mass ?? mass;
+    begin();
+    const t0 = performance.now();
+    turning = which;
+    const step = (now: number): void => {
+      const t = Math.max(0, Math.min(1, (now - t0) / 1500));
+      try { put({ mass: t < 1 ? mass + (goal - mass) * t : goal, penrose: from + (which - from) * t }); } catch { stop(); return; }
+      refresh(t < 1);
+      if (t < 1) frame = requestAnimationFrame(step);
+      else stop();
+    };
+    frame = requestAnimationFrame(step);
+    say(VIEWS[which].says);
+  }
   const begin = (): void => { stop(); engine.begin_action(); };
   onDestroy(stop);
 
@@ -100,6 +127,14 @@
     </div>
   </div>
 {/if}
+{#if id === 'horizon' && mode === '2d'}
+  <div transition:slide={{ duration: 240 }} class="views" role="radiogroup" aria-label="View">
+    {#each VIEWS as { name }, which (name)}
+      <button role="radio" aria-checked={view === which} class:current={view === which} disabled={turning !== undefined} onclick={() => show(which)}>{name}</button>
+    {/each}
+  </div>
+{/if}
+<div style="display: contents" inert={turning !== undefined}>
 {#each own.sliders as slider (slider.key)}
   {#if slider.only}
     {@const all = slider.only}
@@ -110,4 +145,5 @@
     marks={slider.marks.map(({ at, text, name }) => ({ at, text, name, pick: () => { begin(); go(slider.key, at, 420); } }))} />
   {/if}
 {/each}
+</div>
 <p class="bend-note" transition:slide={{ duration: 240 }}><MathText text={own.says(settings)} /></p>

@@ -7,6 +7,7 @@
 
 pub mod affine;
 pub mod double_torus;
+pub mod horizon;
 mod laid;
 mod lorentz;
 pub mod moulton;
@@ -36,6 +37,7 @@ pub enum PlaneConfig {
     Padic(padic::Padic),
     Tropical(tropical::Tropical),
     Universe(universe::Universe),
+    Horizon(horizon::Horizon),
 }
 
 impl PlaneConfig {
@@ -48,6 +50,7 @@ impl PlaneConfig {
             GeometryFamily::Padic => Self::Padic(Default::default()),
             GeometryFamily::Tropical => Self::Tropical(Default::default()),
             GeometryFamily::Universe => Self::Universe(Default::default()),
+            GeometryFamily::Horizon => Self::Horizon(Default::default()),
             _ => return None,
         })
     }
@@ -68,6 +71,7 @@ impl PlaneConfig {
             Self::Padic(_) => GeometryFamily::Padic,
             Self::Tropical(_) => GeometryFamily::Tropical,
             Self::Universe(_) => GeometryFamily::Universe,
+            Self::Horizon(_) => GeometryFamily::Horizon,
         }
     }
 
@@ -79,6 +83,7 @@ impl PlaneConfig {
             Self::Padic(plane) => plane,
             Self::Tropical(plane) => plane,
             Self::Universe(plane) => plane,
+            Self::Horizon(plane) => plane,
         }
     }
 }
@@ -101,6 +106,10 @@ pub enum Built {
     EventHorizon,
     /// Light that one clock sends at equal times to another: the two, the time between and how many.
     Signals,
+    /// What falls freely into a black hole from rest far away, by one event of it.
+    Faller,
+    /// What stays at its distance from a black hole, by one event of it.
+    Hovering,
 }
 
 /// What an object can be used as.
@@ -116,7 +125,7 @@ impl Built {
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
-            Self::TropicalCurve | Self::Galaxy => Role::Curve,
+            Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering => Role::Curve,
             Self::PadicTriangle | Self::ParticleHorizon | Self::EventHorizon | Self::Signals => {
                 Role::Picture
             }

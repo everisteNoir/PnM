@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -357,6 +357,21 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'One direction of space only, and no angles, circles or areas. No point is earlier than $0.01$. Two events that are far apart may have no line that joins them. GeoGebra export is not offered.',
     code: 'crates/pnm-core: planes/universe.rs, and planes/lorentz.rs for every spacetime of this kind.',
+  },
+  {
+    id: 'horizon',
+    name: 'Event horizon',
+    model: '$ds^2 = -dT^2 + (dr + \\beta\\,dT)^2$ with $\\beta = \\sqrt{2M/r}$: a line through the middle of a black hole, and time going up',
+    tools: 'Points, falling bodies, hovering clocks, light cones, lines, segments, rays, midpoints and intersections. Signals with their redshift, distances and lengths.',
+    summary: 'The hole is in the middle, where $r = 0$, and space flows into it with the speed $\\beta$. Light goes through space with the speed 1, as always. So near the hole its cones lean inwards, and at $r = 2M$, the dashed line, light that is sent outwards only just stays where it is. Farther in everything goes to the middle, whatever it does. $T$ is the time on the clocks of those who fall from rest far away.',
+    ideas: [
+      { title: 'Falling in', body: 'One who falls notices nothing at the horizon. From there to the middle it takes $4M/3$ of his own time, and no rocket makes it longer than $\\pi M$.' },
+      { title: 'What others see', body: 'One who hovers outside sees the signals of one who falls come more and more slowly, and redder. The last ones, sent just before the horizon, take for ever, and those from inside never arrive. Between two who hover at $r_1$ and $r_2$ light is stretched too: $1 + z = \\sqrt{(1 - 2M/r_2)/(1 - 2M/r_1)}$.' },
+      { title: 'The diagram of Penrose', body: 'The other view shows all of space and time at once, with light at 45° everywhere. Outside is a square on its corner, and inside is the triangle above it. Its upper side is the middle of the hole: no longer a place but a moment, which comes for everyone in there.' },
+      { title: 'Without a mass', body: 'At $M = 0$ there is no hole, and this is exactly the plane of Minkowski.' },
+    ],
+    missing: 'One direction of space only, and no angles, circles or areas. The white hole and the other universe of the full solution are left out, for a star that falls together makes neither. No point is nearer to the middle than $0.01$, and nothing joins the two sides of the hole. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/horizon.rs, and planes/lorentz.rs for every spacetime of this kind.',
   },
   {
     id: 'origami',

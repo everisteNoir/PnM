@@ -64,6 +64,8 @@ pub enum GeometryFamily {
     Padic,
     /// Space and time in which all lengths grow with time (see `planes::universe`).
     Universe,
+    /// Space and time about a black hole (see `planes::horizon`).
+    Horizon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

@@ -16,6 +16,8 @@ export const ICONS: Record<string, string> = {
   galaxy: `<path d="M12 20V4" opacity=".5"/><path d="M12 8.500l1 2.500 2.500 1-2.500 1-1 2.500-1-2.500-2.500-1 2.500-1z" fill="currentColor" stroke-linejoin="round"/>`,
   particle_horizon: `<path d="M12 5 4.500 19M12 5l7.500 14"/><path d="M3 19h18" opacity=".55" stroke-dasharray="2 2"/>${dot(12, 5, 1.9)}`,
   event_horizon: `<path d="M12 19C9 15 8 9 7.500 4M12 19c3-4 4-10 4.500-15"/>${dot(12, 19, 1.9)}`,
+  faller: `<path d="M5 3v18" stroke-dasharray="2 2" opacity=".55"/><path d="M19 20C17.500 13 13 7.500 5 4"/>${dot(16.3, 13, 1.9)}`,
+  hovering: `<path d="M5 3v18" stroke-dasharray="2 2" opacity=".55"/><path d="M15 21V3"/><path d="M19.500 9.500h-2.500M19.500 14.500h-2.500" opacity=".7"/>${dot(15, 12, 1.9)}`,
   signals: `<path d="M5 3v18M19 3v18" opacity=".5"/><path d="M5 20l14-5M5 15l14-5M5 10l14-5"/>`,
   measure_ratio: `<path d="M3 15h18"/>${dot(4, 15, 1.7)}${dot(13, 15, 1.7)}${dot(20, 15, 1.7)}<path d="M4 9h9M13 9h7M4 7v4M13 7v4M20 7v4" opacity=".6"/>`,
   measure_compare: `<path d="M4 9 12 5M8 19l12-6"/><path d="M4 15l16-8" opacity=".5" stroke-dasharray="2 2.500"/>`,

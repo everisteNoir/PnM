@@ -25,6 +25,10 @@ All notable changes to PnM are documented here.
 - **Expanding universe.** A new folder, **Lorentz**, for geometries of space and time. Galaxies stand still and yet drift apart, for space grows under them,
   and you shape by hand how fast. Light cones, signals between two galaxies with their redshift, and both horizons: how far one sees, and what will never
   be seen. In 3D the universe is rolled up and as wide as it is at each time. See `docs/planes/universe.md`.
+- **Event horizon.** A black hole stands in the middle and space flows into it, so that light cones lean inwards and past the horizon nothing comes out. A
+  body falls in, a clock hovers outside, and the signals between them come ever more slowly until they stop. The slider **Mass** goes down to 0, which is
+  Minkowski's plane, and **Penrose** turns the picture into the diagram in which light goes at 45° everywhere. In 3D the cones stand round the hole. See
+  `docs/planes/horizon.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. See `docs/planes/limit_set.md`.
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool

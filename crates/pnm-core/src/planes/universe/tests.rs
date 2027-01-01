@@ -465,6 +465,36 @@ fn in_space_the_universe_goes_round_once_and_is_as_wide_as_it_is_large() {
     }
 }
 
+/// A clock that passes another one sends to the one side before and to the other after.
+#[test]
+fn signals_find_a_clock_that_is_passed() {
+    let mut c = universe("matter");
+    let (a, b) = (point(&mut c, -1.0, 1.0), point(&mut c, 1.0, 5.0));
+    let passes = c.add_line(a, b).unwrap();
+    let e = point(&mut c, 0.0, 1.0);
+    let galaxy = c.add_built(Built::Galaxy, vec![e], Vec::new()).unwrap();
+    let light = c
+        .add_built(Built::Signals, vec![passes, galaxy], vec![0.7, 9.0])
+        .unwrap();
+    let figure = Universe::named("matter").unwrap().solved(&c);
+    let paths = &figure.pictures[&light].paths;
+    assert_eq!(paths.len(), 9);
+    let way = |p: &Path| p.nodes[p.nodes.len() - 1].at.x - p.nodes[0].at.x;
+    assert!(way(&paths[0]) > 0.0 && way(&paths[8]) < 0.0);
+    for path in paths {
+        close(path.nodes[path.nodes.len() - 1].at.x, 0.0, 1e-7);
+    }
+}
+
+/// The 3D view makes its surface anew when this number changes.
+#[test]
+fn another_curve_has_another_surface() {
+    let of = |name| universe(name).ask_plane("flat", &[]);
+    assert_eq!(of("matter").len(), 1);
+    assert_eq!(of("matter"), of("matter"));
+    assert!(of("matter") != of("radiation") && of("matter") != of("faster"));
+}
+
 /// A time is written as `τ` and a length as `σ`, flat and in space, and the redshift as what it is.
 #[test]
 fn intervals_are_written_by_their_kind() {

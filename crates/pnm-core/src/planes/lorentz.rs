@@ -26,6 +26,8 @@ const MOST_LEAN: f64 = 50.0;
 /// Where a path turns round: how small the square of its way along `s` is beside that of what it keeps.
 const TURNING: f64 = 1.0e-4;
 const MOST_MEETINGS: usize = 64;
+/// How closely paths are drawn to see where they meet.
+const ROUGH: f64 = 0.05;
 /// How often a piece of a path is halved at most to be drawn smoothly.
 const HALVINGS: usize = 12;
 /// The most signals that a clock sends.
@@ -50,9 +52,19 @@ pub(super) trait World {
     /// The directions of light into the future: to the right and to the left.
     fn light(&self, e: Vec2) -> [Vec2; 2];
 
-    /// Two numbers that grow into the future: the first stays the same along light to the right, the second along light to the
-    /// left. They say nothing of events that no light joins.
-    fn crossed(&self, e: Vec2) -> Vec2;
+    /// A number that grows into the future and stays the same along light to the left.
+    fn arrival(&self, e: Vec2) -> f64;
+
+    /// Whether there is such a number only in the mirror image of this part of the world, in which `s` changes its sign and
+    /// everything else is the same.
+    fn mirrored(&self, _e: Vec2) -> bool {
+        false
+    }
+
+    /// Whether light that has come to an event has come to an end there.
+    fn swallows(&self, _e: Vec2) -> bool {
+        false
+    }
 
     /// Whether one can go from one event to the other at all.
     fn together(&self, _a: Vec2, _b: Vec2) -> bool {
@@ -68,6 +80,12 @@ pub(super) trait World {
     /// How far off a horizon of an event is at the moment of the event, and where.
     fn horizon(&self, _what: Built, _e: Vec2) -> Option<(f64, Vec2)> {
         None
+    }
+
+    /// Beside which of `count` signals what they measure is written, and after how much of its way. Usually it is the last one,
+    /// for where the first one starts are the clocks and their names.
+    fn beside(&self, count: usize) -> (usize, f64) {
+        (count.saturating_sub(1), 0.5)
     }
 
     fn product(&self, e: Vec2, u: Vec2, v: Vec2) -> f64 {
@@ -173,7 +191,9 @@ fn step<W: World + ?Sized>(world: &W, from: Node, h: f64, free: bool) -> (Node, 
         at: reached.0,
         way: reached.1,
     };
-    let turned = sum(&OFF, &bends).length() / from.way.length();
+    // A wrong direction is put right after the step. Where the world ends soon it does not lead far either.
+    let soon = world.stride(from.at).min(1.0);
+    let turned = sum(&OFF, &bends).length() / from.way.length() * soon;
     (node, sum(&OFF, &ways).length().max(turned))
 }
 
@@ -237,7 +257,7 @@ fn follow<W: World + ?Sized>(world: &W, from: Node, until: Until, free: bool) ->
                 next
             };
             if let Until::Light(light) = until {
-                if world.crossed(next.at).y >= light {
+                if world.arrival(next.at) >= light {
                     nodes.push(righted(world, caught(world, here, next, light), keeps));
                     return (nodes, true);
                 }
@@ -301,7 +321,7 @@ fn root(
 
 /// The place between two neighbouring nodes of a free path where it crosses the light to the left with a number.
 fn caught<W: World + ?Sized>(world: &W, from: Node, to: Node, light: f64) -> Node {
-    let off = |at: Vec2| world.crossed(at).y - light;
+    let off = |at: Vec2| world.arrival(at) - light;
     let at = |h: f64| step(world, from, h, true).0;
     let ends = ((0.0, off(from.at)), (to.s - from.s, off(to.at)));
     let least = f64::EPSILON * light.abs();
@@ -434,7 +454,8 @@ impl Path {
 
     /// How fast a clock on it goes: the time it shows while the parameter grows by 1. `None` where it is not the way of one.
     fn pace<W: World + ?Sized>(&self, world: &W) -> Option<f64> {
-        let node = self.nodes[0];
+        // At the event it is drawn through, for near the end of a world every clock is nearly as fast as light.
+        let node = self.at(world, 0.0);
         let square = -world.square(node.at, node.way);
         let size = node.way.length();
         (square > PARAMETER_TOLERANCE * size * size).then(|| square.sqrt())
@@ -451,7 +472,7 @@ fn away(p: Vec2, a: Vec2, b: Vec2) -> (f64, f64) {
 
 /// The free path from `a`, where its parameter is 0, to `b`, where it is 1.
 ///
-/// Along a free path both numbers of [`World::crossed`] only grow or only fall. So each that leaves `a` upwards to the right of
+/// Along a free path the number of [`World::arrival`] only grows or only falls. So each that leaves `a` upwards to the right of
 /// the light to the left crosses the one of `b`, and the more it leans to the left the later it does: there is one direction
 /// that crosses it at `b`, and it is found between two others.
 fn joined<W: World + ?Sized>(world: &W, a: Vec2, b: Vec2) -> Option<Vec<Node>> {
@@ -460,10 +481,20 @@ fn joined<W: World + ?Sized>(world: &W, a: Vec2, b: Vec2) -> Option<Vec<Node>> {
     if !(apart && world.holds(a) && world.holds(b) && world.together(a, b)) {
         return None;
     }
-    let (from, to) = (world.crossed(a), world.crossed(b));
-    let way = to - from;
-    let least = RELATIVE_TOLERANCE * (1.0 + from.length().max(to.length()));
-    if way.y < -least || (way.y <= least && way.x < 0.0) {
+    if world.mirrored(a) {
+        let flip = |e: Vec2| Vec2::new(e.x, -e.y);
+        let back = |n: Node| Node {
+            at: flip(n.at),
+            way: flip(n.way),
+            ..n
+        };
+        let nodes = joined(world, flip(a), flip(b))?;
+        return Some(nodes.into_iter().map(back).collect());
+    }
+    let (from, to) = (world.arrival(a), world.arrival(b));
+    let least = RELATIVE_TOLERANCE * (1.0 + from.abs().max(to.abs()));
+    let [right, left] = world.light(a);
+    if to < from - least || (to <= from + least && (b.y - a.y) * left.y < 0.0) {
         let mut nodes = joined(world, b, a)?;
         nodes.reverse();
         for node in &mut nodes {
@@ -471,57 +502,58 @@ fn joined<W: World + ?Sized>(world: &W, a: Vec2, b: Vec2) -> Option<Vec<Node>> {
         }
         return Some(nodes);
     }
-    let [right, left] = world.light(a);
     let size = |way: Vec2| way * (1.0 / way.length());
     let path = |way: Vec2| {
         let (s, at, way) = (0.0, a, size(way));
-        follow(world, Node { s, at, way }, Until::Light(to.y), true)
+        follow(world, Node { s, at, way }, Until::Light(to), true)
     };
-    let nodes = if way.y <= least {
+    // By how much it crosses too late; without an end where it leaves the world before.
+    let onwards = world.light(b)[1].y.signum();
+    let late = |(nodes, arrives): &(Vec<Node>, bool)| {
+        let end = nodes[nodes.len() - 1].at;
+        if *arrives {
+            (end.y - b.y) * onwards
+        } else if world.leaves_late(end) {
+            f64::INFINITY
+        } else {
+            f64::NEG_INFINITY
+        }
+    };
+    let close = EXACT * (1.0 + b.y.abs());
+    let nodes = if to <= from + least {
         // It is on the light to the left.
         let light = Path::from(world, a, size(left), 0.0, f64::INFINITY)?;
         let end = light.at(world, light.nearest(world, world.lay(b)));
         let before = light.nodes.into_iter().filter(|n| n.s < end.s);
         before.chain([end]).collect()
-    } else if way.x.abs() <= least {
-        path(right).0
     } else {
-        // How much of the light to the left is in a direction, as a logarithm.
-        let direction = |lean: f64| right + left * lean.exp().copysign(way.x);
-        // By how much it crosses too late; without an end where it leaves the world before.
-        let late = |lean: f64| {
-            let (nodes, arrives) = path(direction(lean));
-            let end = nodes[nodes.len() - 1].at;
-            let off = if arrives {
-                world.crossed(end).x - to.x
-            } else if world.leaves_late(end) {
-                f64::INFINITY
-            } else {
-                f64::NEG_INFINITY
-            };
-            off * way.x.signum()
-        };
-        // It is looked for from where it would be if light ran evenly.
-        let small = PARAMETER_TOLERANCE.sqrt();
-        let pace = |way: Vec2| (world.crossed(a + size(way) * small) - from) * way.length();
-        let start = (way.x.abs() / way.y * pace(right).y / pace(left).x).ln();
-        let start = if start.is_finite() { start } else { 0.0 };
-        let mut lo = (start, late(start));
-        let (mut hi, mut reach) = (lo, 0.5);
-        while lo.1 > 0.0 || hi.1 < 0.0 {
-            if reach > MOST_LEAN {
-                return None;
+        let light = path(right);
+        let off = late(&light);
+        if off.abs() <= close {
+            light.0
+        } else {
+            // Later than the light to the right is the future of `a`, earlier is beside it.
+            let side = -off.signum();
+            // How much of the light to the left is in a direction, as a logarithm.
+            let direction = |lean: f64| right + left * lean.exp().copysign(side);
+            let late = |lean: f64| late(&path(direction(lean))) * side;
+            let mut lo = (0.0, late(0.0));
+            let (mut hi, mut reach) = (lo, 0.5);
+            while lo.1 > 0.0 || hi.1 < 0.0 {
+                if reach > MOST_LEAN {
+                    return None;
+                }
+                if lo.1 > 0.0 {
+                    hi = lo;
+                    lo = (lo.0 - reach, late(lo.0 - reach));
+                } else {
+                    lo = hi;
+                    hi = (hi.0 + reach, late(hi.0 + reach));
+                }
+                reach *= 2.0;
             }
-            if lo.1 > 0.0 {
-                hi = lo;
-                lo = (lo.0 - reach, late(lo.0 - reach));
-            } else {
-                lo = hi;
-                hi = (hi.0 + reach, late(hi.0 + reach));
-            }
-            reach *= 2.0;
+            path(direction(root(lo, hi, close, late))).0
         }
-        path(direction(root(lo, hi, least, late))).0
     };
     let end = *nodes.last()?;
     let even = |n: Node| Node {
@@ -545,8 +577,17 @@ pub(super) fn interval<W: World + ?Sized>(world: &W, a: Vec2, b: Vec2) -> Option
 
 /// Where two paths meet, outwards along the first from where it starts.
 pub(super) fn meetings<W: World + ?Sized>(world: &W, first: &Path, second: &Path) -> Vec<Node> {
-    let drawn = |path: &Path| path.drawn(world, 0.05);
-    let (ones, others) = (drawn(first), drawn(second));
+    crossings(world, first, second, &second.drawn(world, ROUGH))
+}
+
+/// The same, when the second path is drawn already.
+fn crossings<W: World + ?Sized>(
+    world: &W,
+    first: &Path,
+    second: &Path,
+    others: &[(f64, Vec2)],
+) -> Vec<Node> {
+    let ones = first.drawn(world, ROUGH);
     let within = |path: &Path, s: f64| {
         let (lo, hi) = path.range();
         let slack = PARAMETER_TOLERANCE * (1.0 + s.abs());
@@ -601,7 +642,8 @@ pub(super) struct Picture {
     pub stretch: Option<f64>,
 }
 
-/// The light of `count` signals that one clock sends every `every` of its own time, as far as another clock that it reaches.
+/// The light of `count` signals that one clock sends every `every` of its own time, as far as another clock that it reaches, or
+/// to where it is swallowed after the ones before it did.
 fn signals<W: World + ?Sized>(
     world: &W,
     from: &Path,
@@ -610,24 +652,33 @@ fn signals<W: World + ?Sized>(
     count: usize,
 ) -> Option<Picture> {
     let (pace, other) = (from.pace(world)?, to.pace(world)?);
-    let start = from.range().0.max(0.0);
+    let (start, drawn) = (from.range().0.max(0.0), to.drawn(world, ROUGH));
     let mut out = Picture {
         paths: Vec::new(),
         stretch: None,
     };
+    let mut reached = None;
     for i in 0..count {
         let s = start + i as f64 * every / pace;
         if s > from.range().1 {
             break;
         }
         let sent = from.at(world, s);
-        for (side, way) in world.light(sent.at).into_iter().enumerate() {
+        // The side from which the last one arrived comes first, and mostly it is this one again.
+        let first = reached.unwrap_or(0);
+        for side in [first, 1 - first] {
+            let way = world.light(sent.at)[side];
             let light = Path::from(world, sent.at, way, 0.0, f64::INFINITY);
             let Some(light) = light else { continue };
-            let met = meetings(world, &light, to);
+            let met = crossings(world, &light, to, &drawn);
             let Some(end) = met.iter().find(|n| n.s > PARAMETER_TOLERANCE) else {
+                let end = light.nodes[light.nodes.len() - 1].at;
+                if reached == Some(side) && world.swallows(end) {
+                    out.paths.push(light);
+                }
                 continue;
             };
+            reached = Some(side);
             if i == 0 {
                 let seen = to.at(world, to.nearest(world, world.lay(end.at)));
                 // How fast light that has the same of what is kept ticks for a clock.
@@ -638,8 +689,12 @@ fn signals<W: World + ?Sized>(
                 let stretch = ticks(sent.at, sent.way, pace) / ticks(end.at, seen.way, other);
                 out.stretch = Some(stretch).filter(|z| z.is_finite());
             }
-            out.paths
-                .extend(Path::from(world, sent.at, way, 0.0, end.s));
+            let last = light.at(world, end.s);
+            let mut light = light;
+            light.nodes.retain(|n| n.s < last.s);
+            light.nodes.push(last);
+            out.paths.push(light);
+            break;
         }
     }
     (!out.paths.is_empty()).then_some(out)
@@ -829,10 +884,10 @@ impl<W: World> Figure<W> {
             let first = c.get(targets[0]).map(|o| &o.kind);
             let measured = match (quantity, first) {
                 (Quantity::Redshift, _) => self.pictures.get(&targets[0]).and_then(|picture| {
-                    // Beside the last of them: where the first one starts are the clocks and their names.
-                    let light = picture.paths.last()?;
-                    let half = light.at(world, light.range().1 / 2.0).at;
-                    Some((picture.stretch?, world.lay(half)))
+                    let (which, part) = world.beside(picture.paths.len());
+                    let light = picture.paths.get(which)?;
+                    let place = light.at(world, light.range().1 * part).at;
+                    Some((picture.stretch?, world.lay(place)))
                 }),
                 (Quantity::Radius, Some(ObjectKind::Built { what, of, .. })) => {
                     let e = of.first().and_then(at);
