@@ -24,6 +24,8 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 const SCALE: f64 = 3.0;
 /// The most pieces one arc is drawn with.
 const MOST_STEPS: f64 = 512.0;
+/// The most rings of the grid.
+const MOST_RINGS: f64 = 200.0;
 /// How many places of a dimension line are worked out.
 const DIMENSION_STEPS: usize = 64;
 
@@ -359,6 +361,40 @@ impl Figure {
     }
 }
 
+/// The grid: the ways from the middle to the corners and to the middles of the sides, and rings about the middle that are
+/// `step` apart there. Each run has before it whether it fades where there are too many.
+fn grid(octagon: &Octagon, step: f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut add = |fades: f64, run: &mut dyn Iterator<Item = Vec2>| {
+        out.extend([f64::NAN, fades]);
+        out.extend(run.flat_map(|p| [p.x * SCALE, p.y * SCALE]));
+    };
+    for k in 0..8 {
+        let way = k as f64 * FRAC_PI_4 / 2.0;
+        let end = heading(way) * octagon.edge(way);
+        add(0.0, &mut [end * -1.0, end].into_iter());
+    }
+    let plane = octagon.plane;
+    let most = plane.distance(Vec2::ZERO, octagon.corners[0]);
+    let count = (most * SCALE / step).floor().min(MOST_RINGS) as usize;
+    for i in 1..=count {
+        let radius = i as f64 * step / SCALE;
+        let out = 2.0 * plane.tn(radius / 2.0);
+        // Where a ring leaves over the sides, only its parts towards the corners are in the octagon.
+        let near = 2.0 * plane.atn(octagon.edge(0.0) / 2.0);
+        let cut = (plane.tn(near) / plane.tn(radius)).min(1.0).acos();
+        for k in 0..8 {
+            let from = k as f64 * FRAC_PI_4 + cut;
+            let sweep = FRAC_PI_4 - 2.0 * cut;
+            if sweep > 0.0 {
+                let at = |j: u32| heading(from + sweep * f64::from(j) / 16.0) * out;
+                add(1.0, &mut (0..=16).map(at));
+            }
+        }
+    }
+    out
+}
+
 impl DoubleTorus {
     fn figure(self, c: &Construction) -> std::rc::Rc<Figure> {
         KEPT.with(|kept| {
@@ -681,6 +717,7 @@ impl Plane for DoubleTorus {
                 let sides: Option<Vec<_>> = (0..8).map(|k| figure.side(k)).collect();
                 packed(&sides.unwrap_or_default())
             }
+            ("grid", [_, _, _, _, step]) if *step > 0.0 => grid(&Octagon::new(self.flat), *step),
             ("copies", [x, y]) => place(*x, *y).map_or_else(Vec::new, |p| {
                 let fans = Octagon::new(self.flat).star(p).fans;
                 fans.iter()

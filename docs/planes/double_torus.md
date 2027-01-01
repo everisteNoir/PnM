@@ -47,6 +47,7 @@ Conics, parallels and constraints are not here.
 | `ask` | Numbers | Answer |
 | --- | --- | --- |
 | `sides` | none | The eight sides as runs. Side `k` and side `k + 4` are glued and run the same way. |
+| `grid` | `x0, y0, x1, y1, step` | The ways from the middle to the corners and the sides, and rings about the middle `step` apart. Each run is begun by NaN and then 1 for a ring, which fades where there are too many, or 0. The four places of the view are not needed. |
 | `copies` | `x, y` | Every place that is the same point: one inside, two on a side, eight at the corner. |
 | `preview` | `kind, ax, ay, bx, by` | The curve from `a` to `b` before it is built; `kind` is 0 segment, 1 line, 2 ray, 3 circle about `a` through `b`. |
 
@@ -57,3 +58,8 @@ right side and comes back over the left one.
 
 **The sharp corner.** `flat` 1, points A (4.5, 1.8) and B (−4.5, −1.8), segment AB: it goes through the corner. At
 `flat` 0 the same figure has a straight way there.
+
+## Not done yet
+
+- The 3D view: the surface with two holes, rising from the flat octagon.
+- The tests are written and compile, but have not been run.

@@ -435,6 +435,15 @@ fn it_is_entered_from_the_flat_plane_and_left_again() {
         .ask_plane("preview", &[0.0, 3.5, 0.0, -3.5, 0.0])
         .iter()
         .any(|v| v.is_nan()));
+    // Eight ways through the middle; the rings are broken by the sides once they are as far out as these.
+    let grid = glued.ask_plane("grid", &[-9.0, -9.0, 9.0, 9.0, 1.0]);
+    let begun = |fades: f64| {
+        grid.chunks(2)
+            .filter(|p| p[0].is_nan() && p[1] == fades)
+            .count()
+    };
+    assert_eq!(begun(0.0), 8);
+    assert_eq!(begun(1.0), 7 * 8);
     let sides = glued.ask_plane("sides", &[]);
     assert_eq!(sides.chunks(2).filter(|p| p[0].is_nan()).count(), 7);
 }
