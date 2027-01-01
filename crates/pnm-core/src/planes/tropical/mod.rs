@@ -490,7 +490,8 @@ impl Plane for Tropical {
         Some(out)
     }
 
-    /// * `line`, `segment` `[x0, y0, x1, y1]`: what goes through two places that are not in the figure yet, as runs.
+    /// * `preview` `[kind, x0, y0, x1, y1]`: the segment (0) or line (1) through two places that are not in the figure yet, as
+    ///   runs.
     /// * `edges` `[id]`: for each edge of a line or curve the exponents of its two terms, which are the ends of the edge of the
     ///   subdivision that belongs to it, its weight, its lattice length (infinite for a ray) and its two ends as they are
     ///   drawn: `i0, j0, i1, j1, weight, length, x0, y0, x1, y1`.
@@ -505,14 +506,16 @@ impl Plane for Tropical {
             figure.shapes.get(&id)
         };
         match (what, with) {
-            ("line", [x0, y0, x1, y1]) => {
+            ("preview", [kind, x0, y0, x1, y1]) => {
                 let (a, b) = (Vec2::new(*x0, *y0), Vec2::new(*x1, *y1));
-                let line = Poly::line(corner(a, b));
-                flat(line.edges().iter().map(|e| ends(e).to_vec()).collect())
-            }
-            ("segment", [x0, y0, x1, y1]) => {
-                let path = Path::between(Vec2::new(*x0, *y0), Vec2::new(*x1, *y1));
-                flat(path.iter().map(Path::corners).collect())
+                flat(match *kind as i64 {
+                    0 => Path::between(a, b).iter().map(Path::corners).collect(),
+                    1 => {
+                        let line = Poly::line(corner(a, b));
+                        line.edges().iter().map(|e| ends(e).to_vec()).collect()
+                    }
+                    _ => Vec::new(),
+                })
             }
             ("edges", _) => shape(0).map_or_else(Vec::new, |s| {
                 let edges = s.poly().edges().into_iter();

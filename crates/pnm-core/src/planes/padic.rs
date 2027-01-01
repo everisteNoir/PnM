@@ -797,14 +797,14 @@ impl Plane for Padic {
         }
     }
 
-    /// * `grid` `[pixels per unit, x0, y0, x1, y1]`: the squares of the plane in a window, `x, y, half, level` each, of every
-    ///   level that is large enough to be seen.
+    /// * `grid` `[x0, y0, x1, y1, step]`: the outlines of the squares of the plane in a window, of every level whose squares are
+    ///   no smaller than a quarter of the step, each begun by NaN and then 1 on the deepest of them, which fade in, else 0.
     /// * `squares` `[id, pixels per unit, x0, y0, x1, y1]`: the same of a line, its smallest ones, of a circle, or of a
-    ///   triangle, first the one that has all of it.
+    ///   triangle, first the one that has all of it: `x, y, half, level` each.
     /// * `place` `[x, y, pixels per unit]`: the point that a place of the picture means at this scale: the digits that can be
     ///   seen, and then 0.
-    /// * `line`, `circle` `[x0, y0, x1, y1, pixels per unit]`: what goes through two places that are not in the figure yet, as
-    ///   the outlines of its squares.
+    /// * `preview` `[kind, x0, y0, x1, y1]`: the line (1) through two places that are not in the figure yet, or the circle (3)
+    ///   about the first through the second, as the outlines of its squares.
     /// * `number` `[id]`: how many digits of a point are known, and then `x, y` for each, the last one first, from 0 to
     ///   `p - 1`.
     /// * `sides` `[id]`: the levels where the corners of a triangle part, `k` for a side of `p^-k`: of the first and second,
@@ -814,10 +814,16 @@ impl Plane for Padic {
         let id = with.first().map(|id| ObjectId(*id as u32));
         let curve = || id.and_then(|id| figure.curves.get(&id)).copied();
         match (what, with) {
-            ("grid", [scale, x0, y0, x1, y1]) => {
-                let level = self.finest(*scale, GRID_PX);
+            ("grid", [x0, y0, x1, y1, step]) => {
+                let level = self.finest(1.0, step / 4.0);
                 let grid = self.grid(level, Window::between(*x0, *y0, *x1, *y1));
-                grid.iter().flatten().flat_map(|s| row(*self, *s)).collect()
+                let fading = |s: &Place| f64::from(u8::from(s.known == level));
+                let run = |s: &Place| {
+                    let corners = self.outline(*s).into_iter();
+                    let corners = corners.flat_map(|p| [p.x, p.y]);
+                    [f64::NAN, fading(s)].into_iter().chain(corners)
+                };
+                grid.iter().flatten().flat_map(run).collect()
             }
             ("squares", [_, scale, x0, y0, x1, y1]) => curve().map_or_else(Vec::new, |curve| {
                 let squares = self.shown(curve, *scale, Window::between(*x0, *y0, *x1, *y1));
@@ -828,18 +834,18 @@ impl Plane for Padic {
                 let at = self.middle(self.nearest(Vec2::new(*x, *y), count));
                 vec![at.x, at.y]
             }
-            ("line" | "circle", [x0, y0, x1, y1, scale]) => {
+            ("preview", [kind, x0, y0, x1, y1]) => {
                 let [a, b] = [(x0, y0), (x1, y1)]
                     .map(|(x, y)| self.nearest(Vec2::new(*x, *y), self.digits()));
-                let curve = if what == "line" {
-                    self.line(a, b).map(Curve::Line)
-                } else {
-                    let level = self.common(a, b);
-                    level.map(|level| Curve::Ball(self.square(a, level)))
+                let squares = match *kind as i64 {
+                    1 => self.line(a, b).and_then(|line| {
+                        let level = self.finest_of(f64::INFINITY, LINE_PX, self.p, MOST_SQUARES);
+                        self.squares(line, level, Window::ALL).pop()
+                    }),
+                    3 => self.common(a, b).map(|level| vec![self.square(a, level)]),
+                    _ => None,
                 };
-                curve.map_or_else(Vec::new, |curve| {
-                    self.runs(&self.shown(curve, *scale, Window::ALL))
-                })
+                squares.map_or_else(Vec::new, |squares| self.runs(&squares))
             }
             ("number", _) => {
                 let point = id.and_then(|id| figure.points.get(&id));
@@ -1216,14 +1222,18 @@ mod tests {
         assert_eq!(curves[&line].len(), 81 * 10 + 80 * 2);
         assert_eq!(curves[&circle].len(), 10);
         assert_eq!(curves[&triangle].len(), 22);
-        let window = [50.0, -5.0, -5.0, 5.0, 5.0];
-        let grid = c.ask_plane("grid", &window);
-        assert_eq!(grid.len(), 4 * (1 + 9 + 81 + 729));
+        // A quarter of 0.8 is between the sides 0.2275 and 0.0645 of the third level and the fourth.
+        let grid = c.ask_plane("grid", &[-5.0, -5.0, 5.0, 5.0, 0.8]);
+        assert_eq!(grid.len(), 12 * (1 + 9 + 81 + 729));
+        assert!(grid.chunks(12).all(|s| s[0].is_nan()));
+        let fading = grid.chunks(12).filter(|s| s[1] == 1.0).count();
+        assert_eq!(fading, 729);
         // Close to the middle there are less of them, and deeper ones.
-        let close = c.ask_plane("grid", &[5000.0, -0.05, -0.05, 0.05, 0.05]);
+        let close = c.ask_plane("grid", &[-0.05, -0.05, 0.05, 0.05, 0.008]);
         assert!(close.len() < grid.len());
-        let deepest = close.chunks(4).map(|s| s[3]).fold(0.0, f64::max);
-        assert_eq!(deepest, 6.0);
+        let sides = close.chunks(12).map(|s| s[4] - s[2]);
+        let least = sides.fold(f64::INFINITY, f64::min);
+        assert!((least - 2.0 * Padic { p: 3 }.half(6)).abs() < 1e-12);
         let id = f64::from(line.0);
         let squares = c.ask_plane("squares", &[id, 50.0, -5.0, -5.0, 5.0, 5.0]);
         assert_eq!(squares.len(), 4 * 81);
@@ -1234,9 +1244,13 @@ mod tests {
         let at = c.ask_plane("place", &[0.1, -0.1, 50.0]);
         assert_eq!(at, [0.0, 0.0]);
         let [p, q] = [a, d].map(|id| c.positions()[&id]);
-        let preview = c.ask_plane("line", &[p.x, p.y, q.x, q.y, 50.0]);
-        assert_eq!(preview.len(), curves[&line].len());
-        assert!(c.ask_plane("line", &[p.x, p.y, p.x, p.y, 50.0]).is_empty());
+        // Of a line before it is made there are as many squares as the bound allows: 3^6 of 800.
+        let preview = c.ask_plane("preview", &[1.0, p.x, p.y, q.x, q.y]);
+        assert_eq!(preview.len(), 729 * 10 + 728 * 2);
+        let preview = c.ask_plane("preview", &[3.0, p.x, p.y, q.x, q.y]);
+        assert_eq!(preview.len(), 10);
+        let none = c.ask_plane("preview", &[1.0, p.x, p.y, p.x, p.y]);
+        assert!(none.is_empty());
     }
 
     #[test]
