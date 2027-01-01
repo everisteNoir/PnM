@@ -249,6 +249,18 @@ fn the_shortest_drive_to_a_place_is_known() {
     }
 }
 
+/// To the side a short drive with reverse gets a quarter of the square of its length.
+#[test]
+fn to_the_side_it_is_slow() {
+    for length in [0.1, 0.2] {
+        let least = reach::least(Vec2::new(0.0, length * length / 4.0), true);
+        assert!(
+            (least - length).abs() < 0.01 * length,
+            "{least} is not {length}"
+        );
+    }
+}
+
 /// What is inside of an odd number of rings can be reached, and nothing else.
 #[test]
 fn the_rings_hold_what_is_in_reach() {
@@ -256,7 +268,11 @@ fn the_rings_hold_what_is_in_reach() {
     for reverse in [false, true] {
         for length in [0.3, 1.0, 2.5, 3.5, 4.4, 5.0, 5.8, 6.2, 6.4, 7.0, 9.0] {
             let rings = reach::rings(length, reverse);
-            assert!(!rings.is_empty());
+            let sizes: Vec<usize> = rings.iter().map(Vec::len).collect();
+            assert!(
+                (1..4).contains(&sizes.len()) && sizes.iter().all(|n| *n > 8),
+                "{length}: {sizes:?}"
+            );
             for ring in &rings {
                 assert!(ring[0].distance(ring[ring.len() - 1]) < 1e-9);
                 let longest = ring

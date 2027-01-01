@@ -970,6 +970,7 @@ export function drawConstruction(
   // Layers: higher ones are drawn later (in front); the sort is stable, so equal layers keep their order.
   if (construction.objects.some((o) => o.layer)) construction = { ...construction, objects: [...construction.objects].sort((p, q) => (p.layer ?? 0) - (q.layer ?? 0)) };
   // On the way back from the 3D view the canvas is shown smaller than it is: its own size counts, not the one it is shown in.
+  if (parked.of !== construction) parked = { of: construction, points: new Set(construction.geometry?.family === 'car' ? construction.objects.flatMap(({ kind }) => (kind.type === 'built' && kind.data.what === 'car' ? kind.data.of : [])) : []) };
   const rect = canvas.getBoundingClientRect(), shrunk = Math.abs(rect.width - canvas.clientWidth) > 1;
   const width = shrunk ? canvas.clientWidth : rect.width, height = shrunk ? canvas.clientHeight : rect.height;
   if (width < 1 || height < 1) return;
@@ -3126,8 +3127,10 @@ export function namesMoving(now: number): boolean {
   return nameMoves.size + angleMoves.size > 0;
 }
 
-/** Where a name stands from its point, and the size of its letters. */
-const nameSpot = () => (isManim() ? { out: 12, px: 18 } : { out: 10, px: 11 });
+/** The points that cars stand on. */
+let parked: { of: Construction | null; points: ReadonlySet<number> } = { of: null, points: new Set() };
+/** Where a name stands from its point, and the size of its letters: clear of a car that stands there. */
+const nameSpot = (id = 0) => { const more = parked.points.has(id) ? 7 : 0; return isManim() ? { out: 12 + more, px: 18 } : { out: 10 + more, px: 11 }; };
 
 /** Where the names of curves stand on the figure. */
 let curveNames: ReadonlyMap<number, CurveName> = new Map();
@@ -3177,9 +3180,8 @@ function drawCurveName(context: CanvasRenderingContext2D, object: GeometryObject
 
 /** The object whose name is under the screen point `(x, y)`, of those that `among` allows. */
 export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView, among: (object: GeometryObject) => boolean = () => true): number | null {
-  const { out, px } = nameSpot();
   for (let i = construction.objects.length - 1; i >= 0; i--) {
-    const object = construction.objects[i];
+    const object = construction.objects[i], { out, px } = nameSpot(object.id);
     const written = curveNames.get(object.id);
     if (object.label && object.style?.name_shown && written && !object.hidden && among(object)) {
       const at = screenPoint(written, width, height, view);
@@ -3210,7 +3212,7 @@ function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: Geom
   if (shown <= .003) return;
   // The name comes with the growing dot, and goes when paper is over it: another point may have come to the same place.
   context.globalAlpha = dot.alpha * grow * shown * Math.max(0, ((covers.get(object.id) ?? 1) - .2) / .8);
-  const { out, px } = nameSpot(), x = dot.x + out + right, y = dot.y - out + down;
+  const { out, px } = nameSpot(object.id), x = dot.x + out + right, y = dot.y - out + down;
   if (isManim()) drawTexName(context, name, x, y, px);
   else context.fillText(name, x, y);
 }

@@ -251,7 +251,7 @@
   // of its own at the end of the rail.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'intersection', 'conic_pole', 'centroid', 'circumcentre', 'incentre', 'orthocentre', 'antipode', 'pole', 'infinity_point', 'infinity', 'harmonic', 'lands'] },
+    { id: 'points', label: 'Points', tools: ['point', 'car', 'midpoint', 'center', 'foot', 'intersection', 'conic_pole', 'centroid', 'circumcentre', 'incentre', 'orthocentre', 'antipode', 'pole', 'infinity_point', 'infinity', 'harmonic', 'lands'] },
     { id: 'fold', label: 'Fold', tools: ['fold', 'fold_2', 'fold_3', 'fold_4', 'fold_5', 'fold_6', 'fold_7'] },
     { id: 'pattern', label: 'Crease pattern', tools: ['mark', 'vertex_check', 'repeat', 'cut'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'drive', 'galaxy', 'faller', 'hovering', 'light_cone'] },

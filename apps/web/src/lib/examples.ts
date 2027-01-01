@@ -584,6 +584,29 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'parking',
+    title: 'You cannot park sideways',
+    blurb: 'A car goes forwards and turns, but never sideways. So from A to B, right beside it, it has to drive a whole loop. The shaded region is where A can be after a drive of 3: the two bays beside it are out of reach. Give the cars a reverse gear below, pull the front of a car to turn it, or make the turning circle smaller.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('car');
+      const built = (what: string, of: number[], numbers: number[] = []) => engine.add_built(JSON.stringify([{ type: 'built', data: { what, of, numbers } }]))[0];
+      const cars = [[-1, -0.5, 0], [-1, 0.9, 0], [3, 2, 2.2]].map(([x, y, heading], i) => { const at = engine.add_point(x, y); engine.set_label(at, 'ABC'[i]); return built('car', [at], [heading]); });
+      const region = built('in_reach', [cars[0]], [3]), beside = built('drive', [cars[0], cars[1]]), far = built('drive', [cars[0], cars[2]]);
+      engine.add_measure('length', [beside]);
+      engine.add_measure('length', [far]);
+      engine.set_style([region], JSON.stringify({ color: '#8ad6b4' }));
+      engine.set_style([beside], JSON.stringify({ color: '#f2b25e' }));
+      engine.set_style([far], JSON.stringify({ color: '#7aa2ff' }));
+      steps(engine, [
+        { action: 'draw', targets: cars, duration_ms: 1600, caption: 'Three cars: B stands right beside A' },
+        { action: 'draw', targets: [region], duration_ms: 2200, caption: 'Where A can be after a drive of 3' },
+        { action: 'draw', targets: [far], duration_ms: 2200, caption: 'To C it is an arc, straight on, and an arc' },
+        { action: 'draw', targets: [beside], duration_ms: 3000, caption: 'To B it is a whole loop' },
+      ]);
+    },
+  },
+  {
     id: 'padic_triangle',
     title: 'Every triangle has two equal sides',
     blurb: 'Two numbers are close here when their last digits agree, so a distance is the size of the smallest square that has both points. The two longest sides of a triangle always come out equal. Drag a corner, or choose another prime.',

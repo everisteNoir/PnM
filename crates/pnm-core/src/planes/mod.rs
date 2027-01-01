@@ -250,6 +250,17 @@ pub(crate) trait Plane {
         None
     }
 
+    /// The same while something is held that is at `held`: where places have heights of their own it stays at its height.
+    fn under_held(
+        &self,
+        c: &Construction,
+        origin: Vec3,
+        direction: Vec3,
+        _held: Vec2,
+    ) -> Option<Vec2> {
+        self.under(c, origin, direction)
+    }
+
     /// Whether lengths come in kinds here, written as a proper distance `σ` or a proper time `τ`.
     fn is_spacetime(&self) -> bool {
         false
@@ -439,6 +450,11 @@ impl Construction {
     /// The place of such a geometry under a ray in its 3D view.
     pub fn plane_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
         self.own_plane()?.under(self, origin, direction)
+    }
+
+    /// The same while something is held that is at `held`.
+    pub fn plane_under_held(&self, origin: Vec3, direction: Vec3, held: Vec2) -> Option<Vec2> {
+        self.own_plane()?.under_held(self, origin, direction, held)
     }
 
     /// What the app asks of this geometry alone; nothing in the others.

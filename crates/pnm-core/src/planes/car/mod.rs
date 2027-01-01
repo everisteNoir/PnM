@@ -8,6 +8,7 @@
 //! In space the heading is the height, and there every way has a slope that its place sets: this is the geometry of contact.
 
 mod reach;
+mod space;
 mod ways;
 
 use super::shared::{angle, heading, left, packed, Kept};
@@ -15,8 +16,10 @@ use super::{Built, Drawn, Plane};
 use crate::elliptic::RING;
 use crate::export::{Scene, ScenePath};
 use crate::measure::{Measurement, Quantity};
+use crate::space::{Item, Vec3};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::rc::Rc;
@@ -61,8 +64,28 @@ struct Figure {
     headings: HashMap<ObjectId, f64>,
 }
 
+/// How many regions are kept.
+const REGIONS_KEPT: usize = 16;
+
+type Rings = Rc<Vec<Vec<Vec2>>>;
+
+fn rings_of(length: f64, reverse: bool) -> Rings {
+    REGIONS.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some((_, _, rings)) = kept.iter().find(|k| k.0 == length && k.1 == reverse) {
+            return rings.clone();
+        }
+        let rings = Rc::new(reach::rings(length, reverse));
+        kept.truncate(REGIONS_KEPT - 1);
+        kept.insert(0, (length, reverse, rings.clone()));
+        rings
+    })
+}
+
 thread_local! {
     static KEPT: Kept<Car, Figure> = const { Kept::new() };
+    /// The regions that were made last, by their length in turning circles and the gears: they stay the same while cars move.
+    static REGIONS: RefCell<Vec<(f64, bool, Rings)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A figure of the car in its own frame, in pixels: the body, the windscreen and the wheels.
@@ -172,9 +195,9 @@ impl Car {
         }
         let side = left(ahead);
         let place = |p: Vec2| car.at + (ahead * p.x + side * p.y) * self.circle;
-        let rings = reach::rings(length / self.circle, self.reverse).into_iter();
-        let rings = rings.map(|ring| ring.into_iter().map(place).collect());
-        (rings.collect(), front)
+        let rings = rings_of(length / self.circle, self.reverse);
+        let placed = |ring: &Vec<Vec2>| ring.iter().copied().map(place).collect();
+        (rings.iter().map(placed).collect(), front)
     }
 
     /// The length of the shortest drive that brings a car to a place, however it then stands.
@@ -343,6 +366,28 @@ impl Plane for Car {
             scene.paths.insert(0, path);
         }
         Some(scene)
+    }
+
+    fn items(&self, c: &Construction, rise: f64) -> Vec<Item> {
+        space::items(self, c, rise)
+    }
+
+    fn under(&self, c: &Construction, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        space::under(self, c, (origin, direction), None)
+    }
+
+    fn under_held(
+        &self,
+        c: &Construction,
+        origin: Vec3,
+        direction: Vec3,
+        held: Vec2,
+    ) -> Option<Vec2> {
+        space::under(self, c, (origin, direction), Some(held))
+    }
+
+    fn lies(&self, _c: &Construction) -> Option<(f64, u8, Vec2)> {
+        Some((space::UNIT, 0, Vec2::ZERO))
     }
 
     /// A car is turned about its rear axle, and the border of what is in reach goes to where it is pulled.

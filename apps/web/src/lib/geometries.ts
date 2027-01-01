@@ -130,7 +130,7 @@ export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'p
 export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'car';
 export interface Entry { id: EntryId; name: string; says: string; icon: string }
 /** They stand in folders, each for the larger geometry that they are cases of: the measure changes from place to place
- * (Riemann) or from one direction to another too (Finsler), it is one of space and time (Lorentz), there is none, or the coordinates are numbers of another kind. In the
+ * (Riemann) or from one direction to another too (Finsler), it is one of space and time (Lorentz), only some directions are open (Sub-Riemannian), there is none, or the coordinates are numbers of another kind. In the
  * last folder it is the plane of Euclid, but something else draws the lines. In each part the ones nearest to Euclid come first. */
 export const FOLDERS: { id: string; name: string; says: string; parts: { name: string; rows: Entry[] }[] }[] = [
   { id: 'riemann', name: 'Riemann', says: 'a ruler for each place', parts: [
@@ -164,6 +164,11 @@ export const FOLDERS: { id: string; name: string; says: string; parts: { name: s
     { name: 'Spacetimes', rows: [
       { id: 'universe', name: 'Expanding universe', says: 'Galaxies at rest drift apart', icon: geometryOf('universe').icon },
       { id: 'horizon', name: 'Event horizon', says: 'Light cones tip over as you fall in', icon: geometryOf('horizon').icon },
+    ] },
+  ] },
+  { id: 'subriemann', name: 'Sub-Riemannian', says: 'only some ways to go', parts: [
+    { name: 'With a direction', rows: [
+      { id: 'car', name: 'Car', says: 'You cannot park sideways', icon: geometryOf('car').icon },
     ] },
   ] },
   { id: 'unmeasured', name: 'Without lengths', says: 'what meets what', parts: [
@@ -362,9 +367,9 @@ export const TRAITS: Record<GeometryId, Traits> = {
     framed: () => 'The whole figure', inSpace: '',
   },
   car: {
-    curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    curved: () => true, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
     welcome: 'The plane of a car — every place has a direction too, and a car turns no more sharply than on its turning circle: so the shortest way to the place beside it is a long one',
-    framed: () => 'The whole figure', inSpace: 'The direction is the height · a turn climbs or falls, and straight on is level · the top is the floor again · drag to orbit',
+    framed: () => 'The whole figure', inSpace: 'The direction is the height · a turn climbs or falls, and straight on is level · the top is the floor again · drag to orbit, or drag a car',
   },
   origami: {
     curved: () => false, grid: null, axes: false, globe: false, paper: true, sheet: true, edge: () => null, step: null,

@@ -112,7 +112,7 @@
   /** Whether a car can go backwards too. */
   const GEARS = [
     { name: 'Forwards only', says: 'Forwards only, as Dubins found: back to where one came from is a long way' },
-    { name: 'With reverse', says: 'Backwards too, as Reeds and Shepp found: it is never longer, and as far back as it was there' },
+    { name: 'With reverse', says: 'Backwards too, as Reeds and Shepp found: it is never longer, and back is as far as there' },
   ];
   const gear = $derived(id === 'car' && settings.reverse ? 1 : 0);
   function shift(which: number): void {

@@ -644,6 +644,8 @@
   /** Where the pointer is over a surface. */
   let pointer: { x: number; y: number } | null = null;
 
+  /** A plane seen as a figure in space that is its own, which is neither a surface nor paper. */
+  $: sheet = surface === 'sheet' && !paper;
   /** The place of the plane last found on a surface. */
   let lastSpot: number[] = [];
 
@@ -653,7 +655,9 @@
     if (surface) {
       // A press on a point starts from where that point is; a move goes on from the place before.
       if (full) { const at = near.point === null ? undefined : onspot(near.point); lastSpot = at ? [at.x, at.y] : []; }
-      if (viewer && engine) spot = engine.surface_to_plane(viewer.rayAt(x, y), Float64Array.from(lastSpot));
+      // On a sheet only what is held has a place that it goes on from.
+      const from = sheet && !full && !globeHeld ? [] : lastSpot;
+      if (viewer && engine) spot = engine.surface_to_plane(viewer.rayAt(x, y), Float64Array.from(from));
       if (spot.length === 2 && !full) lastSpot = [spot[0], spot[1]];
     } else {
       const direction = viewer?.globeAt(x, y);
@@ -664,7 +668,7 @@
   }
 
   function onDown(e: PointerEvent, x: number, y: number): boolean {
-    if (globe) { globeHeld = onglobe('down', globeProbe(x, y, true)) === true; return globeHeld; }
+    if (globe) { globeHeld = onglobe('down', globeProbe(x, y, true)) === true; if (globeHeld && sheet) viewer?.keepSize(true); return globeHeld; }
     // The top of a pyramid or prism just raised can be moved with the tool still in hand.
     if (!viewer || !engine || (tool !== 'select' && (zArmed === null || hit(x, y) !== zArmed))) return false;
     const named = viewer.nameAt(x, y), id = hit(x, y) ?? named;
@@ -756,7 +760,7 @@
 
   function onUp(): void {
     if (globe) {
-      if (globeHeld) { globeHeld = false; globeSpent = true; onglobe('up', { x: 0, y: 0, at: null, point: null, curve: null, world: null }); }
+      if (globeHeld) { globeHeld = false; globeSpent = true; if (sheet) viewer?.keepSize(false); onglobe('up', { x: 0, y: 0, at: null, point: null, curve: null, world: null }); }
       return;
     }
     if (nameDrag) {

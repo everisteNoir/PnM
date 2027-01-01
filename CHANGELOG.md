@@ -40,6 +40,9 @@ All notable changes to PnM are documented here.
   body falls in, a clock hovers outside, and the signals between them come ever more slowly until they stop. The slider **Mass** goes down to 0, which is
   Minkowski's plane, and **Penrose** turns the picture into the diagram in which light goes at 45° everywhere. In 3D the cones stand round the hole. See
   `docs/planes/horizon.md`.
+- **Car.** A new folder, **Sub-Riemannian**, for geometries where only some ways are open. A place is a car with a heading, which never goes sideways and turns no
+  more sharply than on its **turning circle**. Move cars and turn them by hand: the shortest way from one to another follows, forwards only or with
+  reverse, and so does the region that is in reach. In 3D the heading is the height. With no turning circle it is Euclid. See `docs/planes/car.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. **Add a map** puts a
   Möbius map among the mirrors, or takes maps alone. See `docs/planes/limit_set.md`.

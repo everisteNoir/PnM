@@ -248,7 +248,11 @@ fn joined(mut runs: Vec<Vec<Vec2>>) -> Vec<Vec<Vec2>> {
             ring.extend(next);
         }
         ring.push(ring[0]);
-        out.push(ring);
+        // Where two curves touch a piece of one can be left that encloses nothing.
+        let twice: f64 = ring.windows(2).map(|p| cross(p[0], p[1])).sum();
+        if twice.abs() > BESIDE {
+            out.push(ring);
+        }
     }
     out
 }
