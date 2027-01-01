@@ -151,7 +151,7 @@ export const FOLDERS: { id: string; name: string; says: string; parts: { name: s
       { id: 'hilbert', name: 'Hilbert', says: 'Endless inside a polygon', icon: geometryOf('hilbert').icon },
     ] },
   ] },
-  { id: 'unmeasured', name: 'Without lengths', says: 'what meets what, and no ruler', parts: [
+  { id: 'unmeasured', name: 'Without lengths', says: 'what meets what', parts: [
     { name: 'Lines', rows: [
       { id: 'projective', name: 'Projective', says: 'Points and lines, no lengths', icon: geometryOf('projective').icon },
     ] },

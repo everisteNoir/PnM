@@ -43,6 +43,9 @@ const FRONT_DEPTH: u32 = 12;
 /// The same among strings: behind each of them the front is torn, but light by the other side has been there before.
 const TORN_DEPTH: u32 = 5;
 const FRONT_MOST: usize = 700;
+/// Light is somewhere sooner by another way when that is shorter by this part: two lines traced to one place are not equally long
+/// to the last digit where they were bent much.
+const SOONER: f64 = 1.0e-6;
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
     a.x * b.y - a.y * b.x
@@ -284,8 +287,7 @@ impl Circle {
 
     /// Whether the end of a ray is on the circle: no other ray comes there sooner.
     fn holds(&self, field: &Field, at: Vec2) -> bool {
-        join(field, self.center, at)
-            .is_some_and(|j| j.length >= self.radius * (1.0 - PARAMETER_TOLERANCE))
+        join(field, self.center, at).is_some_and(|j| j.length >= self.radius * (1.0 - SOONER))
     }
 
     /// The front without the parts behind a hole that light by the other side has reached before.
@@ -1638,6 +1640,32 @@ mod tests {
             assert!((d / r - 1.0).abs() < 2e-3, "{p:?} {d} {r}");
         }
         assert!(value(&c, area).unwrap() > PI * r * r);
+    }
+
+    #[test]
+    fn a_circle_beside_a_neck_or_on_a_wheel_has_points_all_round() {
+        for (kind, outline, middle, radius) in [
+            (SurfaceKind::Wormhole, None, Vec2::new(2.1, 1.1), 1.3),
+            (SurfaceKind::Wheel, Some("vase"), Vec2::new(1.2, 0.8), 1.5),
+        ] {
+            let config = SurfaceConfig {
+                kind,
+                size: 1.0,
+                outline: outline.and_then(crate::wheel::outline).unwrap_or_default(),
+            };
+            let mut c = Construction::new();
+            History::default()
+                .enter_surface(&mut c, Some(config), false, true)
+                .unwrap();
+            let center = c.add_point(middle).unwrap();
+            let rim = c.add_point(middle + Vec2::new(radius, 0.0)).unwrap();
+            let circle = c.add_circle(center, rim).unwrap();
+            for i in 0..24 {
+                let way = turned(Vec2::new(radius, 0.0), TAU * f64::from(i) / 24.0);
+                let on = c.add_point_on(circle, middle + way);
+                assert!(on.is_ok(), "{kind:?} {i}");
+            }
+        }
     }
 
     #[test]

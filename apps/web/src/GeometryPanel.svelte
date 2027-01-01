@@ -6,11 +6,14 @@
 </script>
 
 <script lang="ts">
+  import { tick } from 'svelte';
   import { slide } from 'svelte/transition';
   import { beside, CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import GeometryList from './GeometryList.svelte';
+  import GeometryMap, { loadPictures } from './GeometryMap.svelte';
   import Outline from './Outline.svelte';
   import Slider from './Slider.svelte';
+  import { cellNamed, type MapId, NINE, nineOf } from './lib/kin';
   import MathText from './lib/MathText.svelte';
   import { scrolls } from './lib/scroll';
   import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, movesPoints, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
@@ -652,21 +655,61 @@
     reshape((share) => setGauge(kind, q, share));
   }
 
+  /** Whether the geometries are shown as a map; otherwise they are the table and the list. */
+  let mapped = false;
+  try { mapped = window.localStorage.getItem('pnm-geometry-view') === 'map'; } catch { /* Storage may be unavailable. */ }
+  let picker: HTMLDivElement;
+  /** The row of the table that belongs to the folder pointed at, by its kind of time. */
+  let framed: 1 | -1 | null = null;
+  /** How large the picker was before it changed: what leaves it keeps that size. */
+  let was = { width: 0, height: 0 };
+  /** The nine planes of the one go to their places in the other, and so do the switch and the edges of the picker. */
+  async function showAs(map: boolean): Promise<void> {
+    if (map === mapped) return;
+    const places = (): Map<string, DOMRect> => new Map([...picker.querySelectorAll<HTMLElement>('.ck-page:not(.leaving) [data-nine], .ck-view')].map((node) => [node.dataset.nine ?? 'view', node.getBoundingClientRect()]));
+    if (map) await loadPictures();
+    const before = places(), box = picker.getBoundingClientRect();
+    was = { width: picker.clientWidth, height: picker.clientHeight };
+    framed = null;
+    mapped = map;
+    try { window.localStorage.setItem('pnm-geometry-view', map ? 'map' : 'list'); } catch { /* Storage may be unavailable. */ }
+    await tick();
+    const now = picker.getBoundingClientRect(), timing = { duration: 460, easing: 'cubic-bezier(.22, 1, .36, 1)' };
+    picker.animate({ inset: [`${box.top - now.top - 1}px ${now.right - box.right - 1}px ${now.bottom - box.bottom - 1}px ${box.left - now.left - 1}px`, '-1px'] }, { ...timing, pseudoElement: '::before' });
+    for (const [id, to] of places()) {
+      const from = before.get(id), node = picker.querySelector<HTMLElement>(id === 'view' ? '.ck-view' : `.ck-page:not(.leaving) [data-nine="${id}"]`);
+      if (from && node) node.animate({ translate: [`${(from.left + from.right - to.left - to.right) / 2}px ${(from.top + from.bottom - to.top - to.bottom) / 2}px`, '0 0'] }, timing);
+    }
+    picker.querySelector<HTMLElement>('.ck-view .on')?.focus({ preventScroll: true });
+  }
+  /** What leaves the picker fades where it was, over what has come. */
+  function stays(node: HTMLElement) {
+    if (planeOpen !== 'geometry') return { duration: 200 };
+    node.classList.add('leaving');
+    return { duration: 180, css: (t: number) => `position:absolute;left:50%;bottom:0;translate:-50% 0;width:${was.width}px;height:${was.height}px;opacity:${t};pointer-events:none;` };
+  }
+  function pickOnMap(id: MapId): void {
+    const nine = NINE.find((n) => n === id);
+    if (!nine) { void choose(id as EntryId); return; }
+    planeOpen = null;
+    void pickCell(cellNamed(nine));
+  }
+
   /** Lets the picker be as high as there is room for between the button and the toolbar, over which it only goes where that is little, and
    * keeps both its sides on the screen. */
-  function rises(node: HTMLElement) {
+  function rises(node: HTMLElement, _shown: boolean) {
     const measure = (): void => {
       // On a phone it stands in the panel, elsewhere in its button.
-      const { top, left, width } = node.offsetParent!.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
+      const { top, left, width } = node.offsetParent!.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, wished = node.classList.contains('mapped') ? window.innerWidth / 2 : middle, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
       node.style.setProperty('--room', `${clear >= 380 ? clear : top - 22}px`);
-      node.style.setProperty('--aside', `${Math.max(half + 12, Math.min(window.innerWidth - half - 12, middle)) - middle}px`);
+      node.style.setProperty('--aside', `${Math.max(half + 12, Math.min(window.innerWidth - half - 12, wished)) - middle}px`);
     };
     const sizes = new ResizeObserver(measure);
     // The panel glides to its new width, and its button with it.
     sizes.observe(node.closest('.bend-panel')!);
     sizes.observe(document.documentElement);
     measure();
-    return { destroy: () => sizes.disconnect() };
+    return { update: measure, destroy: () => sizes.disconnect() };
   }
 
   /** Gives a Hilbert geometry another domain, or Funk's distance; the figure stays where it is. */
@@ -778,8 +821,8 @@
   async function pickCell(cell: CkCell): Promise<void> {
     if (!engine || cellBusy || !(await toFlat())) return;
     if (symmetry && cell !== nowCell) changeSymmetry(null);
-    // From projective geometry a cell starts a new plane, as switching geometry always does.
-    if (family === 'projective') { chooseGeometry('euclidean'); if (family === 'projective') return; }
+    // From a geometry that no slider leads out of a cell starts a new plane, as switching geometry always does.
+    if (family === 'projective' || family === 'hilbert') { chooseGeometry('euclidean'); if (!bends(family)) return; }
     beginTime();
     cellBusy = true;
     pendingCell = cell;
@@ -890,18 +933,21 @@
         {#if !embedded}<div class="plane-wrap">
           <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span><MathText text={nowName} /></span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
           {#if planeOpen === 'geometry'}
-            <div id="ck-table" use:rises class="menu plane-menu ck-menu" role="dialog" aria-label="Geometries" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 200 }}>
+            <div bind:this={picker} id="ck-table" use:rises={mapped} class="menu plane-menu ck-menu" class:mapped role="dialog" aria-label="Geometries" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 200 }}>
+              <div class="ck-view" role="radiogroup" aria-label="Show the geometries as">{#each [false, true] as on (on)}<button role="radio" aria-checked={mapped === on} class:on={mapped === on} tabindex={mapped === on ? 0 : -1} onclick={() => void showAs(on)} onkeydown={(event) => { if (event.key.startsWith('Arrow')) { event.preventDefault(); event.stopPropagation(); void showAs(!mapped); } }}>{on ? 'Map' : 'List'}</button>{/each}</div>
+              {#if mapped}<div class="ck-page" out:stays><GeometryMap current={nineOf(nowCell) ?? entry} choose={pickOnMap} /></div>
+              {:else}<div class="ck-page ck-listed" out:stays>
               <div class="ck-nine">
               <p class="geo-head"><b>Cayley–Klein</b><small>curved alike everywhere</small></p>
               <!-- svelte-ignore a11y_interactive_supports_focus -->
-              <div class="ck-grid" role="radiogroup" aria-label="Distances (columns) and angles (rows)" onkeydown={tableKeys}>
+              <div class="ck-grid" style:--framed={framed === 1 ? 2 : 4} class:framed={framed !== null} role="radiogroup" aria-label="Distances (columns) and angles (rows)" onkeydown={tableKeys}>
                 <span></span>
                 {#each [-1, 0, 1] as k (k)}<span class="ck-col">{k < 0 ? 'K < 0' : k > 0 ? 'K > 0' : 'K = 0'}</span>{/each}
                 {#each CK_ROWS as row (row.k2)}
                   <span class="ck-row">{row.name}</span>
                   {#each CK_CELLS.filter((c) => c.k2 === row.k2) as cell (cell.name)}
                     {@const on = nowCell === cell}
-                    <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" class:current={on} onclick={() => { planeOpen = null; void pickCell(cell); }} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
+                    <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" data-nine={nineOf(cell)} class:current={on} onclick={() => { planeOpen = null; void pickCell(cell); }} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
                       <svg viewBox="-12 -12 24 24" aria-hidden="true">{@html absoluteIcon(cell)}</svg>
                       <b>{cell.name}</b>
                       {#if on}<span class="ck-check" aria-hidden="true" transition:glide={{ y: 0, duration: 200 }}></span>{/if}
@@ -911,7 +957,8 @@
               </div>
               {#if family === 'cayley_klein'}<button class="bend-switch ck-absolute" transition:slide={{ duration: 240 }} role="switch" aria-checked={showAbsolute} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>{/if}
               </div>
-              <GeometryList current={entry} choose={(next) => void choose(next)} />
+              <GeometryList current={entry} choose={(next) => void choose(next)} over={(folder) => (framed = folder === 'riemann' ? 1 : folder === 'lorentz' ? -1 : null)} />
+              </div>{/if}
             </div>
           {/if}
         </div>{/if}
