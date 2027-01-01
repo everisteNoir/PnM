@@ -51,6 +51,15 @@ Conics, parallels and constraints are not here.
 | `copies` | `x, y` | Every place that is the same point: one inside, two on a side, eight at the corner. |
 | `preview` | `kind, ax, ay, bx, by` | The curve from `a` to `b` before it is built; `kind` is 0 segment, 1 line, 2 ray, 3 circle about `a` through `b`. |
 
+## In space
+
+The octagon lies on the ground (`lies`: 3 units of the plane to one of space) and folds down from its middle into the real
+surface with two holes, smooth and closed exactly. Its long axis is upright: half a turn about it is half a turn of the
+octagon about its middle. The middle is the top, and the other five points that stay where they are, the corner and the
+middles of the four pairs of sides, are where the axis goes through the surface. What is seen from above on the flat octagon
+is seen from outside on the surface. On the whole sphere under it the octagon is laid with all angles kept; the surface
+itself stretches some parts much more than others.
+
 ## Examples
 
 **A way through the wall.** Points A (3.4, 0.4) and B (−3.3, 0.6), segment AB, distance AB. The segment leaves over the
@@ -61,5 +70,4 @@ right side and comes back over the left one.
 
 ## Not done yet
 
-- The 3D view: the surface with two holes, rising from the flat octagon.
 - The tests are written and compile, but have not been run.

@@ -7,6 +7,7 @@
 
 pub mod double_torus;
 pub mod moulton;
+mod raised;
 mod shared;
 
 use crate::export::Scene;

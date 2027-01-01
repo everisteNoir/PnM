@@ -1779,7 +1779,7 @@ impl Construction {
 }
 
 /// What `centre` sees up to the polyline `rim` of the plane as small triangles, fine enough to lie on a curved surface.
-fn fill(centre: Vec2, rim: &[Vec2]) -> Vec<[Vec2; 3]> {
+pub(crate) fn fill(centre: Vec2, rim: &[Vec2]) -> Vec<[Vec2; 3]> {
     const ROWS: usize = 6;
     let mut out = Vec::new();
     for side in rim.windows(2) {
