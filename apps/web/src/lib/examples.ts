@@ -535,14 +535,14 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'limit_set',
     title: 'Mirrors that see each other',
-    blurb: 'Four circles are mirrors, and every image is mirrored again. While they touch, the images pile up into a packing. Drag one of the small points a little: the packing falls to dust.',
+    blurb: 'Four circles are mirrors, and every image is mirrored again. The images get smaller and smaller, and where they pile up is the limit set. While the mirrors touch it hangs together; drag one of them off, and it falls to dust.',
     kind: '2D',
     build: (engine) => {
       engine.new_document('inversive');
       const size = 1.4, high = Math.sqrt(3) * size, middle = high / 3;
       const mirror = (x: number, y: number, r: number): number => engine.add_circle(engine.add_point(x, y - middle), engine.add_point(x + r, y - middle));
-      const mirrors = [mirror(-size, 0, size), mirror(size, 0, size), mirror(0, high, size), mirror(0, middle, size + 2 * size / Math.sqrt(3))];
-      const [limit] = inversive(engine, { type: 'limit_set', data: { mirrors, figure: mirrors, depth: 3 } });
+      const mirrors = [mirror(-size, 0, size), mirror(size, 0, size), mirror(0, high, size), mirror(0, middle, 2 * size / Math.sqrt(3) - size)];
+      const [limit] = inversive(engine, { type: 'limit_set', data: { mirrors, figure: mirrors, depth: 4 } });
       engine.set_style([limit], JSON.stringify({ color: '#f2b25e' }));
       steps(engine, [{ action: 'draw', targets: [limit], duration_ms: 3600, caption: 'Each image is seen in every other mirror' }]);
     },

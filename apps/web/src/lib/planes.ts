@@ -2,7 +2,7 @@
  * The geometries that have a module of their own in the engine (`pnm_core::planes`), as the app shows them: what their sliders
  * set, and what is said about it. Their settings are kept in `geometry.plane`, as in a file: `{ moulton: { bend: 2 } }`.
  */
-import { formatK, type GeometryId } from './geometries';
+import type { GeometryId } from './geometries';
 import type { BuiltKind, Vec2 } from './types';
 
 export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic'>;
@@ -62,7 +62,7 @@ export const OWN: Record<OwnId, OwnPlane> = {
       key: 'bend', name: 'Bend', label: 'Bend: how much a falling line changes its slope at the axis', min: 1, max: 3, step: .01,
       marks: [{ at: 1, text: '1', name: 'straight' }, { at: 2, text: '2', name: 'usual' }, { at: 3, text: '3', name: 'most' }],
     }],
-    says: ({ bend }) => (bend === 1 ? 'Every line is straight: the affine plane' : `Falling lines are ${formatK(Number(bend.toFixed(2)))} times as steep on the right of the axis`),
+    says: ({ bend }) => (bend === 1 ? 'Every line is straight: the affine plane' : `Falling lines are ${Number(bend.toFixed(2))} times as steep on the right of the axis`),
   },
 };
 

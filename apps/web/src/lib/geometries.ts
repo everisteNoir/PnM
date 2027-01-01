@@ -318,19 +318,19 @@ export const TRAITS: Record<GeometryId, Traits> = {
     inSpace: 'The same points on a torus: opposite sides of the square are one · this picture stretches it · drag to orbit · pick a tool to build on it, or drag a point',
   },
   double_torus: {
-    curved: () => true, grid: 'own', axes: false, globe: false, space: false, ends: true, edge: () => null, step: 1,
+    curved: () => true, grid: 'own', axes: false, globe: false, sheet: true, ends: true, edge: () => null, step: 1,
     welcome: 'The two-holed torus — what leaves the octagon over one side comes back over the opposite one, and all eight corners are one point',
-    framed: () => 'The whole surface', inSpace: '',
+    framed: () => 'The whole surface', inSpace: 'The surface with two holes · this picture stretches it, so lengths are not kept · drag to orbit · pick a tool to build on it, or drag a point',
   },
   tropical: {
-    curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    curved: () => true, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
     welcome: 'The tropical plane — the larger of two numbers takes the place of their sum: a line is three rays from one point, and two lines always meet once',
-    framed: () => 'The whole figure', inSpace: '',
+    framed: () => 'The whole figure', inSpace: 'The roof over the plane · its height is the largest term of the curve, and the curve is where two faces meet · drag to orbit · pick a tool to build on it, or drag a point',
   },
   padic: {
-    curved: () => true, grid: 'own', axes: false, globe: false, space: false, ends: true, edge: () => null, step: 1,
+    curved: () => true, grid: 'own', axes: false, globe: false, sheet: true, ends: true, edge: () => null, step: 1,
     welcome: 'The p-adic plane — two points are close when many of the last digits of their coordinates agree: the distance is read off from the smallest square that has both',
-    framed: () => 'The whole plane', inSpace: '',
+    framed: () => 'The whole plane', inSpace: 'The tree of digits · two points are as far apart as the branches go down to where they part · drag to orbit · pick a tool to build on it, or drag a point',
   },
   affine: {
     curved: () => false, grid: 'own', axes: true, globe: false, space: false, edge: () => null, step: null,

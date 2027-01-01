@@ -6,7 +6,7 @@
   import { EDGE } from './lib/edgeFade';
   import { arrowColor, fixedPoints, toneOf } from './lib/palette';
   import { Pins } from './lib/pins';
-  import { isOwn, OWN_TOOLS } from './lib/planes';
+  import { isOwn, OWN_TOOLS, ownSettings } from './lib/planes';
   import { drawFrame, ShapeHandles } from './lib/shapeHandles';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import CommandPalette, { type Command } from './CommandPalette.svelte';
@@ -31,7 +31,7 @@
   import type { GlobeHit } from './lib/viewer3d';
   import { EXCHANGE, risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
   import { TRAITS, DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
-  import { readMeasurements, type MeasureValue } from './lib/measure';
+  import { readMeasurements, setMeasurePrime, type MeasureValue } from './lib/measure';
   import type { BendReport, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView, SpaceGround } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
@@ -314,6 +314,7 @@
   $: projDisk = proj && model === 'projective_disk';
   /** Non-Euclidean documents: their curves come from the engine as polylines. */
   $: curved = traits.curved(model);
+  $: setMeasurePrime(family === 'padic' ? ownSettings(snapshot.geometry)?.p ?? 0 : 0);
   /** No axes: a curved space has none (a plane bent from flat loses them as it bends), and a projective plane has no distance to measure them by. */
   $: gridless = !traits.axes;
   $: noGrid = traits.grid === null;
@@ -536,7 +537,7 @@
           });
           observer.observe(canvas);
           // A finger going up or down scrolls the page, unless it holds something or a second one is down.
-          if (embedded) canvas.addEventListener('touchstart', (event) => { if (draggingId !== null || nameGrab || groupPress || shapeGrab || touches.size >= 2) event.preventDefault(); }, { passive: false });
+          if (embedded) canvas.addEventListener('touchstart', (event) => { if (draggingId !== null || nameGrab || groupPress || shapeGrab || curveGrab || touches.size >= 2) event.preventDefault(); }, { passive: false });
         }
       } catch (error) {
         engineError = error instanceof Error ? error.message : String(error);
@@ -2172,6 +2173,15 @@
       context.stroke();
     }
     shapes.draw(context, screenAt, accent(), finger.matches, shapeRing);
+  }
+  /** A tropical curve taken hold of by an edge or a vertex, and where. */
+  let curveGrab: { id: number; from: Vec2 } | null = null;
+  function pullCurve(at: Place): void {
+    if (!engine || !curveGrab) return;
+    const { id, from } = curveGrab;
+    // Where the terms would no longer be numbers of a curve it stays as it was.
+    try { engine.pull_built(id, new Float64Array([from.x, from.y, at.world.x, at.world.y]), 12 / (WORLD_SCALE * view.zoom)); } catch { return; }
+    refresh(true);
   }
   function takeShape(handle: number, at: Place): void {
     const mark = shapes.place(handle);
@@ -4178,7 +4188,7 @@
     let position = pointerPlace(event);
     if (!position) return;
     if (aura) aura.style.transform = `translate3d(${position.x}px, ${position.y}px, 0)`;
-    if (panStart || marquee || draggingId !== null || pendingDrag || groupPress || group || nameGrab || shapeGrab || !engine) return;
+    if (panStart || marquee || draggingId !== null || pendingDrag || groupPress || group || nameGrab || shapeGrab || curveGrab || !engine) return;
     position = copyAt(position)?.place ?? position;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -4211,7 +4221,7 @@
       if (touches.size >= 2) {
         // A second finger turns the press into a view gesture: drop whatever the first one began.
         pendingDrag = null;
-        groupPress = null;
+        groupPress = curveGrab = null;
         marquee = null;
         panStart = null;
         foldTool?.release();
@@ -4262,6 +4272,15 @@
       }
       const hit = first ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view) ?? hitTestArea(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
+      if (hitObject?.kind.type === 'built' && hitObject.kind.data.what === 'tropical_curve' && !layerBit(lockedLayers, hitObject.layer)) {
+        engine.begin_action();
+        selectedId = hitObject.id;
+        curveGrab = { id: hitObject.id, from: position.world };
+        status = 'Pull an edge or a vertex: the terms that are equal there change together';
+        canvas.setPointerCapture(event.pointerId);
+        kick();
+        return;
+      }
       if (hitObject && family === 'euclidean' && marqueeIds.includes(hitObject.id)) {
         groupPress = { hit: hitObject.id, x: position.x, y: position.y, world: position.world };
         canvas.setPointerCapture(event.pointerId);
@@ -4688,10 +4707,11 @@
       else if (position) markTool!.hover(position.world, event.pointerType === 'touch');
       return;
     }
-    if (nameGrab || groupPress || shapeGrab) {
+    if (nameGrab || groupPress || shapeGrab || curveGrab) {
       const position = pointerPosition(event);
       if (!position) return;
       if (shapeGrab) { dragShape(position); return; }
+      if (curveGrab) { pullCurve(position); return; }
       if (nameGrab) { dragName(position); return; }
       const press = groupPress!;
       if (!group) {
@@ -4879,6 +4899,7 @@
     cutTool?.up();
     if (nameGrab) dropName();
     if (shapeGrab) { shapeGrab = shapes.held = null; refresh(); }
+    if (curveGrab) { curveGrab = null; refresh(); }
     if (groupPress || group) dropGroup();
     if (pendingDrag) {
       const click = pendingDrag;
@@ -4981,7 +5002,7 @@
       // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
       const reach = rect.width / (WORLD_SCALE * .5);
       for (const { id, hidden, kind } of snapshot.objects) {
-        const run = !hidden && (kind.type === 'gasket' || kind.type === 'steiner_chain' || kind.type === 'limit_set') ? hcCache?.runs.get(id) : undefined;
+        const run = !hidden && (kind.type === 'gasket' || kind.type === 'steiner_chain') ? hcCache?.runs.get(id) : undefined;
         if (!run?.length || run.some((v) => Math.abs(v) > reach)) continue;
         const low = { x: Infinity, y: Infinity }, high = { x: -Infinity, y: -Infinity };
         for (let i = 0; i < run.length; i += 2) {

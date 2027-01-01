@@ -37,10 +37,14 @@ export function readMeasurements(flat: ArrayLike<number>): Map<number, MeasureVa
   return map;
 }
 
+/** The prime of a p-adic plane, where every distance is one over a power of it; 0 elsewhere. */
+let prime = 0;
+export function setMeasurePrime(p: number): void { prime = p; }
 /** The number alone, four significant digits at most and no trailing zeros: `5`, `12.57`, `undefined`. */
 export function measureNumber(value: number): string {
   if (value === Infinity) return '∞';
   if (!Number.isFinite(value)) return 'undefined';
+  if (prime && value > 0 && value < 1) return `1/${Math.round(1 / value)}`;
   const rounded = Math.abs(value) >= 1e5 || (value !== 0 && Math.abs(value) < 1e-3) ? value.toExponential(3) : String(Number(value.toPrecision(4)));
   return rounded.replace('-', '−');
 }

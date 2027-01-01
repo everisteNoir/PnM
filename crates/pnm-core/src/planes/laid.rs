@@ -63,29 +63,52 @@ fn rings(curve: &[f64]) -> Vec<Vec<Vec2>> {
     out
 }
 
+/// How far apart in space two places of a line may be.
+const SMOOTH: f64 = 0.08;
+
+/// Where a place lies and on which part of the surface, if it is on it.
+type Placed = Option<(Vec3, bool)>;
+
 impl Raised<'_> {
-    pub fn lay(&self, run: &[Vec2]) -> Vec<Vec<Vec3>> {
-        let mut out: Vec<Vec<Vec3>> = Vec::new();
-        let mut part = None;
-        let mut add = |p: Vec2| {
-            let Some((at, on)) = (self.place)(p) else {
-                part = None;
-                return;
-            };
-            if part != Some(on) {
-                out.push(Vec::new());
-            }
-            part = Some(on);
-            if let Some(run) = out.last_mut() {
-                run.push(at);
-            }
+    /// The places between `a` and `b`, as many as the line needs to look smooth where the surface is stretched.
+    fn between(&self, a: Vec2, b: Vec2, ends: [Placed; 2], deep: u32, out: &mut Vec<Placed>) {
+        let far = match ends {
+            [Some((p, one)), Some((q, other))] => one != other || q.sub(p).length() > SMOOTH,
+            _ => false,
         };
+        if deep > 0 && far {
+            let middle = (a + b) * 0.5;
+            let at = (self.place)(middle);
+            self.between(a, middle, [ends[0], at], deep - 1, out);
+            out.push(at);
+            self.between(middle, b, [at, ends[1]], deep - 1, out);
+        }
+    }
+
+    pub fn lay(&self, run: &[Vec2]) -> Vec<Vec<Vec3>> {
+        let mut places: Vec<Placed> = Vec::new();
         for pair in run.windows(2) {
             let d = pair[1] - pair[0];
             let steps = (d.length() / self.step).ceil().clamp(1.0, 1000.0) as usize;
-            (0..steps).for_each(|i| add(pair[0] + d * (i as f64 / steps as f64)));
+            for i in 0..steps {
+                let [a, b] = [i, i + 1].map(|i| pair[0] + d * (i as f64 / steps as f64));
+                let ends = [(self.place)(a), (self.place)(b)];
+                places.push(ends[0]);
+                self.between(a, b, ends, 5, &mut places);
+            }
         }
-        run.last().into_iter().for_each(|p| add(*p));
+        places.extend(run.last().map(|p| (self.place)(*p)));
+        let mut out: Vec<Vec<Vec3>> = Vec::new();
+        let mut part = None;
+        for place in places {
+            if let Some((at, on)) = place {
+                if part != Some(on) {
+                    out.push(Vec::new());
+                }
+                out.last_mut().into_iter().for_each(|run| run.push(at));
+            }
+            part = place.map(|(_, on)| on);
+        }
         out.retain(|run| run.len() > 1);
         out
     }
