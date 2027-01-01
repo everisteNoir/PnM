@@ -230,9 +230,7 @@ impl Raised<'_> {
             let Some((at, _)) = place else {
                 continue;
             };
-            let name = object.label.clone();
-            let name = name.unwrap_or_else(|| format!("P{}", object.id.0));
-            let mut point = Item::point(Some(name), at);
+            let mut point = Item::point(object.drawn_name(), at);
             point.id = Some(object.id.0);
             point.color = object.style.as_ref().and_then(|s| s.color.clone());
             out.push(point);

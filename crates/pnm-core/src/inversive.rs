@@ -1952,14 +1952,13 @@ impl Construction {
             let id = object.id;
             let mut item = if let Some(s) = solved.points.get(&id) {
                 let s = by.spot(*s);
-                let name = object.label.clone().unwrap_or(format!("P{}", id.0));
                 let place = s.on_sphere();
                 if let Some(p) = s.at().filter(|p| p.length() < 4.0 * EQUATOR) {
                     let foot = Vec3::new(p.x / EQUATOR, p.y / EQUATOR, 0.0);
                     let end = if place.z > 0.0 { foot } else { place };
                     rays.push(vec![top, end]);
                 }
-                Item::point(Some(name), place)
+                Item::point(object.drawn_name(), place)
             } else {
                 let runs: Vec<Vec<Vec3>> = if let Some(tracks) = solved.curves.get(&id) {
                     let sides = tracks.iter().map(|t| {
@@ -2696,6 +2695,15 @@ mod tests {
             .unwrap();
         assert!(back.distance(v(9.0, 2.0)) < 1e-9);
         assert!(!c.riemann_sphere_shadow().is_empty());
+        // A name that is hidden is not written here either; the point stays.
+        let style = crate::Style {
+            name_hidden: true,
+            ..Default::default()
+        };
+        c.set_style(p[0], Some(style)).unwrap();
+        let items = c.riemann_sphere_items();
+        let name = |id: ObjectId| &items.iter().find(|i| i.id == Some(id.0)).unwrap().label;
+        assert!(name(p[0]).is_none() && name(p[1]).is_some());
     }
 
     #[test]

@@ -382,7 +382,7 @@ impl Figure {
 }
 
 /// The grid: the ways from the middle to the corners and to the middles of the sides, and rings about the middle that are
-/// `step` apart there. Each run has before it whether it fades where there are too many.
+/// `step` apart there. Each run has before it whether it fades where there are too many: every other ring does.
 fn grid(octagon: &Octagon, step: f64) -> Vec<f64> {
     let mut out = Vec::new();
     let mut add = |fades: f64, run: &mut dyn Iterator<Item = Vec2>| {
@@ -408,7 +408,7 @@ fn grid(octagon: &Octagon, step: f64) -> Vec<f64> {
             let sweep = FRAC_PI_4 - 2.0 * cut;
             if sweep > 0.0 {
                 let at = |j: u32| heading(from + sweep * f64::from(j) / 16.0) * out;
-                add(1.0, &mut (0..=16).map(at));
+                add((i % 2) as f64, &mut (0..=16).map(at));
             }
         }
     }

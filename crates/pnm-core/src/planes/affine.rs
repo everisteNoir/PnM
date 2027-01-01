@@ -303,6 +303,9 @@ mod tests {
         let ratio = c.add_measure(Quantity::Ratio, vec![a, b, on]).unwrap();
         let polygons = [vec![a, b, p], vec![a, b, q]].map(|v| c.add_polygon(&v).unwrap());
         let areas = c.add_measure(Quantity::Ratio, polygons.to_vec()).unwrap();
+        // The number is below the point, not over it.
+        let (at, written) = (c.positions()[&on], c.measurements(50.0)[0].anchor);
+        assert!((written.x - at.x).abs() < 1e-12 && at.y - written.y > 0.3);
         let before = [value(&c, ratio), value(&c, areas)];
         assert!((before[0] - 0.3 / 0.7).abs() < 1e-12, "{before:?}");
         history.set_plane(&mut c, slanted()).unwrap();

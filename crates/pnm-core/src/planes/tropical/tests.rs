@@ -477,6 +477,15 @@ fn the_roof_rises_from_the_flat_picture() {
         out
     };
     assert!(heights(&flat).iter().all(|z| *z == 0.0));
+    // A name that is hidden is not written here either; the point stays.
+    let style = crate::Style {
+        name_hidden: true,
+        ..Default::default()
+    };
+    c.set_style(ids[0], Some(style)).unwrap();
+    let items = c.plane_items(0.0);
+    let name = |id: ObjectId| &items.iter().find(|i| i.id == Some(id.0)).unwrap().label;
+    assert!(name(ids[0]).is_none() && name(ids[1]).is_some());
     let risen = c.plane_items(1.0);
     // The three faces of max(0, x - 1, y): one level, two sloped.
     let faces = risen

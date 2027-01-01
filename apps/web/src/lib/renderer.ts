@@ -3105,21 +3105,23 @@ function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject
   context.drawImage(nameSheet!, 0, 0, width, height);
 }
 
-const GREEK = /[\u0370-\u03ff]+/g;
-/** A name as TeX sets it: Latin letters and digits upright (KaTeX_Main), Greek letters in math italic (KaTeX_Math). */
+const SET_APART = /[\u0370-\u03ff]+|\u2032+/g;
+/** A name as TeX sets it: Latin letters and digits upright (KaTeX_Main), Greek letters in math italic (KaTeX_Math), and primes,
+ *  which are large in that face, small and raised. */
 export function drawTexName(context: CanvasRenderingContext2D, name: string, x: number, y: number, px: number): void {
   const upright = `${px}px KaTeX_Main, "Latin Modern Roman", serif`;
   const italic = `italic ${px}px KaTeX_Math, "Latin Modern Math", serif`;
   let at = x, from = 0;
-  const run = (text: string, font: string, last = false) => {
+  const run = (text: string, font: string, last = false, up = 0) => {
     if (!text) return;
     context.font = font;
-    context.fillText(text, at, y);
+    context.fillText(text, at, y - up);
     if (!last) at += context.measureText(text).width;
   };
-  for (const match of name.matchAll(GREEK)) {
+  for (const match of name.matchAll(SET_APART)) {
     run(name.slice(from, match.index), upright);
-    run(match[0], italic);
+    if (match[0][0] === '\u2032') run(match[0], `${px * .7}px KaTeX_Main, "Latin Modern Roman", serif`, false, px * .36);
+    else run(match[0], italic);
     from = match.index! + match[0].length;
   }
   run(name.slice(from), upright, true);
