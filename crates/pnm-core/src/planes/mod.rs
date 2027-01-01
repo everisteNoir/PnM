@@ -1,0 +1,260 @@
+//! The geometries that each have a module of their own here, and the one joint by which they are part of a document.
+//!
+//! What such a geometry keeps in the file is its variant of [`PlaneConfig`]; what it answers is its [`Plane`]. Everywhere else
+//! in the engine there is a single question for all of them (`Construction::own_plane`), so that another one is added with its
+//! module, its name in [`crate::geometry::GeometryFamily`] and its lines in this file. What only one of them can build is an
+//! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
+
+pub mod moulton;
+
+use crate::export::Scene;
+use crate::geometry::{GeometryConfig, GeometryFamily};
+use crate::measure::{Measurement, Quantity};
+use crate::space::{Item, Vec3};
+use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// The settings of a geometry that has a module here, in the file under its name.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaneConfig {
+    Moulton(moulton::Moulton),
+}
+
+impl PlaneConfig {
+    /// What a new document of `family` has; `None` for the families that are computed elsewhere.
+    pub fn usual(family: GeometryFamily) -> Option<Self> {
+        Some(match family {
+            GeometryFamily::Moulton => Self::Moulton(Default::default()),
+            _ => return None,
+        })
+    }
+
+    /// The family with this name in a file, when it has a module here.
+    pub fn family_named(name: &str) -> Option<GeometryFamily> {
+        let name: serde::de::value::StrDeserializer<serde::de::value::Error> =
+            serde::de::IntoDeserializer::into_deserializer(name);
+        let family = GeometryFamily::deserialize(name).ok()?;
+        Self::usual(family).map(|_| family)
+    }
+
+    pub fn family(&self) -> GeometryFamily {
+        match self {
+            Self::Moulton(_) => GeometryFamily::Moulton,
+        }
+    }
+
+    pub(crate) fn plane(&self) -> &dyn Plane {
+        match self {
+            Self::Moulton(plane) => plane,
+        }
+    }
+}
+
+/// What is built in one of these geometries alone. `of` of the object is what it is made of, in the order said here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Built {}
+
+/// What an object can be used as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Point,
+    Curve,
+    /// Neither: it is looked at only.
+    Picture,
+}
+
+impl Built {
+    pub fn role(self) -> Role {
+        match self {}
+    }
+}
+
+/// A curve as it is drawn: `x0, y0, x1, y1, …`, a new run after the mark that [`Construction::view_curves`] has.
+pub(crate) type Drawn = (ObjectId, Vec<f64>);
+
+/// What a geometry has to answer. What has a usual answer here is left out by those that have nothing to say of it.
+pub(crate) trait Plane {
+    /// Whether the numbers in the file make sense.
+    fn is_valid(&self) -> bool;
+
+    /// Whether an object of this kind means something here.
+    fn supports(&self, kind: &ObjectKind) -> bool;
+
+    /// Whether this can be measured here.
+    fn measures(&self, _quantity: Quantity) -> bool {
+        false
+    }
+
+    /// Whether the objects fit together, beyond what is asked of them in every geometry.
+    fn check(&self, _c: &Construction) -> Result<(), GeometryError> {
+        Ok(())
+    }
+
+    /// Where a point asked for at `at` goes, or `None` where there is no place for it.
+    fn admit(&self, at: Vec2) -> Option<Vec2> {
+        Some(at)
+    }
+
+    /// The points that are defined.
+    fn positions(&self, c: &Construction) -> HashMap<ObjectId, Vec2>;
+
+    /// Whether there is such a line or other curve now.
+    fn curve_defined(&self, c: &Construction, id: ObjectId) -> bool;
+
+    /// The same for any object.
+    fn object_defined(&self, c: &Construction, id: ObjectId) -> bool;
+
+    /// Where two curves meet, in the order that the number of an intersection counts.
+    fn meetings(&self, c: &Construction, first: ObjectId, second: ObjectId) -> Vec<Vec2>;
+
+    /// The parameters of a point that goes once along a curve; `None` when none runs along it.
+    fn range(&self, _c: &Construction, _curve: ObjectId) -> Option<(f64, f64)> {
+        None
+    }
+
+    /// The parameter of the place on a curve nearest to `near`.
+    fn project(&self, _c: &Construction, _curve: ObjectId, _near: Vec2) -> Option<f64> {
+        None
+    }
+
+    /// Every curve as it is drawn, in ID order.
+    fn curves(&self, c: &Construction, pixels_per_unit: f64, tolerance_px: f64) -> Vec<Drawn>;
+
+    /// Every angle as `(id, vertex, first arm, anticlockwise sweep, size)`.
+    fn angles(&self, _c: &Construction) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {
+        Vec::new()
+    }
+
+    fn measurements(&self, _c: &Construction, _pixels_per_unit: f64) -> Vec<Measurement> {
+        Vec::new()
+    }
+
+    /// The picture as it is exported, where it is more than the curves and points.
+    fn scene(&self, _c: &Construction) -> Option<Scene> {
+        None
+    }
+
+    /// The figure in space, `rise` of the way from the flat picture. A geometry without a 3D view has none.
+    fn items(&self, _c: &Construction, _rise: f64) -> Vec<Item> {
+        Vec::new()
+    }
+
+    /// The place under a ray in the 3D view.
+    fn under(&self, _c: &Construction, _origin: Vec3, _direction: Vec3) -> Option<Vec2> {
+        None
+    }
+
+    /// How the flat picture lies in space (see `Construction::flat_in_space`).
+    fn lies(&self, _c: &Construction) -> Option<(f64, u8, Vec2)> {
+        None
+    }
+
+    /// The figure of `c` when these settings take the place of its own. The places of its points stay unless this says otherwise.
+    fn changed(&self, _c: &mut Construction) {}
+
+    /// What the app wants to know of this geometry alone.
+    fn ask(&self, _c: &Construction, _what: &str, _with: &[f64]) -> Vec<f64> {
+        Vec::new()
+    }
+}
+
+impl Construction {
+    /// An empty document of a geometry that has a module here.
+    pub fn new_plane(config: PlaneConfig) -> Self {
+        Self {
+            geometry: GeometryConfig {
+                plane: Some(config),
+                ..GeometryConfig::new(config.family())
+            },
+            ..Self::new()
+        }
+    }
+
+    /// The geometry of this document, when it has a module here.
+    pub(crate) fn own_plane(&self) -> Option<&dyn Plane> {
+        self.geometry.plane.as_ref().map(PlaneConfig::plane)
+    }
+
+    pub(crate) fn validate_plane(&self) -> Result<(), GeometryError> {
+        let wrong = |what: &str| Err(GeometryError::InvalidProject(what.into()));
+        let Some(plane) = self.own_plane() else {
+            return wrong("this geometry needs its settings");
+        };
+        if !self.solids.is_empty() || !self.constraints.is_empty() {
+            return wrong("solids and constraints are not supported in this geometry");
+        }
+        if !self.objects.iter().all(|o| plane.supports(&o.kind)) {
+            return wrong("some of these objects are not supported in this geometry");
+        }
+        let homeless = |o: &crate::GeometryObject| matches!(o.kind, ObjectKind::Point { position } if plane.admit(position) != Some(position));
+        if self.objects.iter().any(homeless) {
+            return wrong("a point is where this geometry has no place");
+        }
+        plane.check(self)
+    }
+
+    /// The same figure with other settings of its geometry.
+    pub(crate) fn with_plane(&self, config: PlaneConfig) -> Result<Self, GeometryError> {
+        if self.geometry.family != config.family() || !config.plane().is_valid() {
+            return Err(GeometryError::InvalidProject(
+                "this geometry cannot have these settings".into(),
+            ));
+        }
+        let mut out = self.clone();
+        config.plane().changed(&mut out);
+        out.geometry.plane = Some(config);
+        out.validate()?;
+        Ok(out)
+    }
+
+    /// Adds what only this geometry can build. It must be there now.
+    pub fn add_built(
+        &mut self,
+        what: Built,
+        of: Vec<ObjectId>,
+        numbers: Vec<f64>,
+    ) -> Result<ObjectId, GeometryError> {
+        let kind = ObjectKind::Built { what, of, numbers };
+        for id in kind.dependencies() {
+            self.get(id).ok_or(GeometryError::UnknownObject(id))?;
+        }
+        let known = self.own_plane().is_some_and(|plane| plane.supports(&kind));
+        if !known {
+            return Err(GeometryError::InvalidProject(
+                "this object exists only in another geometry".into(),
+            ));
+        }
+        let id = self.push_object(kind)?;
+        if let Err(error) = self.validate_plane() {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    /// Whether the geometry of this document has a module here.
+    pub fn has_own_plane(&self) -> bool {
+        self.geometry.plane.is_some()
+    }
+
+    /// The figure of such a geometry in space, `rise` of the way from the flat picture.
+    pub fn plane_items(&self, rise: f64) -> Vec<Item> {
+        self.own_plane()
+            .map_or_else(Vec::new, |plane| plane.items(self, rise))
+    }
+
+    /// The place of such a geometry under a ray in its 3D view.
+    pub fn plane_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        self.own_plane()?.under(self, origin, direction)
+    }
+
+    /// What the app asks of this geometry alone; nothing in the others.
+    pub fn ask_plane(&self, what: &str, with: &[f64]) -> Vec<f64> {
+        self.own_plane()
+            .map_or_else(Vec::new, |plane| plane.ask(self, what, with))
+    }
+}

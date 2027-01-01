@@ -13,7 +13,7 @@
   import Slider from './Slider.svelte';
   import MathText from './lib/MathText.svelte';
   import { scrolls } from './lib/scroll';
-  import { FOLDERS, PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, movesPoints, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
+  import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, movesPoints, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
   import type { Construction, DomainKind, FlowKind, PaperColours, PaperConfig, PaperKind, PnmEngine, PolyhedronKind } from './lib/types';
   import { embedded } from './lib/embed';
@@ -407,8 +407,8 @@
 
   $: entry = entryOf(snapshot.geometry)?.id ?? null;
   /** Goes to a geometry of the list, over the flat plane where the document is one that can be bent. */
-  /** Those of Riemann's folder are planes on a surface that is seen in space. */
-  const IN_SPACE = new Set<EntryId>(FOLDERS.find((folder) => folder.id === 'riemann')!.parts.flatMap((part) => part.rows.map((row) => row.id)));
+  /** These are planes on a surface that is seen in space. */
+  const IN_SPACE = new Set<EntryId>(['holes', 'wormhole', 'saddle', 'wheel', 'strings', 'polyhedral', 'torus', 'mobius', 'klein_bottle'] satisfies SpaceId[]);
   async function choose(next: EntryId): Promise<void> {
     if (next === 'lp' || next === 'hexagonal') {
       planeOpen = null;

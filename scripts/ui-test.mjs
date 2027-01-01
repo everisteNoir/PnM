@@ -3472,12 +3472,12 @@ const TESTS = [
     };
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
     let rows = await listed();
-    expect(rows === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle', `with a drawing on the saddle there are ${rows}`);
+    expect(rows === 'Torus,Möbius strip,Klein bottle,Cosmic strings,Polyhedra,Black holes,Wormhole,Saddle*,Pottery', `with a drawing on the saddle there are ${rows}`);
     expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
     await choose(page, 'Wormhole');
     await page.until(`!document.querySelector('.geo-list') && JSON.parse(localStorage.getItem('pnm-autosave')).geometry.surface.kind === 'wormhole'`, 'the wormhole');
     rows = await listed();
-    expect(rows === 'Black holes,Wormhole*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle', `off the saddle there are ${rows}`);
+    expect(rows === 'Torus,Möbius strip,Klein bottle,Cosmic strings,Polyhedra,Black holes,Wormhole*,Pottery', `off the saddle there are ${rows}`);
     await page.key('Escape');
     const domains = `[...document.querySelectorAll('.domain-row[aria-label="Domain"] button[role="radio"]')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
@@ -6120,19 +6120,19 @@ const TESTS = [
     const list = async () => { if (!(await page.evaluate(`!!document.querySelector('.geo-list')`))) await page.press('button[aria-label="Geometry"]'); await page.until(`!!document.querySelector('.geo-list')`, 'the list of geometries'); };
     const folders = () => page.evaluate(`[...document.querySelectorAll('.geo-list .geo-head')].map((head) => head.querySelector('b').textContent + ': ' + [...(document.getElementById(head.getAttribute('aria-controls'))?.querySelectorAll('.geo-row') ?? [])].map((row) => row.dataset.geometry).join(' ')).join(' | ')`);
     await list();
-    const all = 'Riemann: holes wormhole wheel strings polyhedral torus mobius klein_bottle | Finsler: lp hexagonal hilbert | Incidence: projective inversive finite | Constructions: origami';
+    const all = 'Riemann: torus mobius klein_bottle strings polyhedral holes wormhole wheel | Finsler: lp hexagonal hilbert | Without lengths: projective inversive | Other numbers: finite | Constructions: origami';
     const reopen = async () => {
       await page.key('Escape');
       await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
       await list();
     };
     // All of them are closed at first, and one that is opened stays so on this device.
-    expect((await folders()) === 'Riemann:  | Finsler:  | Incidence:  | Constructions: ', `at first the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler:  | Without lengths:  | Other numbers:  | Constructions: ', `at first the list is ${await folders()}`);
     const fold = () => page.press('.geo-head[aria-controls="geo-finsler"]');
     await fold();
     await page.until(`document.querySelectorAll('#geo-finsler .geo-row').length === 3 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.id === 'geo-finsler')`, 'the folder to open');
     await reopen();
-    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Incidence:  | Constructions: ', `with one folder open the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Without lengths:  | Other numbers:  | Constructions: ', `with one folder open the list is ${await folders()}`);
     await fold();
     await page.until(`!document.querySelector('#geo-finsler')`, 'the folder to close');
     await openFolders(page);

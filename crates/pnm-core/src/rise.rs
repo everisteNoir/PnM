@@ -387,6 +387,9 @@ impl Construction {
     /// nothing is known of it.
     pub fn flat_in_space(&self) -> Option<(f64, u8, Vec2)> {
         let about = Vec2::ZERO;
+        if let Some(plane) = self.own_plane() {
+            return plane.lies(self);
+        }
         if let Some(surface) = self.geometry.surface {
             return Some((surface.unit(), u8::from(surface.glue().is_some()), about));
         }

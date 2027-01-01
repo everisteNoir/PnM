@@ -122,37 +122,45 @@ export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'p
 export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami';
 export interface Entry { id: EntryId; name: string; says: string; icon: string }
 /** They stand in folders, each for the larger geometry that they are cases of: the measure changes from place to place
- * (Riemann), from one direction to another (Finsler), or there is none and only what lies on what counts (incidence). In the
- * last one it is the plane of Euclid, but something else draws the lines. */
+ * (Riemann) or from one direction to another too (Finsler), there is none, or the coordinates are numbers of another kind. In the
+ * last folder it is the plane of Euclid, but something else draws the lines. In each part the ones nearest to Euclid come first. */
 export const FOLDERS: { id: string; name: string; says: string; parts: { name: string; rows: Entry[] }[] }[] = [
-  { id: 'riemann', name: 'Riemann', says: 'curved differently at each place', parts: [
+  { id: 'riemann', name: 'Riemann', says: 'a ruler for each place', parts: [
+    { name: 'Sides glued', rows: [
+      { id: 'torus', name: 'Torus', says: 'Leave on one side, enter on the other', icon: geometryOf('torus').icon },
+      { id: 'mobius', name: 'Möbius strip', says: 'Come back as your mirror image', icon: geometryOf('mobius').icon },
+      { id: 'klein_bottle', name: 'Klein bottle', says: 'No inside and no outside', icon: geometryOf('klein_bottle').icon },
+    ] },
+    { name: 'With tips', rows: [
+      { id: 'strings', name: 'Cosmic strings', says: 'Flat, with a wedge cut out', icon: '<path d="M18.500 6.500a8.500 8.500 0 1 0 0 11" /><path d="M18.500 6.500 12 12l6.500 5.500" stroke-dasharray="2 2.200" /><circle cx="12" cy="12" r="1.700" fill="currentColor" stroke="none" />' },
+      { id: 'polyhedral', name: 'Polyhedra', says: 'A solid cut open and laid flat', icon: geometryOf('polyhedral').icon },
+    ] },
     { name: 'Curved', rows: [
       { id: 'holes', name: 'Black holes', says: 'Masses that bend light', icon: geometryOf('riemannian').icon },
       { id: 'wormhole', name: 'Wormhole', says: 'Two planes joined at a neck', icon: '<ellipse cx="12" cy="4.500" rx="8.500" ry="2" /><path d="M3.500 4.500c5 3 5 12 0 15M20.500 4.500c-5 3-5 12 0 15" /><path d="M3.500 19.500c0 2.700 17 2.700 17 0" />' },
       { id: 'saddle', name: 'Saddle', says: 'Bent up one way and down the other', icon: '<path d="M3 7c3 7 5.500 9 9 9s6-2 9-9M3 7c4 2 5.500-2 9-2s5 4 9 2M12 5v11" />' },
       { id: 'wheel', name: 'Pottery', says: 'Turn your own surface on a wheel', icon: '<path d="M8 3.500h8M9 3.500c.3 3.500-4 5-4 10 0 4 2 7 4 7h6c2 0 4-3 4-7 0-5-4.300-6.500-4-10" /><path d="M5 13c3 1.800 11 1.800 14 0" />' },
     ] },
-    { name: 'With tips', rows: [
-      { id: 'strings', name: 'Cosmic strings', says: 'Flat, with a wedge cut out', icon: '<path d="M18.500 6.500a8.500 8.500 0 1 0 0 11" /><path d="M18.500 6.500 12 12l6.500 5.500" stroke-dasharray="2 2.200" /><circle cx="12" cy="12" r="1.700" fill="currentColor" stroke="none" />' },
-      { id: 'polyhedral', name: 'Polyhedra', says: 'A solid cut open and laid flat', icon: geometryOf('polyhedral').icon },
-    ] },
-    { name: 'Sides glued', rows: [
-      { id: 'torus', name: 'Torus', says: 'Leave on one side, enter on the other', icon: geometryOf('torus').icon },
-      { id: 'mobius', name: 'Möbius strip', says: 'Come back as your mirror image', icon: geometryOf('mobius').icon },
-      { id: 'klein_bottle', name: 'Klein bottle', says: 'No inside and no outside', icon: geometryOf('klein_bottle').icon },
-    ] },
   ] },
   { id: 'finsler', name: 'Finsler', says: 'a ruler for each direction', parts: [
-    { name: 'Finsler', rows: [
+    { name: 'Alike everywhere', rows: [
       { id: 'lp', name: '$\\ell_p$', says: 'Taxicab, Euclid and all between', icon: '<path d="M12 3.500 20.500 12 12 20.500 3.500 12Z" /><circle cx="12" cy="12" r="8.500" opacity=".5" />' },
-      { id: 'hexagonal', name: 'Hexagonal', says: 'Shape the unit circle by hand', icon: '<path d="M7.700 4.500h8.600L20.600 12l-4.300 7.500H7.700L3.400 12Z" /><circle cx="12" cy="12" r="1.500" fill="currentColor" stroke="none" />' },
+      { id: 'hexagonal', name: 'Shaped norm', says: 'Shape the unit circle by hand', icon: '<path d="M7.700 4.500h8.600L20.600 12l-4.300 7.500H7.700L3.400 12Z" /><circle cx="12" cy="12" r="1.500" fill="currentColor" stroke="none" />' },
+    ] },
+    { name: 'Different at each place', rows: [
       { id: 'hilbert', name: 'Hilbert', says: 'Endless inside a polygon', icon: geometryOf('hilbert').icon },
     ] },
   ] },
-  { id: 'incidence', name: 'Incidence', says: 'only what lies on what', parts: [
-    { name: 'Incidence', rows: [
+  { id: 'unmeasured', name: 'Without lengths', says: 'what meets what, and no ruler', parts: [
+    { name: 'Lines', rows: [
       { id: 'projective', name: 'Projective', says: 'Points and lines, no lengths', icon: geometryOf('projective').icon },
+    ] },
+    { name: 'Circles', rows: [
       { id: 'inversive', name: 'Inversive', says: 'Circles, lines and Möbius maps', icon: geometryOf('inversive').icon },
+    ] },
+  ] },
+  { id: 'numbers', name: 'Other numbers', says: 'coordinates of another kind', parts: [
+    { name: 'Numbers', rows: [
       { id: 'finite', name: 'Finite', says: 'Whole numbers mod a prime', icon: geometryOf('finite').icon },
     ] },
   ] },

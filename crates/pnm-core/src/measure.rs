@@ -136,6 +136,8 @@ impl Quantity {
                 self,
                 Self::Distance | Self::Length | Self::Radius | Self::Area
             ),
+            _ => crate::planes::PlaneConfig::usual(family)
+                .is_some_and(|config| config.plane().measures(self)),
         }
     }
 }
@@ -589,6 +591,9 @@ impl Construction {
         }
         if self.is_finite_plane() {
             return self.finite_measurements();
+        }
+        if let Some(plane) = self.own_plane() {
+            return plane.measurements(self, pixels_per_unit);
         }
         if self.is_metric_plane() {
             return self.metric_measurements(pixels_per_unit);

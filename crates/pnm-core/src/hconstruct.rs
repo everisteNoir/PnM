@@ -814,6 +814,7 @@ impl Construction {
                     | ObjectKind::Boost { .. }
                     | ObjectKind::Hole { .. }
                     | ObjectKind::Beam { .. }
+                    | ObjectKind::Built { .. }
             ),
             GeometryFamily::Hyperbolic => matches!(
                 kind,
@@ -871,6 +872,7 @@ impl Construction {
             GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
                 Self::glued_kind_supported(kind)
             }
+            _ => (self.own_plane()).is_some_and(|plane| plane.supports(kind)),
         }
     }
 
@@ -1010,6 +1012,9 @@ impl Construction {
     /// cannot go there. In the disk a point must be inside it or on its boundary circle; the
     /// boundary is at infinity, and a point there is made exactly unit. In a finite plane it goes to the nearest point.
     pub(crate) fn admit_position(&self, position: Vec2) -> Option<Vec2> {
+        if let Some(plane) = self.own_plane() {
+            return plane.admit(position);
+        }
         if let Some(glue) = self.glue() {
             return glue.wrap(position).map(|(at, _)| at);
         }

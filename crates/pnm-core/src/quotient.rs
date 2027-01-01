@@ -1194,6 +1194,8 @@ impl Construction {
             self.polyhedron_meetings(first, second)
         } else if self.is_finite_plane() {
             self.finite_meetings(first, second)
+        } else if let Some(plane) = self.own_plane() {
+            plane.meetings(self, first, second)
         } else {
             return Err(GeometryError::InvalidProject(
                 "this geometry does not choose a meeting by place".into(),

@@ -19,7 +19,7 @@ A norm is fixed by its **unit circle**, the points at distance 1 from the origin
 | **ℓp**, p = 2 | round circle | the Euclidean distance |
 | **ℓp**, p = ∞ | square | the Chebyshev distance `max(|Δx|, |Δy|)` |
 | **ℓp**, other p | rounded square | `(|Δx|^p + |Δy|^p)^(1/p)` |
-| **Hexagonal** | regular hexagon, or the polygon you make of it | the distance of a hexagonal grid; a Radon plane, where perpendicularity goes both ways |
+| **Shaped norm** | regular hexagon, or the polygon you make of it | the distance of a hexagonal grid; a Radon plane, where perpendicularity goes both ways |
 
 In an ℓp plane the bottom panel has a **p** slider. Its marks are **1 taxicab**, **2 Euclid** and **∞ Chebyshev**. The slider is linear in 1/p, so ∞ sits at its right end. Circles change shape as it moves. As with the K and Time sliders, the lengths drawn keep their measures where the new norm allows it, and the points move as little as they must. One drag is one undo step.
 

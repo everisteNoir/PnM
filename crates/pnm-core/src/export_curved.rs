@@ -114,7 +114,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
             | GeometryFamily::Inversive
-    );
+    ) || construction.own_plane().is_some();
     // The domain of a Hilbert geometry is always in the picture.
     let domain: Vec<Vec2> = construction
         .metric_boundary()

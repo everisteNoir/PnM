@@ -242,6 +242,7 @@ impl ObjectKind {
             }
             Self::Orthogonal { to: all }
             | Self::Apollonius { to: all, .. }
+            | Self::Built { of: all, .. }
             | Self::Polygon { vertices: all }
             | Self::ConicFive { points: all }
             | Self::ConicTangents { lines: all }
@@ -486,7 +487,8 @@ impl Construction {
                                 moved.y.abs() <= std::f64::consts::FRAC_PI_2
                             }
                             GeometryFamily::Finite => self.admit_position(moved) == Some(moved),
-                            _ => true,
+                            _ => (self.own_plane())
+                                .is_none_or(|plane| plane.admit(moved) == Some(moved)),
                         }
                 }
                 _ => true,

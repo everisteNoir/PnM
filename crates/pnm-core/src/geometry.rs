@@ -12,6 +12,7 @@
 //! and written unchanged.
 
 use crate::bend::MIN_CURVATURE;
+use crate::planes::PlaneConfig;
 use crate::{GeometryError, MAX_ABS_COORDINATE};
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,8 @@ pub enum GeometryFamily {
     Finite,
     /// The Euclidean plane with a sheet of paper on it, its `paper` config, that can be folded (see `origami`).
     Origami,
+    /// The plane in which falling lines bend at the y-axis (see `planes::moulton`).
+    Moulton,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -92,6 +95,8 @@ pub enum GeometryModel {
     HilbertDomain,
     /// A plane of stretched lengths, in coordinates that show its angles as they are.
     ConformalPlane,
+    /// A geometry with a module in `planes`, drawn as that says.
+    OwnPlane,
     /// The plane of inversive geometry.
     InversivePlane,
     /// The surface of a solid cut open along some of its edges and laid flat.
@@ -502,6 +507,9 @@ pub struct GeometryConfig {
     /// The sheet of paper; only an origami document has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<PaperConfig>,
+    /// The settings of a geometry that has a module in `planes`; only those families have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<PlaneConfig>,
     /// The norm or domain a plane is still on its way from. A matter of the picture while it changes: it is in no file.
     #[serde(skip)]
     pub passing: Option<Passing>,
@@ -545,15 +553,7 @@ impl GeometryFamily {
             | Self::Origami => Some(0.0),
             Self::Hyperbolic => Some(-1.0),
             Self::Spherical | Self::Elliptic => Some(1.0),
-            Self::Projective
-            | Self::Curvature
-            | Self::CayleyKlein
-            | Self::Normed
-            | Self::Hilbert
-            | Self::Riemannian
-            | Self::Inversive
-            | Self::Polyhedral
-            | Self::Finite => None,
+            _ => None,
         }
     }
 
@@ -564,7 +564,10 @@ impl GeometryFamily {
 
     /// Whether lengths and angles mean something in this family.
     pub fn has_metric(self) -> bool {
-        !matches!(self, Self::Projective | Self::Inversive | Self::Finite)
+        match PlaneConfig::usual(self) {
+            Some(config) => config.plane().measures(crate::measure::Quantity::Distance),
+            None => !matches!(self, Self::Projective | Self::Inversive | Self::Finite),
+        }
     }
 
     /// The model a family uses unless the document says otherwise.
@@ -588,6 +591,7 @@ impl GeometryFamily {
             Self::Polyhedral => GeometryModel::PolyhedronNet,
             Self::Finite => GeometryModel::FiniteGrid,
             Self::Origami => GeometryModel::PaperSheet,
+            _ => GeometryModel::OwnPlane,
         }
     }
 }
@@ -615,6 +619,7 @@ impl GeometryConfig {
                 p: crate::finite::DEFAULT_MODULUS,
             }),
             paper: (family == GeometryFamily::Origami).then(|| PaperConfig::of(PaperKind::Square)),
+            plane: PlaneConfig::usual(family),
             passing: None,
         }
     }
@@ -697,17 +702,21 @@ impl GeometryConfig {
             (GeometryFamily::Origami, None) => false,
             (_, paper) => paper.is_none(),
         };
-        let measured =
-            !matches!(
-                self.family,
-                GeometryFamily::Normed
-                    | GeometryFamily::Hilbert
-                    | GeometryFamily::Riemannian
-                    | GeometryFamily::Inversive
-                    | GeometryFamily::Polyhedral
-                    | GeometryFamily::Finite
-                    | GeometryFamily::Origami
-            ) || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
+        let plane = match (PlaneConfig::usual(self.family), self.plane) {
+            (Some(_), Some(p)) => p.family() == self.family && p.plane().is_valid(),
+            (usual, plane) => usual.is_none() && plane.is_none(),
+        };
+        let measured = !matches!(
+            self.family,
+            GeometryFamily::Normed
+                | GeometryFamily::Hilbert
+                | GeometryFamily::Riemannian
+                | GeometryFamily::Inversive
+                | GeometryFamily::Polyhedral
+                | GeometryFamily::Finite
+                | GeometryFamily::Origami
+        ) && self.plane.is_none()
+            || self.curvature.is_none() && self.unit.is_none() && self.signature.is_none();
         if !curvature
             || !unit
             || !signature
@@ -721,6 +730,7 @@ impl GeometryConfig {
             || !space
             || !finite
             || !paper
+            || !plane
             || !measured
         {
             return Err(GeometryError::InvalidProject(

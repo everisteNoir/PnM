@@ -1313,6 +1313,62 @@ impl History {
         Ok(())
     }
 
+    /// Gives a geometry that has a module in `planes` other settings; one drag (see `begin_action`) is one undo step. Every
+    /// step of it is worked out from the figure as it was when it began.
+    pub fn set_plane(
+        &mut self,
+        construction: &mut Construction,
+        config: crate::planes::PlaneConfig,
+    ) -> Result<(), GeometryError> {
+        match self.undo.last_mut() {
+            Some(Operation::Bend { before, after })
+                if self.gesture_open && before.geometry.family == config.family() =>
+            {
+                **after = before.with_plane(config)?;
+                *construction = (**after).clone();
+                self.redo.clear();
+            }
+            _ => {
+                let after = construction.with_plane(config)?;
+                if after != *construction {
+                    self.push(Operation::Bend {
+                        before: Box::new(construction.clone()),
+                        after: Box::new(after.clone()),
+                    });
+                    self.gesture_open = true;
+                    *construction = after;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds what only this geometry can build, all of it as one undoable step.
+    pub fn add_built(
+        &mut self,
+        construction: &mut Construction,
+        kinds: Vec<ObjectKind>,
+    ) -> Result<Vec<ObjectId>, GeometryError> {
+        let mut after = construction.clone();
+        let mut made = Vec::with_capacity(kinds.len());
+        for kind in kinds {
+            let ObjectKind::Built { what, of, numbers } = kind else {
+                return Err(GeometryError::InvalidProject(
+                    "this is not built in one geometry alone".into(),
+                ));
+            };
+            made.push(after.add_built(what, of, numbers)?);
+        }
+        self.push(Operation::AddMany {
+            added: after.objects[construction.objects.len()..].to_vec(),
+            next_id_before: construction.next_id,
+            constraints_before: Vec::new(),
+            constraints_after: Vec::new(),
+        });
+        *construction = after;
+        Ok(made)
+    }
+
     /// Gives black holes another mass; one drag of the slider (see `begin_action`) is one undo step.
     pub fn set_masses(
         &mut self,

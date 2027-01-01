@@ -467,6 +467,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::SteinerChain { .. }
             | ObjectKind::Gasket { .. }
             | ObjectKind::Flow { .. }
+            | ObjectKind::Built { .. }
             | ObjectKind::ConicPole { .. }
             | ObjectKind::HarmonicConjugate { .. }
             | ObjectKind::ProjectiveImage { .. }
