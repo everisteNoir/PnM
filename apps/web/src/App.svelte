@@ -5678,6 +5678,14 @@
     void showLinked().then(() => { setMode(openedIn); if (mode === '2d') fitView(); });
   }
 
+  /** What the example that was opened last says: it is longer than other words, and stands on glass. */
+  let told = '';
+  /** The words on glass fade where they stand, while the next ones come. */
+  function dissolves(node: HTMLElement) {
+    if (!node.classList.contains('told')) return { duration: 0 };
+    const { offsetLeft, offsetTop, offsetWidth } = node, apart = getComputedStyle(node).position === 'fixed';
+    return { duration: 240, css: (t: number) => `opacity:${t};${apart ? '' : `position:absolute;left:${offsetLeft}px;top:${offsetTop}px;width:${offsetWidth}px;max-width:none;`}` };
+  }
   function openExample(example: Example): void {
     if (!engine) return;
     try {
@@ -5687,7 +5695,7 @@
       importReport = null;
       filename = `${example.id}.pnm.json`;
       finishOpen();
-      status = example.blurb;
+      status = told = example.blurb;
       if (example.kind === '3D' && mode !== '3d') setMode('3d');
       const { seen, kind } = example;
       void tick().then(() => {
@@ -6372,7 +6380,7 @@
     <KnowledgeGuide family={snapshot.geometry?.symmetry ? 'symmetry' : family} hidden={landing || (family === 'euclidean' && !snapshot.geometry?.symmetry)} />
 
     <div class="hint" aria-live="polite">
-      {#key statusKey}<span in:glide={{ y: 5, duration: 220 }}><MathText text={status} /></span>{/key}
+      {#key statusKey}<span class:told={!!told && status === told} in:glide={{ y: 5, duration: 220 }} out:dissolves><MathText text={status} /></span>{/key}
       {#if tool === 'function'}
         <span class="formula" transition:glide={{ y: 0, duration: 200 }}>
           <label class="param">y = / equation <input bind:this={formulaInput} placeholder="sin(x)   or   x^2 + y^2 = 1   or   x >= 0, x + 2y < 4   or   (1, 2)" type="text" maxlength="512" autocomplete="off" spellcheck="false" bind:value={formula} oninput={updateSuggestions} onkeydown={formulaKey} onfocus={updateSuggestions} aria-label="Function formula" /></label>

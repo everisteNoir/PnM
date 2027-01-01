@@ -344,6 +344,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .hint { bottom: auto; top: 84px; }
 /* What an example shows takes a few lines: not one as wide as the screen. */
 .hint > span:not(.turning, .formula) { display: inline-block; max-width: min(100%, 620px); line-height: 1.5; text-wrap: balance; }
+.hint > span.told { padding: 7px 14px; border-radius: 16px; color: var(--text); text-shadow: none; background: var(--glass-solid); border: 1px solid var(--line); }
 @media (max-width: 760px) {
   .dock { top: 64px; bottom: auto; }
   .hint { top: 126px; }
@@ -529,6 +530,8 @@ html, body { touch-action: manipulation; }
   .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
   /* Four lines of it end below the panels. */
   .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 54px); max-width: calc(100vw - 24px); line-height: 1.35; }
+  /* Under the toolbar, where there is room for more than one line. */
+  .hint > span.told { position: fixed; top: 122px; left: 12px; right: 12px; max-width: none; width: fit-content; margin: 0 auto; }
   .hint .formula, .hint .formula .param { width: 100%; margin-left: 0; }
   .hint .formula .param { flex: 1; min-width: 0; white-space: nowrap; }
   .hint .formula .param input[type=text] { flex: 1; min-width: 0; }

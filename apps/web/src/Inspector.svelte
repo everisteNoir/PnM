@@ -277,8 +277,6 @@
     </section>
   {/if}
 
-  <Always {engine} {snapshot} bind:selectedId bind:marqueeIds {redraw} />
-
   <section class="inspector-section properties-section">
     <div class="panel-heading"><strong>Properties</strong></div>
     {#if selectedObject}
@@ -450,4 +448,6 @@
       <div class="inspector-empty"><strong>Nothing selected</strong><span>Pick an object on the canvas or in the list.</span></div>
     {/if}
   </section>
+
+  <Always {engine} {snapshot} bind:selectedId bind:marqueeIds {redraw} />
 </aside>

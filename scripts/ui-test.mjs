@@ -3911,6 +3911,7 @@ const TESTS = [
       expect((await page.evaluate(`document.querySelector('.hint').textContent.trim().length`)) > 60, `${title} does not say what it shows`);
     }
     expect((await page.draft()).geometry.gauge.q === 1, 'the normed example is not the taxicab plane');
+    await page.key('0');
     await page.until(`document.querySelector('.hint')?.textContent.includes('Fitted to construction')`, 'the camera to frame the circles by their points');
   }],
   ['names what a glued surface has no room for, and deletes it when asked', async (page) => {
@@ -6499,7 +6500,7 @@ const TESTS = [
     const horizon = async () => {
       await page.key('k', 'ctrl');
       await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
-      await page.type('Event horizon');
+      await page.type('Cosmic event horizon');
       await page.key('Enter');
       await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
       await page.click(860, 360);
