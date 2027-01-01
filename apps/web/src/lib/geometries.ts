@@ -559,7 +559,7 @@ const WITHOUT: Record<Exclude<GeometryId, keyof typeof HAS>, ReadonlySet<string>
 };
 /** Where there are regions of nearest places. */
 const NEAREST: GeometryId[] = ['euclidean', 'hyperbolic', 'spherical', 'normed', 'hilbert'];
-/** Tools that only some geometries have; in their families they stand after those of the Euclidean plane. */
+/** Tools that only some geometries have; in their families they stand after those of the Euclidean plane, unless it has them too. */
 const ONLY_IN: Record<string, GeometryId[]> = {
   antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'],
   limiting_parallel: ['hyperbolic', 'cayley_klein'], common_perpendicular: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'],
@@ -576,7 +576,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   fold: ['origami'], fold_2: ['origami'], fold_3: ['origami'], fold_4: ['origami'], fold_5: ['origami'], fold_6: ['origami'], fold_7: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'], repeat: ['origami'], cut: ['origami'],
 };
 /** Whether a tool is one the Euclidean plane does not have. */
-export const isExtra = (tool: string): boolean => tool in ONLY_IN;
+export const isExtra = (tool: string): boolean => tool in ONLY_IN && !ONLY_IN[tool].includes('euclidean');
 export const toolAvailable = (geometry: string | undefined, tool: string, place?: PlaceKind | null): boolean => {
   if (tool === 'hole' && place || tool === 'string' && place !== 'strings') return false;
   const { id } = geometryOf(geometry);
