@@ -22,9 +22,14 @@ const MOST_COPIES: usize = 6_000;
 const ONE: f64 = 1e-5;
 /// The numbers are found again by this sum of them, in which hardly any two different ones agree.
 const ODD: [f64; 4] = [0.831_470, 0.555_570, -0.980_785, 0.707_107];
-/// A place farther out than this, in units and in pixels, is not followed to where the copies get smaller and smaller.
+/// The height, in pixels, under which a place is a point of the limit set. Points that follow each other are a few times as far
+/// apart, so this is less than a pixel.
+const LEAST_PX: f64 = 0.5;
+/// A place farther out than this, in units and in pixels, is followed only while it is high beside how far out it is, and
+/// up to so many times as far.
 const FAR: f64 = 30.0;
 const FAR_PX: f64 = 1500.0;
+const FARTHEST: f64 = 1000.0;
 /// When there are too many maps, what is no larger than this many of the least sizes counts as a point of the limit set.
 const COARSE: f64 = 8.0;
 /// The least size on the sphere, whose radius is 1.
@@ -360,16 +365,7 @@ impl Group {
     /// All of it as polylines of the picture, with NaN between them.
     pub(super) fn draw(&self, by: Mobius, pencil: &Pencil) -> Vec<f64> {
         let pixels = pencil.pixels;
-        let far = FAR.max(FAR_PX / pixels);
-        let size = |[a, _, _, d]: Place| {
-            let (height, out) = (1.0 / d, (a / d).sqrt());
-            if out > far && height < 0.25 * out {
-                0.0
-            } else {
-                height * pixels / LEAST_CIRCLE_PX
-            }
-        };
-        let found = self.found(by, &size);
+        let found = self.found(by, &|place| flat_size(place, pixels));
         let mut out: Vec<f64> = Vec::new();
         let mut add = |run: &[f64]| {
             if !out.is_empty() && !run.is_empty() {
@@ -377,14 +373,14 @@ impl Group {
             }
             out.extend_from_slice(run);
         };
-        let near = |s: Spot| s.at().filter(|p| p.length() <= REACH);
+        let within = |s: Spot, far: f64| s.at().filter(|p| p.length() <= far);
         let large = |c: Cycle| c.a.abs() * LEAST_CIRCLE_PX <= pixels;
         self.copies(&found, &large, &mut |copy| {
             let mut run = Vec::new();
             match copy {
                 Ok(track) => pencil.track(&track, Mobius::IDENTITY, &mut run),
                 Err(spot) => {
-                    if let Some(p) = near(spot) {
+                    if let Some(p) = within(spot, REACH) {
                         let r = POINT_PX / pixels;
                         let corner = |k: i32| p + super::unit(f64::from(k) * 0.25 * super::PI) * r;
                         run.extend((0..=8).map(corner).flat_map(|p| [p.x, p.y]));
@@ -393,12 +389,13 @@ impl Group {
             }
             add(&run);
         });
-        let half = DOT_PX / pixels;
+        // Farther out the search has ended too early to say where the points are.
+        let (half, far) = (DOT_PX / pixels, FAR.max(FAR_PX / pixels));
         for (at, end) in &found.limit {
-            let Some(p) = near(*at) else {
+            let Some(p) = within(*at, far) else {
                 continue;
             };
-            match end.and_then(near) {
+            match end.and_then(|end| within(end, far)) {
                 Some(q) if q.distance(p) > half => add(&[p.x, p.y, q.x, q.y]),
                 _ => add(&[p.x - half, p.y, p.x + half, p.y]),
             }
@@ -441,6 +438,17 @@ impl Group {
     }
 }
 
+/// How large things are at a place in the flat picture, in the least sizes that are seen.
+fn flat_size([a, _, _, d]: Place, pixels: f64) -> f64 {
+    let far = FAR.max(FAR_PX / pixels);
+    let (height, out) = (1.0 / d, (a / d).sqrt());
+    if out > far && (height < 0.25 * out || out > FARTHEST * far) {
+        0.0
+    } else {
+        height * pixels / LEAST_PX
+    }
+}
+
 /// Two directions along the sphere at one of its points.
 fn beside(at: Vec3) -> (Vec3, Vec3) {
     let e = if at.z.abs() < 0.9 {
@@ -450,4 +458,332 @@ fn beside(at: Vec3) -> (Vec3, Vec3) {
     };
     let e = e.scale(1.0 / e.length());
     (e, at.cross(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{across, kissing, packed_circles};
+    use super::*;
+    use crate::geometry::GeometryFamily;
+    use crate::space::ItemKind;
+    use crate::{Construction, GeometryError, History, ObjectId, ObjectKind};
+
+    fn v(x: f64, y: f64) -> Vec2 {
+        Vec2::new(x, y)
+    }
+
+    fn circle(x: f64, y: f64, r: f64) -> Cycle {
+        Cycle {
+            a: 1.0 / r,
+            b: v(x, y) * (-1.0 / r),
+            d: (x * x + y * y - r * r) / r,
+        }
+    }
+
+    /// The line through the origin at so many degrees.
+    fn line(degrees: f64) -> Cycle {
+        let (up, along) = degrees.to_radians().sin_cos();
+        Cycle {
+            a: 0.0,
+            b: v(-up, along),
+            d: 0.0,
+        }
+    }
+
+    fn mirrors(of: &[Cycle]) -> Group {
+        let maps = of.iter().map(|c| Map::mirror(*c).unwrap());
+        Group::new(maps.collect(), Vec::new())
+    }
+
+    fn found(group: &Group, pixels: f64) -> Found {
+        group.found(Mobius::IDENTITY, &|place| flat_size(place, pixels))
+    }
+
+    #[test]
+    fn a_map_after_its_inverse_is_none() {
+        let turn = Mobius::new([v(1.0, 0.5), v(0.3, -2.0), v(0.1, 0.4), v(1.5, 0.0)]).unwrap();
+        let both = [Map::of(turn), Map::mirror(circle(1.0, -0.5, 1.7)).unwrap()];
+        let twice = both[0].after(both[1]);
+        for map in [both[0], both[1], twice] {
+            for p in [v(0.3, 0.4), v(-2.0, 1.0)] {
+                let (there, again) = (map.spot(Spot::of(p)), map.after(map.back()));
+                assert!(map.back().spot(there).at().unwrap().distance(p) < 1e-12);
+                assert!(!again.flips);
+                assert!(again.spot(Spot::of(p)).at().unwrap().distance(p) < 1e-12);
+            }
+        }
+        // One after the other is what the word says.
+        let p = Spot::of(v(0.7, 0.2));
+        assert!(twice.spot(p).is(both[0].spot(both[1].spot(p))));
+    }
+
+    #[test]
+    fn two_mirrors_that_are_apart_have_two_limit_points() {
+        // The points that the inversions in both circles exchange: x² = 3² - 1.
+        let found = found(
+            &mirrors(&[circle(-3.0, 0.0, 1.0), circle(3.0, 0.0, 1.0)]),
+            1e6,
+        );
+        let mut at: Vec<Vec2> = found.limit.iter().map(|(s, _)| s.at().unwrap()).collect();
+        at.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(at.len(), 2);
+        assert!(at[0].distance(v(-(8.0_f64.sqrt()), 0.0)) < 1e-5);
+        assert!(at[1].distance(v(8.0_f64.sqrt(), 0.0)) < 1e-5);
+    }
+
+    #[test]
+    fn a_map_that_stretches_leads_to_its_two_fixed_points() {
+        let twice = Mobius::new([v(2.0, 0.0), Vec2::ZERO, Vec2::ZERO, v(1.0, 0.0)]).unwrap();
+        let group = Group::new(Vec::new(), vec![Map::of(twice)]);
+        let found = found(&group, 100.0);
+        let ends: Vec<Option<Vec2>> = found.limit.iter().map(|(s, _)| s.at()).collect();
+        assert_eq!(ends.len(), 2);
+        let near = ends.iter().flatten().filter(|p| p.length() < 0.01).count();
+        let far = ends
+            .iter()
+            .filter(|p| p.is_none_or(|p| p.length() > 1e3))
+            .count();
+        assert_eq!((near, far), (1, 1));
+    }
+
+    #[test]
+    fn mirrors_at_right_angles_to_a_circle_have_their_limit_points_on_it() {
+        // Three apart, with their centres on the real line.
+        let apart = [
+            circle(-4.0, 0.0, 1.0),
+            circle(0.0, 0.0, 1.5),
+            circle(4.0, 0.0, 2.0),
+        ];
+        let some = found(&mirrors(&apart), 1e4).limit;
+        assert!(some.len() > 20);
+        for (at, _) in some {
+            assert!(at.at().unwrap().y.abs() < 1e-3);
+        }
+        // Three that touch one another: the circle through the places where they do, with the centre (0, 1/√3).
+        let root = 3.0_f64.sqrt();
+        let touching = [
+            circle(-1.0, 0.0, 1.0),
+            circle(1.0, 0.0, 1.0),
+            circle(0.0, root, 1.0),
+        ];
+        let all = found(&mirrors(&touching), 300.0).limit;
+        let off = |s: Spot| {
+            let p = s.at().unwrap();
+            (p.distance(v(0.0, 1.0 / root)) - 1.0 / root).abs()
+        };
+        assert!(all.len() > 300);
+        assert!(all.iter().all(|(at, _)| off(*at) < 3e-3));
+        // The strokes up to where two mirrors touch end there exactly.
+        let ends: Vec<Spot> = all.iter().filter_map(|(_, end)| *end).collect();
+        assert!(ends.len() > 100);
+        assert!(ends.iter().all(|end| off(*end) < 1e-6));
+    }
+
+    #[test]
+    fn mirrors_that_cross_make_a_finite_kaleidoscope() {
+        for n in 2..9_usize {
+            let group = mirrors(&[line(0.0), line(180.0 / n as f64)]);
+            let found = found(&group, 100.0);
+            assert_eq!((found.maps.len(), found.limit.len()), (2 * n, 0));
+            // The farthest is n steps away.
+            assert_eq!(found.maps.iter().map(|(_, steps)| *steps).max(), Some(n));
+        }
+    }
+
+    /// Four circles that touch one another, and the four mirrors through three of their places each.
+    fn packing() -> ([Cycle; 4], [Cycle; 4], [Cycle; 4]) {
+        let at = [v(1.0, 0.5), v(-1.5, 1.0), v(0.5, -2.0)].map(Spot::of);
+        let start = kissing(at).unwrap();
+        let [a, b, c, round] = start;
+        let d = a.plus(b).plus(c).plus(round.scaled(2.0));
+        let mirror = |p, q, r| across([p, q, r]).sized().unwrap();
+        let through = [
+            mirror(b, c, d),
+            mirror(c, d, a),
+            mirror(d, a, b),
+            mirror(a, b, c),
+        ];
+        (start, [a, b, c, d], through)
+    }
+
+    #[test]
+    fn four_mirrors_that_touch_one_another_have_a_packing_of_circles_for_their_limit_set() {
+        let (start, four, through) = packing();
+        for (i, one) in through.iter().enumerate() {
+            for other in &through[..i] {
+                assert!((one.dot(*other).abs() - 1.0).abs() < 1e-9);
+            }
+        }
+        let mut group = mirrors(&through);
+        let all = found(&group, 100.0);
+        assert!(all.maps.len() > 1000 && all.maps.len() <= MOST_MAPS + 8);
+        // No limit point is inside a circle of the packing. The sign of the outside is that at a place of two others.
+        let value = |c: Cycle, s: Spot| c.dot(s.form());
+        let side = value(start[0], Spot::of(v(0.5, -2.0))).signum();
+        for c in packed_circles(start, 5, 0.0) {
+            assert!(all.limit.iter().all(|(s, _)| side * value(c, *s) > -2e-3));
+        }
+        // And every circle is among them.
+        for c in packed_circles(start, 2, 0.0) {
+            let on = all.limit.iter().filter(|(s, _)| value(c, *s).abs() < 0.01);
+            assert!(on.count() > 30);
+        }
+        // What the group repeats of the four circles are circles of the packing, each once.
+        group.curves = four
+            .iter()
+            .map(|c| Track::whole(super::super::frame_of(*c).unwrap(), true))
+            .collect();
+        group.depth = 4;
+        let known = packed_circles(start, 7, 0.0);
+        let same = |a: Cycle, b: Cycle| {
+            let gap = |side: f64| a.plus(b.scaled(side)).largest();
+            gap(1.0).min(gap(-1.0)) < 1e-6 * a.largest()
+        };
+        let mut copies: Vec<Cycle> = Vec::new();
+        group.copies(&all, &|_| true, &mut |copy| {
+            copies.extend(copy.map(|t| t.cycle()))
+        });
+        assert!(copies.len() > 50);
+        for (i, copy) in copies.iter().enumerate() {
+            assert!(known.iter().any(|c| same(*copy, *c)));
+            assert!(!copies[..i].iter().any(|c| same(*copy, *c)));
+        }
+    }
+
+    #[test]
+    fn the_work_has_a_bound() {
+        // Three circles that cross anyhow: there is no end of different maps.
+        let crossing = [
+            circle(-1.0, 0.0, 1.7),
+            circle(1.0, 0.0, 1.9),
+            circle(0.0, 1.0, 1.45),
+        ];
+        let mut group = mirrors(&crossing);
+        let all = found(&group, 100.0);
+        assert!(all.maps.len() >= MOST_MAPS && all.maps.len() < MOST_MAPS + 8);
+        group.spots = vec![Spot::of(v(0.2, 0.3))];
+        group.depth = 60;
+        let mut count = 0;
+        group.copies(&all, &|_| true, &mut |_| count += 1);
+        assert_eq!(count, MOST_COPIES);
+    }
+
+    fn document() -> (Construction, Vec<ObjectId>) {
+        let mut c = Construction::new_inversive();
+        let at = [
+            (-3.0, 0.0),
+            (-1.0, 0.0),
+            (3.0, 0.0),
+            (1.0, 0.0),
+            (0.0, 3.0),
+            (0.0, 1.0),
+        ];
+        let p = at.map(|(x, y)| c.add_point(v(x, y)).unwrap());
+        let circles = [(0, 1), (2, 3), (4, 5)].map(|(a, b)| c.add_circle(p[a], p[b]).unwrap());
+        (c, p.into_iter().chain(circles).collect())
+    }
+
+    #[test]
+    fn a_limit_set_is_an_object_of_the_document() {
+        let (mut c, ids) = document();
+        let of = |mirrors: &[usize], figure: &[usize], depth| ObjectKind::LimitSet {
+            mirrors: mirrors.iter().map(|i| ids[*i]).collect(),
+            maps: Vec::new(),
+            figure: figure.iter().map(|i| ids[*i]).collect(),
+            depth,
+        };
+        for wrong in [
+            of(&[], &[6], 3),
+            of(&[6, 6], &[], 3),
+            of(&[0, 6], &[], 3),
+            of(&[6, 7], &[7, 7], 3),
+            of(&[6, 7], &[], 61),
+        ] {
+            assert!(c.add_inversive(wrong).is_err());
+        }
+        let mut history = History::new();
+        let id = history
+            .add_inversive(&mut c, vec![of(&[6, 7, 8], &[6, 7, 8, 1], 2)])
+            .unwrap()[0];
+        let drawn = |c: &Construction| {
+            let curves = c.view_curves(c.view_map(), 80.0, 0.25);
+            let of_it = curves.into_iter().find(|(of, _)| *of == id);
+            of_it
+                .unwrap()
+                .1
+                .split(|n| n.is_nan())
+                .filter(|run| !run.is_empty())
+                .count()
+        };
+        // Three circles, and 3 + 6 + 12 in them, each once; the point and its copies by 1 + 3 + 6 maps, but the one on its own
+        // mirror comes twice. The rest are the limit points.
+        let two = drawn(&c);
+        history.set_circle_count(&mut c, id, 0, 0.0).unwrap();
+        let none = drawn(&c);
+        assert_eq!(two - none, 6 + 12 + 9);
+        history.undo(&mut c);
+        assert_eq!(drawn(&c), two);
+        let back = Construction::from_json(&c.to_json().unwrap()).unwrap();
+        assert_eq!(back, c);
+        crate::export::to_svg(&c, &Default::default()).unwrap();
+        // The limit points are on the sphere too.
+        let items = c.riemann_sphere_items();
+        let item = items.iter().find(|item| item.id == Some(id.0)).unwrap();
+        let ItemKind::Polyline { runs } = &item.kind else {
+            panic!("no runs");
+        };
+        assert!(runs.len() > 3 + 18);
+        assert!(runs
+            .iter()
+            .flatten()
+            .all(|p| (p.length() - 1.0).abs() < 1e-3));
+        // It goes with one of its mirrors, and has no place in the flat plane.
+        let away = c.switched(GeometryFamily::Euclidean, false).unwrap();
+        assert_eq!(away.unwrap_err().objects, [id]);
+        c.remove_object(ids[0]).unwrap();
+        assert!(c.get(id).is_none());
+    }
+
+    #[test]
+    fn a_mobius_map_is_given_by_three_points_and_their_images() -> Result<(), GeometryError> {
+        let mut c = Construction::new_inversive();
+        let at = [
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            (2.0, 0.0),
+            (0.0, 2.0),
+            (-2.0, 0.0),
+        ];
+        let ids = at.map(|(x, y)| c.add_point(v(x, y)).unwrap());
+        let kind = |maps| ObjectKind::LimitSet {
+            mirrors: Vec::new(),
+            maps,
+            figure: vec![ids[1]],
+            depth: 1,
+        };
+        let [a, b, ..] = ids;
+        assert!(c
+            .add_inversive(kind(vec![[a, a, b, a, b, ids[3]]]))
+            .is_err());
+        let id = c.add_inversive(kind(vec![ids]))?;
+        // The point i, 2 i and i / 2, and the limit point 0; the other one is infinity.
+        let curves = c.view_curves(c.view_map(), 80.0, 0.25);
+        let (_, run) = curves.iter().find(|(of, _)| *of == id).unwrap();
+        let runs = run.split(|n| n.is_nan()).filter(|run| !run.is_empty());
+        let middles: Vec<f64> = runs
+            .map(|run| {
+                let y = run.iter().skip(1).step_by(2);
+                let (low, high) = y.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), y| {
+                    (l.min(*y), h.max(*y))
+                });
+                (low + high) / 2.0
+            })
+            .collect();
+        assert_eq!(middles.len(), 4);
+        for (middle, y) in middles.iter().zip([1.0, 2.0, 0.5, 0.0]) {
+            assert!((middle - y).abs() < 0.01, "{middles:?}");
+        }
+        Ok(())
+    }
 }
