@@ -2,42 +2,41 @@
 //!
 //! A galaxy stays at its `x`; what grows is `a`, how many units of length one of `x` is. `a` is a curve through a few nodes
 //! that are shaped by hand, and a power of the time wherever those nodes lie on one: `t^(2/3)` in a universe of matter,
-//! `t^(1/2)` in one of radiation. Before the first node and after the last it goes on as such a power.
+//! `t^(1/2)` in one of radiation. Before the first node and after the last it goes on as such a power. The universe begins
+//! at the time 0.
 //!
-//! With a `bounce` of `b` the time in that curve is `√(t² + b²)`: then `a` is never 0, and the universe was larger before it
-//! was smallest. Without one it begins at the time 0.
-//!
-//! The chart has `x` to the right and a time upwards: that of the galaxies, or the one in which light runs at 45°, which is
-//! `η` with `dη = dt/a`. `conformal` leads from one to the other.
+//! The chart has `x` to the right and the time of the galaxies upwards.
 
-use super::lorentz::{common, preview, signals, Figure, Made, Path, World};
-use super::raised::Raised;
-use super::shared::{packed, Kept};
-use super::{Built, Drawn, Plane, PlaneConfig};
+use super::laid::{under, Corner as Seen, Raised};
+use super::lorentz::{check, supports, Figure, Made, Path, World};
+use super::shared::Kept;
+use super::{Built, Drawn, Plane};
 use crate::geometry::Corners;
 use crate::measure::{Measurement, Quantity};
 use crate::space::{Item, Vec3};
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::f64::consts::PI;
 use std::rc::Rc;
 
 /// Nothing is followed farther than this from the middle of the chart.
-const FAR: f64 = 60.0;
-/// The first moment there is in a universe with a beginning.
-const FIRST: f64 = 1.0e-4;
-/// What the nodes may be: times and sizes, how near two times may be to each other, and how fast `a` may grow as a power.
-const TIMES: std::ops::RangeInclusive<f64> = 0.1..=40.0;
-const SIZES: std::ops::RangeInclusive<f64> = 0.02..=100.0;
-const APART: f64 = 1.05;
-const MOST_POWER: f64 = 2.5;
-const NODES: std::ops::RangeInclusive<usize> = 2..=6;
-const MOST_BOUNCE: f64 = 2.0;
-/// The times of the nodes that a named universe begins with.
-const USUAL_TIMES: [f64; 4] = [0.5, 1.5, 4.0, 8.0];
-/// The widest step of the table of conformal times, in the logarithm of the time.
-const CELL: f64 = 0.5;
-const MOST_SIGNALS: f64 = 100.0;
+const FAR: f64 = 1.0e3;
+/// How close to the beginning a path is followed, and how close to it a point can be.
+const FIRST: f64 = 1.0e-7;
+const EARLIEST: f64 = 0.01;
+/// What the nodes may be: times and sizes, and how fast `a` may grow as a power. By hand it is made less steep than a file
+/// may have it, since a curve between two universes can be a little steeper than either.
+const TIMES: std::ops::RangeInclusive<f64> = 0.1..=10.0;
+const SIZES: std::ops::RangeInclusive<f64> = 0.05..=6.5;
+const STEEPEST: f64 = 3.0;
+const MOST_POWER: f64 = 5.0;
+const LEAST_NODES: usize = 2;
+/// How many nodes there are at most by hand.
+const MOST_NODES: usize = 6;
+/// By how much a time has to be later than the one before, as a factor, and how near to its neighbour a node is gone.
+const APART: f64 = 1.1;
+const NEAREST: f64 = 0.3;
 
 /// The times and weights of Gauss's rule with eight places, for half of the symmetric ones.
 const GAUSS: [(f64, f64); 4] = [
@@ -46,16 +45,14 @@ const GAUSS: [(f64, f64); 4] = [
     (0.796_666_477_413_626_7, 0.222_381_034_453_374_48),
     (0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
 ];
+/// The longest stretch of the logarithm of the time that is added up at once.
+const CELL: f64 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Universe {
     /// The nodes of the curve of `a`: each a time and the size then.
     pub nodes: Corners,
-    #[serde(default)]
-    pub bounce: f64,
-    #[serde(default)]
-    pub conformal: f64,
 }
 
 impl Default for Universe {
@@ -64,30 +61,106 @@ impl Default for Universe {
     }
 }
 
+/// The names of the universes to begin with.
+pub const NAMES: [&str; 3] = ["matter", "radiation", "faster"];
+
 impl Universe {
     /// The universe in which `a` is a power of the time.
-    pub fn growing_as(power: f64) -> Self {
-        let nodes = USUAL_TIMES.map(|t| Vec2::new(t, t.powf(power)));
+    fn growing_as(power: f64) -> Self {
+        Self::through([0.5, 1.5, 4.0, 8.0].map(|t: f64| Vec2::new(t, t.powf(power))))
+    }
+
+    fn through(nodes: [Vec2; 4]) -> Self {
         Self {
             nodes: Corners::new(&nodes).unwrap_or(Corners::NONE),
-            bounce: 0.0,
-            conformal: 0.0,
         }
     }
 
-    /// The universes that have a name.
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
             "matter" => Self::growing_as(2.0 / 3.0),
             "radiation" => Self::growing_as(0.5),
-            "coasting" => Self::growing_as(1.0),
-            "bounce" => Self {
-                bounce: 1.0,
-                ..Self::growing_as(1.0)
-            },
+            // First as with matter, and then ever faster: twice the time is four times the size.
+            "faster" => {
+                let early = |t: f64| Vec2::new(t, 0.6 * t.powf(2.0 / 3.0));
+                let last = early(4.0);
+                let late = Vec2::new(8.0, 4.0 * last.y);
+                Self::through([early(0.5), early(1.5), last, late])
+            }
             _ => return None,
         })
     }
+
+    /// The curve with its handle `index` dragged to `to`, and where the handle is then: a node, or a place between two that
+    /// becomes one. It stops where `a` would shrink or grow too fast. A node that comes to one of its neighbours is gone.
+    fn dragged(&self, index: usize, to: Vec2) -> Option<(Vec<Vec2>, Vec2)> {
+        let mut nodes = self.nodes.as_slice().to_vec();
+        let i = if index < nodes.len() {
+            index
+        } else {
+            let (i, at) = *self.sides().get(index - nodes.len())?;
+            nodes.insert(i, at);
+            i
+        };
+        if !to.is_finite() {
+            return None;
+        }
+        let beside = [i.checked_sub(1), Some(i + 1)].map(|k| nodes.get(k?).copied());
+        let met = beside.iter().flatten().find(|p| p.distance(to) < NEAREST);
+        if let Some(met) = met.filter(|_| nodes.len() > LEAST_NODES) {
+            nodes.remove(i);
+            return Some((nodes, *met));
+        }
+        let [before, after] = beside;
+        let earliest = before.map_or(*TIMES.start(), |p| p.x * APART);
+        let latest = after.map_or(*TIMES.end(), |p| p.x / APART);
+        let t = to.x.max(earliest).min(latest);
+        // How much larger it is at most after this long.
+        let most = |from: f64, to: f64| (to / from).powf(STEEPEST);
+        let least = after.map_or(0.0, |p| p.y / most(t, p.x));
+        let least = before.map_or(*SIZES.start(), |p| p.y).max(least);
+        let largest = before.map_or(f64::INFINITY, |p| p.y * most(p.x, t));
+        let largest = after.map_or(*SIZES.end(), |p| p.y).min(largest);
+        nodes[i] = Vec2::new(t, to.y.max(least).min(largest));
+        let at = nodes[i];
+        Some((nodes, at))
+    }
+
+    /// The places between two nodes where there is room for another, each with the index it would have.
+    fn sides(&self) -> Vec<(usize, Vec2)> {
+        let nodes = self.nodes.as_slice();
+        if nodes.len() >= MOST_NODES {
+            return Vec::new();
+        }
+        let cosmos = Cosmos::new(*self);
+        let between = nodes.windows(2).zip(1..);
+        between
+            .filter(|(pair, _)| pair[1].x > pair[0].x * APART * APART)
+            .map(|(pair, i)| {
+                let t = (pair[0].x * pair[1].x).sqrt();
+                (i, Vec2::new(t, cosmos.size(t).0))
+            })
+            .collect()
+    }
+
+    /// The nodes of a universe on the way from this one to another, `part` of the way.
+    fn toward(&self, other: &Self, part: f64) -> Vec<Vec2> {
+        let (from, to) = (Cosmos::new(*self), Cosmos::new(*other));
+        let all = self.nodes.as_slice().iter().chain(other.nodes.as_slice());
+        let mut times: Vec<f64> = all.map(|p| p.x).collect();
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        let size = |t: f64| ((1.0 - part) * from.size(t).0.ln() + part * to.size(t).0.ln()).exp();
+        times.iter().map(|t| Vec2::new(*t, size(*t))).collect()
+    }
+
+    fn solved(self, c: &Construction) -> Rc<Figure<Cosmos>> {
+        KEPT.with(|kept| kept.figure(self, c, || Figure::solve(Cosmos::new(self), c)))
+    }
+}
+
+thread_local! {
+    static KEPT: Kept<Universe, Figure<Cosmos>> = const { Kept::new() };
 }
 
 /// A node of the curve: the logarithms of its time and size, and the power `a` grows as there.
@@ -98,13 +171,23 @@ struct Knot {
     power: f64,
 }
 
+/// The conformal time in which the logarithm of the time grows by `over`, while `a` is such a power; `start` is the time by the
+/// size at its beginning.
+fn by_power(start: f64, power: f64, over: f64) -> f64 {
+    let rate = 1.0 - power;
+    if rate == 0.0 {
+        start * over
+    } else {
+        start * (rate * over).exp_m1() / rate
+    }
+}
+
 /// The universe with what is worked out of its curve once.
 #[derive(Debug, Clone)]
 struct Cosmos {
-    config: Universe,
     knots: Vec<Knot>,
-    /// Conformal times at places of the variable they are added up in.
-    table: Vec<(f64, f64)>,
+    /// The conformal time since the first node, at logarithms of times from there to the last.
+    passed: Vec<(f64, f64)>,
 }
 
 impl Cosmos {
@@ -138,11 +221,18 @@ impl Cosmos {
             }
         });
         let mut out = Self {
-            config,
             knots: knots.collect(),
-            table: Vec::new(),
+            passed: vec![(logs[0].0, 0.0)],
         };
-        out.table = out.added_up();
+        for pair in logs.windows(2) {
+            let (from, long) = (pair[0].0, pair[1].0 - pair[0].0);
+            let cells = (long / CELL).ceil();
+            for i in 1..=cells as usize {
+                let (before, sum) = out.passed[out.passed.len() - 1];
+                let to = from + long * i as f64 / cells;
+                out.passed.push((to, sum + out.cell(before, to)));
+            }
+        }
         out
     }
 
@@ -171,171 +261,49 @@ impl Cosmos {
         )
     }
 
-    /// The time in the curve of `a`.
-    fn since(&self, t: f64) -> f64 {
-        t.hypot(self.config.bounce)
-    }
-
     /// `a` and how fast it grows.
     fn size(&self, t: f64) -> (f64, f64) {
-        let since = self.since(t);
-        let (log, power) = self.growth(since.ln());
+        let (log, power) = self.growth(t.ln());
         let a = log.exp();
-        (a, a * power / since * (t / since))
+        (a, a * power / t)
     }
 
-    /// The variable in which conformal times are added up: the logarithm of the time, or what goes over into it far from a
-    /// bounce.
-    fn variable(&self, t: f64) -> f64 {
-        if self.config.bounce > 0.0 {
-            (t / self.config.bounce).asinh()
-        } else {
-            t.ln()
-        }
-    }
-
-    /// The conformal time that passes between two places of that variable, with no node between them.
-    fn passed(&self, from: f64, to: f64) -> f64 {
-        let b = self.config.bounce;
-        let rate = |v: f64| {
-            let since = if b > 0.0 { b * v.cosh() } else { v.exp() };
-            since / self.growth(since.ln()).0.exp()
-        };
+    /// The conformal time `∫ dt/a` between the logarithms of two times that are close together, with no node between them.
+    fn cell(&self, from: f64, to: f64) -> f64 {
+        let rate = |v: f64| (v - self.growth(v).0).exp();
         let (middle, half) = ((from + to) / 2.0, (to - from) / 2.0);
         let both = |(x, w): &(f64, f64)| w * (rate(middle - half * x) + rate(middle + half * x));
         half * GAUSS.iter().map(both).sum::<f64>()
     }
 
-    fn added_up(&self) -> Vec<(f64, f64)> {
-        let b = self.config.bounce;
-        let (lo, hi) = if b > 0.0 {
-            (self.variable(-4.0 * FAR), self.variable(4.0 * FAR))
-        } else {
-            (self.variable(FIRST / 4.0), self.variable(4.0 * FAR))
-        };
-        let mut cuts = vec![lo, hi, self.variable(1.0)];
-        for knot in &self.knots {
-            let since = knot.time.exp();
-            if b == 0.0 {
-                cuts.push(knot.time);
-            } else if since > b {
-                let v = (since / b).acosh();
-                cuts.extend([-v, v]);
-            }
-        }
-        cuts.retain(|v| (lo..=hi).contains(v));
-        cuts.sort_by(f64::total_cmp);
-        let mut table = vec![(lo, 0.0)];
-        for pair in cuts.windows(2) {
-            let steps = ((pair[1] - pair[0]) / CELL).ceil();
-            for i in 1..=steps as usize {
-                let v = pair[0] + (pair[1] - pair[0]) * i as f64 / steps;
-                let (from, sum) = table[table.len() - 1];
-                table.push((v, sum + self.passed(from, v)));
-            }
-        }
-        // It is 1 at the time 1, as the time of the galaxies is.
-        let one = self.variable(1.0);
-        let now = (table.iter()).min_by(|p, q| (p.0 - one).abs().total_cmp(&(q.0 - one).abs()));
-        let shift = 1.0 - now.map_or(0.0, |(_, sum)| *sum);
-        table.iter().map(|(v, sum)| (*v, sum + shift)).collect()
-    }
-
+    /// The conformal time since the first node: light goes as far in `x` as this grows.
     fn conformal(&self, t: f64) -> f64 {
-        let v = self.variable(t);
-        let after = self.table.partition_point(|(u, _)| *u <= v);
-        let (from, sum) = self.table[after.saturating_sub(1)];
-        sum + self.passed(from, v)
-    }
-
-    /// The conformal time of the beginning; `None` where there is none, or where it is infinitely long ago.
-    fn beginning(&self) -> Option<f64> {
-        let first = self.knots[0];
-        if self.config.bounce > 0.0 || first.power >= 1.0 {
-            return None;
-        }
-        let (a, _) = self.size(FIRST);
-        Some(self.conformal(FIRST) - FIRST / (a * (1.0 - first.power)))
-    }
-
-    /// The conformal time that never comes; `None` where light gets as far as one waits for it.
-    fn end(&self) -> Option<f64> {
-        let last = self.knots[self.knots.len() - 1];
-        let t = 2.0 * FAR;
-        (last.power > 1.0).then(|| {
-            let (a, _) = self.size(t);
-            // Far from a bounce the time in the curve is the time.
-            self.conformal(t) + t / (a * (last.power - 1.0))
-        })
-    }
-
-    /// The height at which a moment is drawn.
-    fn height(&self, t: f64) -> f64 {
-        let share = self.config.conformal;
-        if share == 0.0 {
-            return t;
-        }
-        (1.0 - share) * t + share * self.conformal(t)
-    }
-
-    /// The moment that is drawn at a height.
-    fn moment(&self, height: f64) -> Option<f64> {
-        let share = self.config.conformal;
-        let (mut lo, mut hi) = (self.earliest() / 2.0, 2.0 * FAR);
-        if self.config.bounce > 0.0 {
-            lo = -hi;
-        }
-        if share == 0.0 {
-            return (lo..=hi).contains(&height).then_some(height);
-        }
-        if !(self.height(lo)..=self.height(hi)).contains(&height) {
-            return None;
-        }
-        let mut t = height.clamp(lo, hi);
-        for _ in 0..200 {
-            let off = self.height(t) - height;
-            if off > 0.0 {
-                hi = t;
-            } else {
-                lo = t;
-            }
-            let pace = (1.0 - share) + share / self.size(t).0;
-            let next = t - off / pace;
-            let next = if next > lo && next < hi {
-                next
-            } else {
-                (lo + hi) / 2.0
-            };
-            if off == 0.0 || (next - t).abs() <= f64::EPSILON * t.abs() {
-                break;
-            }
-            t = next;
-        }
-        Some(t)
-    }
-
-    fn earliest(&self) -> f64 {
-        if self.config.bounce > 0.0 {
-            -FAR
+        let v = t.ln();
+        let after = self.passed.partition_point(|(u, _)| *u <= v);
+        let (from, sum) = self.passed[after.saturating_sub(1)];
+        let beyond = |k: &Knot| by_power((k.time - k.size).exp(), k.power, v - k.time);
+        sum + if after == 0 {
+            beyond(&self.knots[0])
+        } else if after == self.passed.len() {
+            beyond(&self.knots[self.knots.len() - 1])
         } else {
-            FIRST
+            self.cell(from, v)
         }
     }
 
-    /// Light that leaves or reaches an event, exactly: where it is at another moment.
-    fn light_at(&self, e: Vec2, index: usize, t: f64) -> Vec2 {
-        let way = if index == 0 { 1.0 } else { -1.0 };
-        Vec2::new(e.x + way * (self.conformal(t) - self.conformal(e.y)), t)
+    /// How far in `x` light has come since the beginning; `None` where it came from everywhere.
+    fn since_beginning(&self, t: f64) -> Option<f64> {
+        let first = self.knots[0];
+        let before = (first.time - first.size).exp() / (1.0 - first.power);
+        (first.power < 1.0).then(|| self.conformal(t) + before)
     }
 
-    /// The lengths, at the moment of an event, to the farthest galaxies whose light has come there, and to the nearest whose
-    /// light will never come.
-    fn horizons(&self, e: Vec2) -> [Option<f64>; 2] {
-        let (a, now) = (self.size(e.y).0, self.conformal(e.y));
-        [
-            self.beginning().map(|begun| a * (now - begun)),
-            self.end().map(|end| a * (end - now)),
-        ]
+    /// How far in `x` light will ever get; `None` where it gets everywhere, if one waits.
+    fn until_end(&self, t: f64) -> Option<f64> {
+        let last = self.knots[self.knots.len() - 1];
+        let after = (last.time - last.size).exp() / (last.power - 1.0);
+        let sum = self.passed[self.passed.len() - 1].1;
+        (last.power > 1.0).then(|| sum + after - self.conformal(t))
     }
 }
 
@@ -346,17 +314,20 @@ impl World for Cosmos {
     }
 
     fn holds(&self, e: Vec2) -> bool {
-        e.x.abs() <= FAR && e.y <= FAR && e.y >= self.earliest() * (1.0 - PARAMETER_TOLERANCE)
-            || e.x.abs() <= FAR && self.config.bounce > 0.0 && e.y.abs() <= FAR
+        let times = FIRST * (1.0 - PARAMETER_TOLERANCE)..=FAR;
+        e.x.abs() <= FAR && times.contains(&e.y)
+    }
+
+    fn stride(&self, e: Vec2) -> f64 {
+        0.5 * e.y
     }
 
     fn lay(&self, e: Vec2) -> Vec2 {
-        Vec2::new(e.x, self.height(e.y))
+        e
     }
 
     fn read(&self, at: Vec2) -> Option<Vec2> {
-        let e = Vec2::new(at.x, self.moment(at.y)?);
-        self.holds(e).then_some(e)
+        self.holds(at).then_some(at)
     }
 
     fn light(&self, e: Vec2) -> [Vec2; 2] {
@@ -364,407 +335,330 @@ impl World for Cosmos {
         [Vec2::new(way, 1.0), Vec2::new(-way, 1.0)]
     }
 
-    fn rest(&self, _e: Vec2) -> Vec2 {
-        Vec2::new(0.0, 1.0)
-    }
-}
-
-struct Solved {
-    cosmos: Rc<Cosmos>,
-    figure: Figure,
-}
-
-thread_local! {
-    static KEPT: Kept<Universe, Solved> = const { Kept::new() };
-    static COSMOS: Kept<Universe, Cosmos> = const { Kept::new() };
-}
-
-impl Universe {
-    fn cosmos(self) -> Rc<Cosmos> {
-        COSMOS.with(|kept| kept.figure(self, &Construction::new(), || Cosmos::new(self)))
+    fn crossed(&self, e: Vec2) -> Vec2 {
+        let time = self.conformal(e.y);
+        Vec2::new(time - e.x, time + e.x)
     }
 
-    fn solved(self, c: &Construction) -> Rc<Solved> {
-        KEPT.with(|kept| {
-            kept.figure(self, c, || {
-                let cosmos = self.cosmos();
-                let figure = Figure::solve(&*cosmos, c, &|figure, what, of, numbers| {
-                    made(&cosmos, figure, what, of, numbers)
-                });
-                Solved { cosmos, figure }
-            })
-        })
+    fn leaves_late(&self, e: Vec2) -> bool {
+        e.y > 1.0
     }
-}
 
-/// What only this geometry builds.
-fn made(
-    cosmos: &Cosmos,
-    figure: &Figure,
-    what: Built,
-    of: &[ObjectId],
-    numbers: &[f64],
-) -> Option<Made> {
-    let all = f64::INFINITY;
-    let event = |i: usize| figure.events.get(of.get(i)?).copied();
-    let straight = |from: Vec2, to: Vec2| Path::between(cosmos, from, to, 0.0, 1.0);
-    match what {
-        Built::Galaxy => {
-            let e = event(0)?;
-            Path::from(cosmos, e, cosmos.rest(e), -all, all).map(Made::Path)
-        }
-        Built::LightCone => {
-            let e = event(0)?;
-            let both = cosmos.light(e).into_iter();
-            let both = both.filter_map(|way| Path::from(cosmos, e, way, -all, all));
-            Some(Made::Picture(both.collect()))
-        }
-        // The light that has come since the beginning, and the galaxies it comes from.
-        Built::ParticleHorizon => {
-            let e = event(0)?;
-            let reach = cosmos.conformal(e.y) - cosmos.beginning()?;
-            let mut out = Vec::new();
-            for (index, way) in cosmos.light(e).into_iter().enumerate() {
-                out.extend(Path::from(cosmos, e, way, -all, 0.0));
-                let x = e.x + if index == 0 { -reach } else { reach };
-                let far = Vec2::new(x, e.y);
-                out.extend(Path::from(cosmos, far, cosmos.rest(far), -all, all));
+    fn make(&self, what: Built, e: Vec2) -> Option<Made> {
+        const ALL: f64 = f64::INFINITY;
+        const STILL: Vec2 = Vec2::new(0.0, 1.0);
+        let beside = |reach: f64| [reach, -reach].map(|x| Vec2::new(e.x + x, e.y));
+        match what {
+            Built::Galaxy => Path::from(self, e, STILL, -ALL, ALL).map(Made::Path),
+            Built::ParticleHorizon => {
+                let reach = self.since_beginning(e.y)?;
+                let light = self.light(e).into_iter();
+                let light = light.filter_map(|way| Path::from(self, e, way, -ALL, 0.0));
+                let far = beside(reach).into_iter();
+                let far = far.filter_map(|at| Path::from(self, at, STILL, -ALL, ALL));
+                Some(Made::Picture(light.chain(far).collect()))
             }
-            Some(Made::Picture(out))
+            Built::EventHorizon => {
+                let places = beside(self.until_end(e.y)?);
+                // From the right it goes to the left, and from the left to the right.
+                let ways = [1, 0].map(|i| self.light(e)[i]);
+                let light = places.into_iter().zip(ways);
+                let light = light.filter_map(|(at, way)| Path::from(self, at, way, -ALL, ALL));
+                Some(Made::Picture(light.collect()))
+            }
+            _ => None,
         }
-        // The last light that reaches the galaxy of the event, if one waits for ever.
-        Built::EventHorizon => {
-            let e = event(0)?;
-            let reach = cosmos.end()? - cosmos.conformal(e.y);
-            let sides = [1.0, -1.0].into_iter().enumerate();
-            let paths = sides.filter_map(|(i, way)| {
-                let at = Vec2::new(e.x + way * reach, e.y);
-                Path::from(cosmos, at, cosmos.light(at)[1 - i], -all, all)
-            });
-            Some(Made::Picture(paths.collect()))
-        }
-        Built::Signals => {
-            let (from, to) = (figure.paths.get(of.first()?)?, figure.paths.get(of.get(1)?)?);
-            let [every, count] = numbers else {
-                return None;
-            };
-            Some(Made::Picture(signals(cosmos, from, to, *every, *count as usize)))
-        }
-        // The way light takes from the earlier event to the galaxy of the later one.
-        #[allow(unreachable_patterns)]
-        _ => straight(event(0)?, event(1)?).map(Made::Path),
+    }
+
+    fn horizon(&self, what: Built, e: Vec2) -> Option<(f64, Vec2)> {
+        let reach = match what {
+            Built::ParticleHorizon => self.since_beginning(e.y),
+            Built::EventHorizon => self.until_end(e.y),
+            _ => None,
+        }?;
+        Some((self.size(e.y).0 * reach, Vec2::new(e.x + reach, e.y)))
     }
 }
 
-/// The lines of one place and of one moment, `step` apart, in a window of the chart.
-fn grid(cosmos: &Cosmos, lo: Vec2, hi: Vec2, step: f64) -> Vec<f64> {
+/// The lines of one galaxy and of one moment, `step` apart, in a window of the chart, and the beginning.
+fn grid(lo: Vec2, hi: Vec2, step: f64) -> Vec<f64> {
     let mut out = Vec::new();
-    let bottom = cosmos.height(cosmos.earliest());
-    let low = lo.y.max(bottom);
-    let mut add = |fades: f64, a: Vec2, b: Vec2| {
-        out.extend([f64::NAN, fades, a.x, a.y, b.x, b.y]);
-    };
-    let (Some(first), Some(last)) = (
-        cosmos.moment(low.max(cosmos.height(cosmos.earliest()))),
-        cosmos.moment(hi.y.min(cosmos.height(FAR))),
-    ) else {
-        return Vec::new();
+    let low = lo.y.max(0.0);
+    if hi.y <= low {
+        return out;
+    }
+    let mut add = |faint: bool, a: Vec2, b: Vec2| {
+        out.extend([f64::NAN, f64::from(u8::from(faint)), a.x, a.y, b.x, b.y]);
     };
     let lines = |from: f64, to: f64| {
         let (i, j) = ((from / step).ceil() as i64, (to / step).floor() as i64);
-        (i..=j.min(i + 400)).map(move |k| (k, k as f64 * step))
+        (i..=j.min(i + 400)).map(move |k| (k != 0, k as f64 * step))
     };
-    for (k, x) in lines(lo.x, hi.x) {
-        add(f64::from(u8::from(k != 0)), Vec2::new(x, low), Vec2::new(x, hi.y));
+    for (faint, x) in lines(lo.x, hi.x) {
+        add(faint, Vec2::new(x, low), Vec2::new(x, hi.y));
     }
-    for (_, t) in lines(first, last) {
-        let y = cosmos.height(t);
-        add(1.0, Vec2::new(lo.x, y), Vec2::new(hi.x, y));
-    }
-    if cosmos.config.bounce == 0.0 && (lo.y..=hi.y).contains(&bottom) {
-        add(0.0, Vec2::new(lo.x, bottom), Vec2::new(hi.x, bottom));
+    for (faint, t) in lines(low, hi.y) {
+        add(faint, Vec2::new(lo.x, t), Vec2::new(hi.x, t));
     }
     out
 }
 
 /// How many units of the plane one of space has.
 const UNIT: f64 = 2.5;
-/// How the universe is rolled up: its circumference is `2π·a·ROUND`, so that much of `x` goes round it once.
-const ROUND: f64 = 1.0;
-/// The height in the chart that is in the middle of the 3D view.
+/// How the universe is rolled up: a turn round it is so many times `2π` of `x`, and its circumference as many times `a`.
+const ROUND: f64 = 1.25;
+/// The time that is in the middle of the 3D view, and how late and how large it is there at most.
 const MIDDLE: f64 = 4.0;
+const LATEST: f64 = 9.0;
+const WIDEST: f64 = 4.4;
+/// How many pieces the surface has round and up.
+const ACROSS: usize = 96;
+const UP: usize = 48;
 
 impl Cosmos {
-    /// How far up the surface whose circumference is `a` a moment is. Where `a` grows faster than the surface could widen, it
-    /// has none.
-    fn up(&self, t: f64) -> Option<f64> {
-        // As long a way along the surface as the time takes.
-        let slope = |t: f64| (1.0 - (ROUND * self.size(t).1).powi(2)).max(0.0).sqrt();
-        if (ROUND * self.size(t).1).abs() > 1.0 {
-            return None;
+    /// Up to when the universe is shown in space.
+    fn top(&self) -> f64 {
+        if self.size(LATEST).0 <= WIDEST {
+            return LATEST;
         }
-        let (from, to) = (self.widest_start(t), t);
-        let steps = (((to - from).abs() / 0.25).ceil()).max(1.0) as usize;
-        let h = (to - from) / steps as f64;
-        let cell = |i: usize| {
-            let middle = from + h * (i as f64 + 0.5);
-            let both = |(x, w): &(f64, f64)| {
-                w * (slope(middle - h / 2.0 * x) + slope(middle + h / 2.0 * x))
-            };
-            h / 2.0 * GAUSS.iter().map(both).sum::<f64>()
-        };
-        Some(from + (0..steps).map(cell).sum::<f64>())
-    }
-
-    /// The moment from which the surface is measured up: 0 with a bounce, else the first at which it is there.
-    fn widest_start(&self, t: f64) -> f64 {
-        if self.config.bounce > 0.0 {
-            return 0.0;
-        }
-        let there = |t: f64| (ROUND * self.size(t).1).abs() <= 1.0;
-        if there(FIRST) {
-            return 0.0_f64.max(FIRST);
-        }
-        let (mut lo, mut hi) = (FIRST, t);
-        for _ in 0..60 {
-            let middle = (lo * hi).sqrt();
-            if there(middle) {
-                hi = middle;
-            } else {
+        let (mut lo, mut hi) = (FIRST, LATEST);
+        for _ in 0..50 {
+            let middle = 0.5 * (lo + hi);
+            if self.size(middle).0 < WIDEST {
                 lo = middle;
+            } else {
+                hi = middle;
             }
         }
-        hi
+        lo
     }
 
-    fn rolled(&self, at: Vec2, rise: f64) -> Option<Vec3> {
-        let flat = Vec3::new(0.0, at.x / UNIT, (at.y - MIDDLE) / UNIT);
+    /// Where an event is in space, `rise` of the way from the flat picture: it is rolled up, and as wide as it is then.
+    fn rolled(&self, e: Vec2, rise: f64) -> Vec3 {
+        let wide = (1.0 + (self.size(e.y.max(FIRST)).0 - 1.0) * rise) * ROUND / UNIT;
+        let up = (e.y - MIDDLE) / UNIT;
         if rise == 0.0 {
-            return Some(flat);
+            return Vec3::new(0.0, e.x / UNIT, up);
         }
-        let e = self.read(at)?;
-        let (up, a) = (self.up(e.y)?, self.size(e.y).0);
-        let (sin, cos) = (e.x / ROUND).sin_cos();
-        let out = a * ROUND / UNIT;
-        let round = Vec3::new(out * cos, out * sin, (up - MIDDLE) / UNIT);
-        Some(flat.add(round.sub(flat).scale(rise)))
+        let (sin, cos) = (rise * e.x / ROUND).sin_cos();
+        let out = (cos - 1.0) / rise + rise;
+        Vec3::new(wide * out, wide * sin / rise, up)
+    }
+
+    /// The surface in rows, each a moment.
+    fn rows(&self, rise: f64) -> Vec<Vec<Seen>> {
+        let (top, half) = (self.top(), PI * ROUND / rise.max(0.3));
+        let row = |i: usize| {
+            let t = top * i as f64 / UP as f64;
+            let place = |j: usize| Vec2::new(half * (2.0 * j as f64 / ACROSS as f64 - 1.0), t);
+            let places = (0..=ACROSS).map(place);
+            places.map(|e| (e, self.rolled(e, rise))).collect()
+        };
+        (0..=UP).map(row).collect()
     }
 }
 
 impl Plane for Universe {
     fn is_valid(&self) -> bool {
         let nodes = self.nodes.as_slice();
-        NODES.contains(&nodes.len())
-            && nodes.iter().all(|p| TIMES.contains(&p.x) && SIZES.contains(&p.y))
+        nodes.len() >= LEAST_NODES
+            && nodes
+                .iter()
+                .all(|p| TIMES.contains(&p.x) && SIZES.contains(&p.y))
             && nodes.windows(2).all(|p| {
-                let (long, grown) = (p[1].x / p[0].x, p[1].y / p[0].y);
-                long >= APART && grown >= 1.0 && grown.ln() <= MOST_POWER * long.ln()
+                let (long, grown) = ((p[1].x / p[0].x).ln(), (p[1].y / p[0].y).ln());
+                long > PARAMETER_TOLERANCE && (0.0..=MOST_POWER * long).contains(&grown)
             })
-            && (0.0..=MOST_BOUNCE).contains(&self.bounce)
-            && (0.0..=1.0).contains(&self.conformal)
     }
 
     fn supports(&self, kind: &ObjectKind) -> bool {
-        match kind {
-            ObjectKind::Built { what, of, numbers } => match what {
-                Built::Galaxy
-                | Built::LightCone
-                | Built::ParticleHorizon
-                | Built::EventHorizon => of.len() == 1 && numbers.is_empty(),
-                Built::Signals => {
-                    of.len() == 2
-                        && matches!(numbers[..], [every, count]
-                            if every > 0.0 && (1.0..=MOST_SIGNALS).contains(&count) && count.fract() == 0.0)
-                }
-                #[allow(unreachable_patterns)]
-                _ => false,
-            },
-            _ => common(kind),
-        }
+        supports(
+            kind,
+            &[Built::Galaxy, Built::ParticleHorizon, Built::EventHorizon],
+        )
     }
 
     fn measures(&self, quantity: Quantity) -> bool {
         matches!(
             quantity,
-            Quantity::Distance | Quantity::Length | Quantity::Redshift
+            Quantity::Distance | Quantity::Length | Quantity::Radius | Quantity::Redshift
         )
     }
 
-    /// Every picture is made of points, and signals go from one path to another.
     fn check(&self, c: &Construction) -> Result<(), GeometryError> {
-        super::fits(c, &|what| match what {
-            Built::Signals => super::Role::Curve,
-            _ => super::Role::Point,
-        })
+        check(c)
     }
 
-    /// Before the beginning there is no place: a point there is at the beginning.
+    /// Before the beginning there is no place: a point there stays at the beginning.
     fn admit(&self, at: Vec2) -> Option<Vec2> {
-        let cosmos = self.cosmos();
-        if cosmos.read(at).is_some() {
-            return Some(at);
-        }
-        let first = Vec2::new(at.x, cosmos.height(cosmos.earliest()));
-        (at.y < first.y && cosmos.read(first).is_some()).then_some(first)
+        let at = Vec2::new(at.x, at.y.max(EARLIEST));
+        (at.x.abs() <= FAR && at.y <= FAR).then_some(at)
     }
 
     fn takes(&self, at: Vec2) -> bool {
-        self.cosmos().read(at).is_some()
+        self.admit(at) == Some(at)
     }
 
     fn positions(&self, c: &Construction) -> HashMap<ObjectId, Vec2> {
-        let solved = self.solved(c);
-        let events = solved.figure.events.iter();
-        let mut out: HashMap<_, _> = events
-            .map(|(id, e)| (*id, solved.cosmos.lay(*e)))
-            .collect();
-        super::exact(c, &mut out);
-        out
+        self.solved(c).positions(c)
     }
 
     fn curve_defined(&self, c: &Construction, id: ObjectId) -> bool {
-        self.solved(c).figure.paths.contains_key(&id)
+        self.solved(c).paths.contains_key(&id)
     }
 
     fn object_defined(&self, c: &Construction, id: ObjectId) -> bool {
         match c.get(id).map(|o| &o.kind) {
             Some(ObjectKind::Text { .. } | ObjectKind::Measure { .. }) => true,
-            _ => self.solved(c).figure.defined(id),
+            _ => self.solved(c).defined(id),
         }
     }
 
     fn meetings(&self, c: &Construction, first: ObjectId, second: ObjectId) -> Vec<Vec2> {
-        let solved = self.solved(c);
-        let paths = &solved.figure.paths;
-        let Some((a, b)) = paths.get(&first).zip(paths.get(&second)) else {
-            return Vec::new();
-        };
-        let met = super::lorentz::meetings(&*solved.cosmos, a, b);
-        met.iter().map(|n| solved.cosmos.lay(n.at)).collect()
+        self.solved(c).meetings(first, second)
     }
 
     fn range(&self, c: &Construction, curve: ObjectId) -> Option<(f64, f64)> {
-        Some(self.solved(c).figure.paths.get(&curve)?.range())
+        self.solved(c).range(curve)
     }
 
     fn project(&self, c: &Construction, curve: ObjectId, near: Vec2) -> Option<f64> {
-        let solved = self.solved(c);
-        Some(solved.figure.paths.get(&curve)?.nearest(&*solved.cosmos, near))
+        let figure = self.solved(c);
+        let path = figure.paths.get(&curve)?;
+        Some(path.nearest(&figure.world, near))
     }
 
     fn curves(&self, c: &Construction, pixels_per_unit: f64, tolerance_px: f64) -> Vec<Drawn> {
-        let solved = self.solved(c);
-        let tolerance = tolerance_px / pixels_per_unit.max(f64::MIN_POSITIVE);
-        solved.figure.curves(&*solved.cosmos, c, tolerance)
+        self.solved(c).curves(c, pixels_per_unit, tolerance_px)
     }
 
     fn measurements(&self, c: &Construction, _pixels_per_unit: f64) -> Vec<Measurement> {
-        let solved = self.solved(c);
-        let cosmos = &solved.cosmos;
-        // Light is stretched as much as everything has grown while it was on its way.
-        let redshift = |quantity: Quantity, a: Vec2, b: Vec2| {
-            let (first, last) = if a.y <= b.y { (a, b) } else { (b, a) };
-            (quantity == Quantity::Redshift).then(|| cosmos.size(last.y).0 / cosmos.size(first.y).0)
-        };
-        solved.figure.measurements(&**cosmos, c, &redshift)
+        self.solved(c).measurements(c)
     }
 
     fn items(&self, c: &Construction, rise: f64) -> Vec<Item> {
-        let cosmos = self.cosmos();
-        let place = |p: Vec2| Some((cosmos.rolled(p, rise)?, true));
+        let cosmos = Cosmos::new(*self);
+        let top = cosmos.top();
+        // On the way down the rest of the flat picture comes back from above and from the sides.
+        let (latest, half) = (top / rise, (PI * ROUND / rise).min(12.0));
+        let place = |e: Vec2| (e.y <= latest).then(|| (cosmos.rolled(e, rise), true));
         let raised = Raised {
             unit: UNIT,
             step: 0.125,
             place: &place,
         };
-        let round = std::f64::consts::PI * ROUND;
-        let (bottom, top) = (cosmos.height(cosmos.earliest()), cosmos.height(8.0));
-        let across = (-6..=6).map(|i| f64::from(i) / 6.0 * round);
+        let high = latest.min(12.0);
+        let across = (-6..=6).map(|i| f64::from(i) / 6.0 * PI * ROUND);
         let mut runs: Vec<Vec<Vec2>> = across
-            .map(|x| vec![Vec2::new(x, bottom), Vec2::new(x, top)])
+            .map(|x| vec![Vec2::new(x, FIRST), Vec2::new(x, high)])
             .collect();
-        let moments = if self.bounce > 0.0 { -8..=8 } else { 0..=8 };
-        runs.extend(moments.map(|t| {
-            let y = cosmos.height(f64::from(t).max(cosmos.earliest()));
-            vec![Vec2::new(-round, y), Vec2::new(round, y)]
-        }));
+        let moments = (1..).map(f64::from).take_while(|t| *t < high);
+        runs.extend(
+            moments
+                .chain([top])
+                .map(|t| vec![Vec2::new(-half, t), Vec2::new(half, t)]),
+        );
         let mut out = vec![raised.ground(&runs)];
         out.extend(raised.items(self, c));
         out
+    }
+
+    fn skin(&self, rise: f64) -> Vec<f64> {
+        let rows = Cosmos::new(*self).rows(rise);
+        let mut out = vec![(ACROSS + 1) as f64, ((ACROSS + 1) * (UP + 1)) as f64];
+        let places = rows.iter().flatten();
+        out.extend(places.flat_map(|(_, at)| [at.x, at.y, at.z, 0.0]));
+        out
+    }
+
+    fn under(&self, _c: &Construction, origin: Vec3, direction: Vec3) -> Option<Vec2> {
+        let rows = Cosmos::new(*self).rows(1.0);
+        let faces = rows.windows(2).flat_map(|pair| {
+            (0..ACROSS).flat_map(move |j| {
+                let (a, b) = (pair[0][j], pair[0][j + 1]);
+                let (c, d) = (pair[1][j + 1], pair[1][j]);
+                [[a, b, c], [a, c, d]]
+            })
+        });
+        under(faces, origin, direction).and_then(|at| self.admit(at))
     }
 
     fn lies(&self, _c: &Construction) -> Option<(f64, u8, Vec2)> {
         Some((UNIT, 1, Vec2::new(0.0, MIDDLE)))
     }
 
-    /// Every event stays at its galaxy and its moment.
-    fn changed(&self, c: &mut Construction) {
-        let Some(PlaneConfig::Universe(was)) = c.geometry.plane else {
-            return;
-        };
-        let (old, new) = (was.cosmos(), self.cosmos());
-        for object in &mut c.objects {
-            if let ObjectKind::Point { position } = &mut object.kind {
-                if let Some(e) = old.read(*position) {
-                    let at = new.lay(Vec2::new(e.x, e.y.max(new.earliest())));
-                    *position = self.admit(at).unwrap_or(at);
-                }
-            }
-        }
+    fn pulled(
+        &self,
+        c: &Construction,
+        id: ObjectId,
+        from: Vec2,
+        to: Vec2,
+        reach: f64,
+    ) -> Option<Vec<f64>> {
+        self.solved(c).pulled(c, id, from, to, reach)
     }
 
-    fn ask(&self, _c: &Construction, what: &str, with: &[f64]) -> Vec<f64> {
-        let cosmos = self.cosmos();
+    fn ask(&self, c: &Construction, what: &str, with: &[f64]) -> Vec<f64> {
+        let flat = |nodes: &[Vec2]| nodes.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
         match (what, with) {
             ("grid", [x0, y0, x1, y1, step]) if *step > 0.0 => {
-                grid(&cosmos, Vec2::new(*x0, *y0), Vec2::new(*x1, *y1), *step)
+                grid(Vec2::new(*x0, *y0), Vec2::new(*x1, *y1), *step)
             }
+            // What is shown first: from the beginning to the last moment that is shaped by hand.
+            ("sides", []) => vec![-7.0, 0.0, 7.0, 0.0, f64::NAN, f64::NAN, -7.0, 8.0, 7.0, 8.0],
             ("preview", [kind, ax, ay, bx, by]) => {
-                preview(&*cosmos, *kind, Vec2::new(*ax, *ay), Vec2::new(*bx, *by))
-                    .unwrap_or_default()
+                let figure = self.solved(c);
+                let run = figure.preview(*kind, Vec2::new(*ax, *ay), Vec2::new(*bx, *by));
+                run.unwrap_or_default()
             }
-            ("cone", [x, y]) => {
-                let Some(e) = cosmos.read(Vec2::new(*x, *y)) else {
-                    return Vec::new();
-                };
-                let run = |index: usize| {
-                    let (lo, hi) = (cosmos.earliest(), FAR);
-                    let steps = (0..=240).map(|i| f64::from(i) / 240.0);
-                    let moments = steps.map(|part| {
-                        let (bottom, top) = (cosmos.height(lo), cosmos.height(hi));
-                        cosmos.moment(bottom + (top - bottom) * part)
-                    });
-                    let moments = moments.flatten();
-                    moments
-                        .map(|t| cosmos.lay(cosmos.light_at(e, index, t)))
-                        .collect::<Vec<Vec2>>()
-                };
-                packed(&[run(0), run(1)])
-            }
+            // How far off the farthest galaxies are whose light has come to an event, and the nearest whose light of that
+            // moment never will.
             ("horizons", [x, y]) => {
-                let e = cosmos.read(Vec2::new(*x, *y));
-                let both = e.map_or([None; 2], |e| cosmos.horizons(e));
-                both.iter().map(|d| d.unwrap_or(f64::NAN)).collect()
+                let (cosmos, e) = (Cosmos::new(*self), Vec2::new(*x, *y));
+                let both = [Built::ParticleHorizon, Built::EventHorizon];
+                let size = |what| cosmos.horizon(what, e).map_or(f64::NAN, |(size, _)| size);
+                both.map(size).to_vec()
             }
-            // The curve of `a` for its editor: `count` steps from one time to another.
-            ("size", [from, to, count]) if (1.0..=1000.0).contains(count) => {
-                let steps = (0..=*count as u32).map(|i| from + (to - from) * f64::from(i) / count);
-                let there = steps.filter(|t| *t >= cosmos.earliest());
-                there.flat_map(|t| [t, cosmos.size(t).0]).collect()
+            // The curve of `a` in `count` steps up to a time, how many numbers that are, and the handles with their kinds.
+            ("outline", [until, count]) if (2.0..=1000.0).contains(count) => {
+                let cosmos = Cosmos::new(*self);
+                let steps = (1..=*count as u32).map(|i| until * f64::from(i) / count);
+                let curve = steps.flat_map(|t| [t, cosmos.size(t).0]);
+                let mut out = vec![count.floor()];
+                out.extend(curve);
+                let nodes = self.nodes.as_slice().iter().map(|at| (*at, 0.0));
+                let sides = self.sides().into_iter().map(|(_, at)| (at, 1.0));
+                out.extend(nodes.chain(sides).flat_map(|(at, kind)| [at.x, at.y, kind]));
+                out
             }
-            // The bounce and the nodes of a universe with a name, by its number.
-            ("named", [which]) => {
-                const NAMES: [&str; 4] = ["matter", "radiation", "coasting", "bounce"];
-                let name = NAMES.get(*which as usize);
-                let Some(named) = name.and_then(|name| Self::named(name)) else {
-                    return Vec::new();
-                };
-                let nodes = named.nodes.as_slice().iter().flat_map(|p| [p.x, p.y]);
-                std::iter::once(named.bounce).chain(nodes).collect()
+            // Where the handle is then, and the nodes.
+            ("dragged", [handle, t, a]) => {
+                let dragged = self.dragged(*handle as usize, Vec2::new(*t, *a));
+                dragged.map_or_else(Vec::new, |(nodes, at)| {
+                    [vec![at.x, at.y], flat(&nodes)].concat()
+                })
             }
-            // From which moment on the universe can be rolled up in space.
-            ("rolled_from", []) => vec![cosmos.widest_start(FAR)],
+            // The nodes on the way to a universe with a name, which at the end are its own.
+            ("toward", [which, part]) => {
+                let name = NAMES.get(*which as usize).copied();
+                name.and_then(Self::named).map_or_else(Vec::new, |other| {
+                    if *part >= 1.0 {
+                        flat(other.nodes.as_slice())
+                    } else {
+                        flat(&self.toward(&other, *part))
+                    }
+                })
+            }
+            ("name", []) => {
+                let name = NAMES
+                    .iter()
+                    .position(|name| Self::named(name) == Some(*self));
+                name.map_or_else(Vec::new, |i| vec![i as f64])
+            }
             _ => Vec::new(),
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1488,6 +1488,7 @@ impl Construction {
                 | Quantity::CrossRatio
                 | Quantity::ParallelAngle
                 | Quantity::Corner
+                | Quantity::Redshift
                 | Quantity::Dot
                 | Quantity::Quadrance
                 | Quantity::Ratio => (None, None),

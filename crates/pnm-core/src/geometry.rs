@@ -62,6 +62,8 @@ pub enum GeometryFamily {
     Tropical,
     /// The plane whose points have p-adic coordinates (see `planes::padic`).
     Padic,
+    /// Space and time in which all lengths grow with time (see `planes::universe`).
+    Universe,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

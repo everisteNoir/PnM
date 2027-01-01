@@ -5,21 +5,31 @@
 //! clock, 0 along light and positive between events of one moment. A free path is found by following its equation, and the one
 //! between two events by turning its first direction until it arrives.
 
-use super::shared::{cross, dot};
-use super::{Built, Drawn};
+use super::shared::{cross, dot, packed};
+use super::{Built, Drawn, Role};
 use crate::measure::{Measurement, Quantity};
-use crate::{Construction, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE, RELATIVE_TOLERANCE};
+use crate::{
+    Construction, GeometryError, ObjectId, ObjectKind, Vec2, PARAMETER_TOLERANCE,
+    RELATIVE_TOLERANCE,
+};
 use std::collections::HashMap;
 
 /// How exactly a path is followed.
 const EXACT: f64 = 10.0 * RELATIVE_TOLERANCE;
-/// The longest step along a path, in either coordinate, and the most of them.
-const STRIDE: f64 = 0.25;
+/// The first step along a path, in either coordinate, and the most steps.
+const FIRST_STEP: f64 = 0.25;
 const MOST_STEPS: usize = 3000;
-/// In how many stages the far end is moved to where it belongs, and how often the direction is corrected in each.
-const STAGES: usize = 8;
-const TRIES: usize = 40;
+/// How often a number is looked for between two others, and how far from the first guess the direction of a path that is to
+/// arrive somewhere is looked for.
+const TRIES: usize = 80;
+const MOST_LEAN: f64 = 50.0;
+/// Where a path turns round: how small the square of its way along `s` is beside that of what it keeps.
+const TURNING: f64 = 1.0e-4;
 const MOST_MEETINGS: usize = 64;
+/// How often a piece of a path is halved at most to be drawn smoothly.
+const HALVINGS: usize = 12;
+/// The most signals that a clock sends.
+pub(super) const MOST_SIGNALS: f64 = 40.0;
 
 pub(super) trait World {
     /// `A`, `B` and `C`, and how each changes with `s`.
@@ -27,6 +37,9 @@ pub(super) trait World {
 
     /// Whether there is such an event, not too far out to be followed.
     fn holds(&self, e: Vec2) -> bool;
+
+    /// How far `s` may change in one step, so that nothing is jumped over.
+    fn stride(&self, e: Vec2) -> f64;
 
     /// Where an event is drawn.
     fn lay(&self, e: Vec2) -> Vec2;
@@ -37,13 +50,39 @@ pub(super) trait World {
     /// The directions of light into the future: to the right and to the left.
     fn light(&self, e: Vec2) -> [Vec2; 2];
 
-    /// The clock that goes with space there: a galaxy, or one that fell from rest far away. A second of it is as long.
-    fn rest(&self, e: Vec2) -> Vec2;
+    /// Two numbers that grow into the future: the first stays the same along light to the right, the second along light to the
+    /// left. They say nothing of events that no light joins.
+    fn crossed(&self, e: Vec2) -> Vec2;
+
+    /// Whether one can go from one event to the other at all.
+    fn together(&self, _a: Vec2, _b: Vec2) -> bool {
+        true
+    }
+
+    /// Whether a path that leaves the world at an event leaves it into the future.
+    fn leaves_late(&self, e: Vec2) -> bool;
+
+    /// What only this spacetime makes of an event.
+    fn make(&self, what: Built, e: Vec2) -> Option<Made>;
+
+    /// How far off a horizon of an event is at the moment of the event, and where.
+    fn horizon(&self, _what: Built, _e: Vec2) -> Option<(f64, Vec2)> {
+        None
+    }
+
+    fn product(&self, e: Vec2, u: Vec2, v: Vec2) -> f64 {
+        let [a, b, c, ..] = self.form(e.y);
+        a * u.x * v.x + b * (u.x * v.y + u.y * v.x) + c * u.y * v.y
+    }
+
+    /// What a free path keeps, because nothing changes along `k`.
+    fn kept(&self, e: Vec2, v: Vec2) -> f64 {
+        self.product(e, Vec2::new(1.0, 0.0), v)
+    }
 
     /// The square of a direction: minus that of the time a clock shows, or that of a length.
     fn square(&self, e: Vec2, v: Vec2) -> f64 {
-        let [a, b, c, ..] = self.form(e.y);
-        a * v.x * v.x + 2.0 * b * v.x * v.y + c * v.y * v.y
+        self.product(e, v, v)
     }
 
     /// How the direction of a free path changes.
@@ -64,37 +103,37 @@ pub(super) struct Node {
     pub way: Vec2,
 }
 
-/// A free path, by a parameter in which it runs evenly.
+/// A path through spacetime, by a parameter in which it runs evenly.
 #[derive(Debug, Clone)]
 pub(super) struct Path {
     pub nodes: Vec<Node>,
-}
-
-/// The sum of directions, each as often as its number says.
-fn mixed(parts: &[(f64, Vec2)]) -> Vec2 {
-    parts.iter().fold(Vec2::ZERO, |sum, (k, v)| sum + *v * *k)
+    /// Whether it is a free one. The others keep their `s` and go along `k` alone.
+    free: bool,
 }
 
 /// One step of Dormand and Prince, and how far it may be off.
-fn step<W: World + ?Sized>(world: &W, from: Node, h: f64) -> (Node, f64) {
-    const TABLE: [&[f64]; 6] = [
-        &[1.0 / 5.0],
-        &[3.0 / 40.0, 9.0 / 40.0],
-        &[44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0],
-        &[
+fn step<W: World + ?Sized>(world: &W, from: Node, h: f64, free: bool) -> (Node, f64) {
+    const TABLE: [[f64; 6]; 6] = [
+        [1.0 / 5.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [3.0 / 40.0, 9.0 / 40.0, 0.0, 0.0, 0.0, 0.0],
+        [44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0, 0.0, 0.0, 0.0],
+        [
             19372.0 / 6561.0,
             -25360.0 / 2187.0,
             64448.0 / 6561.0,
             -212.0 / 729.0,
+            0.0,
+            0.0,
         ],
-        &[
+        [
             9017.0 / 3168.0,
             -355.0 / 33.0,
             46732.0 / 5247.0,
             49.0 / 176.0,
             -5103.0 / 18656.0,
+            0.0,
         ],
-        &[
+        [
             35.0 / 384.0,
             0.0,
             500.0 / 1113.0,
@@ -112,72 +151,161 @@ fn step<W: World + ?Sized>(world: &W, from: Node, h: f64) -> (Node, f64) {
         22.0 / 525.0,
         -1.0 / 40.0,
     ];
-    let mut ways = vec![from.way];
-    let mut bends = vec![world.bends(from.at, from.way)];
-    let mut reached = (from.at, from.way);
-    for row in TABLE {
-        let sum = |all: &[Vec2]| {
-            let parts: Vec<(f64, Vec2)> = row.iter().copied().zip(all.iter().copied()).collect();
-            mixed(&parts) * h
-        };
-        reached = (from.at + sum(&ways), from.way + sum(&bends));
-        ways.push(reached.1);
-        bends.push(world.bends(reached.0, reached.1));
+    if !free {
+        let at = from.at + from.way * h;
+        let s = from.s + h;
+        return (Node { s, at, ..from }, 0.0);
     }
-    let off = |all: &[Vec2]| {
-        let parts: Vec<(f64, Vec2)> = OFF.iter().copied().zip(all.iter().copied()).collect();
-        (mixed(&parts) * h).length()
+    let mut ways = [from.way; 7];
+    let mut bends = [world.bends(from.at, from.way); 7];
+    let sum = |parts: &[f64], all: &[Vec2; 7]| {
+        let parts = parts.iter().zip(all);
+        parts.fold(Vec2::ZERO, |sum, (k, v)| sum + *v * *k) * h
     };
+    let mut reached = (from.at, from.way);
+    for (i, row) in TABLE.iter().enumerate() {
+        reached = (from.at + sum(row, &ways), from.way + sum(row, &bends));
+        ways[i + 1] = reached.1;
+        bends[i + 1] = world.bends(reached.0, reached.1);
+    }
     let node = Node {
         s: from.s + h,
         at: reached.0,
         way: reached.1,
     };
-    (node, off(&ways).max(off(&bends) / (1.0 + from.way.length())))
+    let turned = sum(&OFF, &bends).length() / from.way.length();
+    (node, sum(&OFF, &ways).length().max(turned))
 }
 
-/// Follows a free path from `from` as far as the parameter `until`, which may be behind, and says whether it got there or
-/// left the world before.
-fn follow<W: World + ?Sized>(world: &W, from: Node, until: f64) -> (Vec<Node>, bool) {
+/// A direction with what a free path keeps, its [`World::kept`] and its square, put right again after a step: along a path that
+/// is nearly light a small error in them would grow. Where the path turns round nothing can be put right.
+fn righted<W: World + ?Sized>(world: &W, node: Node, [kept, square]: [f64; 2]) -> Node {
+    let [a, b, c, ..] = world.form(node.at.y);
+    let v = node.way;
+    let (one, two) = (
+        Vec2::new(a, b),
+        Vec2::new(a * v.x + b * v.y, b * v.x + c * v.y) * 2.0,
+    );
+    let (p, q) = (kept - dot(one, v), square - dot(two, v) / 2.0);
+    let change = Vec2::new(p * two.y - q * one.y, one.x * q - two.x * p) * (1.0 / cross(one, two));
+    if v.y * v.y * (b * b - a * c) <= TURNING * kept * kept || !change.is_finite() {
+        return node;
+    }
+    Node {
+        way: v + change,
+        ..node
+    }
+}
+
+/// Where a path is followed to.
+#[derive(Debug, Clone, Copy)]
+enum Until {
+    /// A parameter, which may be behind.
+    Parameter(f64),
+    /// The light to the left with this number, which has to be ahead.
+    Light(f64),
+}
+
+/// Follows a path, and says whether it got there or left the world before.
+fn follow<W: World + ?Sized>(world: &W, from: Node, until: Until, free: bool) -> (Vec<Node>, bool) {
     let mut nodes = vec![from];
     let mut here = from;
-    let forward = (until - from.s).signum();
-    let longest = |way: Vec2| STRIDE / way.x.abs().max(way.y.abs()).max(f64::MIN_POSITIVE);
-    let mut h = longest(from.way);
+    let end = match until {
+        Until::Parameter(s) => s,
+        Until::Light(_) => f64::INFINITY,
+    };
+    let forward = (end - from.s).signum();
+    let keeps = [
+        world.kept(from.at, from.way),
+        world.square(from.at, from.way),
+    ];
+    let mut h = FIRST_STEP / from.way.length();
     for _ in 0..MOST_STEPS {
-        if here.s == until {
+        if here.s == end {
             return (nodes, true);
         }
-        let left = (until - here.s).abs();
-        h = h.min(longest(here.way));
-        let now = h.min(left);
-        let (next, off) = step(world, here, now * forward);
+        let left = (end - here.s).abs();
+        let now = h.min(left).min(world.stride(here.at) / here.way.y.abs());
+        let (next, off) = step(world, here, now * forward, free);
         let size = EXACT * (1.0 + here.at.length());
         let good = off <= size && next.at.is_finite() && next.way.is_finite();
-        if good && world.holds(next.at) {
+        let inside = good && world.holds(next.at);
+        if inside {
+            let next = if free {
+                righted(world, next, keeps)
+            } else {
+                next
+            };
+            if let Until::Light(light) = until {
+                if world.crossed(next.at).y >= light {
+                    nodes.push(righted(world, caught(world, here, next, light), keeps));
+                    return (nodes, true);
+                }
+            }
             here = next;
             if now == left {
-                here.s = until;
+                here.s = end;
             }
             nodes.push(here);
         } else if now * here.way.length() <= PARAMETER_TOLERANCE {
             break;
         }
         // The next step is as long as this one's error allows, and shorter at the border of the world.
-        let scale = if !good || off > 0.0 {
+        let scale = if good && !inside {
+            0.5
+        } else if off > 0.0 && off.is_finite() {
             (0.9 * (size / off).powf(0.2)).clamp(0.1, 4.0)
-        } else {
+        } else if good {
             4.0
-        };
-        h = if good && !world.holds(next.at) {
-            now * 0.5
-        } else if scale.is_finite() {
-            now * scale
         } else {
-            now * 0.1
+            0.1
         };
+        h = now * scale;
     }
     (nodes, false)
+}
+
+/// Where a number that grows from below 0 to above it is 0, between two places; each of the two comes with its number there.
+fn root(
+    mut lo: (f64, f64),
+    mut hi: (f64, f64),
+    least: f64,
+    mut number: impl FnMut(f64) -> f64,
+) -> f64 {
+    let mut best = if -lo.1 < hi.1 { lo.0 } else { hi.0 };
+    for i in 0..TRIES {
+        let share = lo.1 / (lo.1 - hi.1);
+        // Every third time the middle, so that it does not creep up from one side.
+        let share = if i % 3 == 2 || !(share > 0.0 && share < 1.0) {
+            0.5
+        } else {
+            share
+        };
+        let at = lo.0 + (hi.0 - lo.0) * share;
+        if !(at > lo.0 && at < hi.0) {
+            break;
+        }
+        best = at;
+        let now = number(at);
+        if now.abs() <= least {
+            break;
+        }
+        if now < 0.0 {
+            lo = (at, now);
+        } else {
+            hi = (at, now);
+        }
+    }
+    best
+}
+
+/// The place between two neighbouring nodes of a free path where it crosses the light to the left with a number.
+fn caught<W: World + ?Sized>(world: &W, from: Node, to: Node, light: f64) -> Node {
+    let off = |at: Vec2| world.crossed(at).y - light;
+    let at = |h: f64| step(world, from, h, true).0;
+    let ends = ((0.0, off(from.at)), (to.s - from.s, off(to.at)));
+    let least = f64::EPSILON * light.abs();
+    at(root(ends.0, ends.1, least, |h| off(at(h).at)))
 }
 
 impl Path {
@@ -189,6 +317,22 @@ impl Path {
         lo: f64,
         hi: f64,
     ) -> Option<Self> {
+        Self::followed(world, at, way, [lo, hi], true)
+    }
+
+    /// All events with the same `s`: those of one moment, or those of one place.
+    #[allow(dead_code)] // for a clock that stays at its distance from a hole
+    pub fn level<W: World + ?Sized>(world: &W, at: Vec2, lo: f64, hi: f64) -> Option<Self> {
+        Self::followed(world, at, Vec2::new(1.0, 0.0), [lo, hi], false)
+    }
+
+    fn followed<W: World + ?Sized>(
+        world: &W,
+        at: Vec2,
+        way: Vec2,
+        [lo, hi]: [f64; 2],
+        free: bool,
+    ) -> Option<Self> {
         let size = way.length();
         if !(world.holds(at) && size > 0.0 && size.is_finite()) {
             return None;
@@ -196,19 +340,20 @@ impl Path {
         let seed = Node { s: 0.0, at, way };
         let mut nodes = Vec::new();
         if lo < 0.0 {
-            nodes = follow(world, seed, lo).0;
+            nodes = follow(world, seed, Until::Parameter(lo), free).0;
             nodes.reverse();
             nodes.pop();
         }
         if hi > 0.0 {
-            nodes.extend(follow(world, seed, hi).0);
+            nodes.extend(follow(world, seed, Until::Parameter(hi), free).0);
         } else {
             nodes.push(seed);
         }
-        (nodes.len() > 1).then_some(Self { nodes })
+        (nodes.len() > 1).then_some(Self { nodes, free })
     }
 
-    /// The path between two events, which has the parameter 1 at the second. `None` where no free path joins them.
+    /// The path between two events, which has the parameter 0 at the first and 1 at the second, and goes on from there as far as
+    /// `lo` and `hi`. `None` where no free path joins them.
     pub fn between<W: World + ?Sized>(
         world: &W,
         a: Vec2,
@@ -216,8 +361,16 @@ impl Path {
         lo: f64,
         hi: f64,
     ) -> Option<Self> {
-        let way = direction(world, a, b)?;
-        Self::from(world, a, way, lo, hi)
+        let mut nodes = joined(world, a, b)?;
+        if hi > 1.0 {
+            let last = nodes.pop()?;
+            nodes.extend(follow(world, last, Until::Parameter(hi), true).0);
+        }
+        if lo < 0.0 {
+            let before = follow(world, nodes[0], Until::Parameter(lo), true).0;
+            nodes.splice(..1, before.into_iter().rev());
+        }
+        Some(Self { nodes, free: true })
     }
 
     pub fn range(&self) -> (f64, f64) {
@@ -232,26 +385,19 @@ impl Path {
         if s == node.s {
             return node;
         }
-        step(world, node, s - node.s).0
+        step(world, node, s - node.s, self.free).0
     }
 
     /// The places it is drawn through, near enough to what it is, with their parameters.
     pub fn drawn<W: World + ?Sized>(&self, world: &W, tolerance: f64) -> Vec<(f64, Vec2)> {
         let mut out = Vec::new();
+        let place = |n: &Node| (n.s, world.lay(n.at));
         for pair in self.nodes.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            out.push((a.s, world.lay(a.at)));
-            self.halved(
-                world,
-                (a.s, world.lay(a.at)),
-                (b.s, world.lay(b.at)),
-                tolerance,
-                6,
-                &mut out,
-            );
+            let (a, b) = (place(&pair[0]), place(&pair[1]));
+            out.push(a);
+            self.halved(world, a, b, tolerance, HALVINGS, &mut out);
         }
-        let last = self.nodes[self.nodes.len() - 1];
-        out.push((last.s, world.lay(last.at)));
+        out.extend(self.nodes.last().map(place));
         out
     }
 
@@ -266,7 +412,7 @@ impl Path {
     ) {
         let s = (a.0 + b.0) / 2.0;
         let middle = (s, world.lay(self.at(world, s).at));
-        if depth == 0 || middle.1.distance((a.1 + b.1) * 0.5) <= tolerance {
+        if depth == 0 || away(middle.1, a.1, b.1).0 <= tolerance {
             return;
         }
         self.halved(world, a, middle, tolerance, depth - 1, out);
@@ -276,83 +422,125 @@ impl Path {
 
     /// The parameter of the place that is drawn nearest to `near`.
     pub fn nearest<W: World + ?Sized>(&self, world: &W, near: Vec2) -> f64 {
-        let drawn = self.drawn(world, 0.02);
+        let drawn = self.drawn(world, 0.01);
         let mut best = (f64::INFINITY, 0.0);
         for pair in drawn.windows(2) {
-            let (a, d) = (pair[0].1, pair[1].1 - pair[0].1);
-            let along = (dot(near - a, d) / dot(d, d)).clamp(0.0, 1.0);
-            let along = if along.is_finite() { along } else { 0.0 };
-            let away = near.distance(a + d * along);
+            let (away, along) = away(near, pair[0].1, pair[1].1);
             if away < best.0 {
                 best = (away, pair[0].0 + (pair[1].0 - pair[0].0) * along);
             }
         }
         best.1
     }
+
+    /// How fast a clock on it goes: the time it shows while the parameter grows by 1. `None` where it is not the way of one.
+    fn pace<W: World + ?Sized>(&self, world: &W) -> Option<f64> {
+        let node = self.nodes[0];
+        let square = -world.square(node.at, node.way);
+        let size = node.way.length();
+        (square > PARAMETER_TOLERANCE * size * size).then(|| square.sqrt())
+    }
 }
 
-/// The direction in which a free path leaves `a` to be at `b` when its parameter is 1.
-fn direction<W: World + ?Sized>(world: &W, a: Vec2, b: Vec2) -> Option<Vec2> {
-    let whole = b - a;
-    let size = whole.length();
+/// How far a place is from a straight piece, and how much of the piece lies before the nearest place on it.
+fn away(p: Vec2, a: Vec2, b: Vec2) -> (f64, f64) {
+    let d = b - a;
+    let along = (dot(p - a, d) / dot(d, d)).clamp(0.0, 1.0);
+    let along = if along.is_finite() { along } else { 0.0 };
+    (p.distance(a + d * along), along)
+}
+
+/// The free path from `a`, where its parameter is 0, to `b`, where it is 1.
+///
+/// Along a free path both numbers of [`World::crossed`] only grow or only fall. So each that leaves `a` upwards to the right of
+/// the light to the left crosses the one of `b`, and the more it leans to the left the later it does: there is one direction
+/// that crosses it at `b`, and it is found between two others.
+fn joined<W: World + ?Sized>(world: &W, a: Vec2, b: Vec2) -> Option<Vec<Node>> {
     let scale = 1.0 + a.length().max(b.length());
-    if !(world.holds(a) && world.holds(b)) || size <= PARAMETER_TOLERANCE * scale {
+    let apart = a.distance(b) > PARAMETER_TOLERANCE * scale;
+    if !(apart && world.holds(a) && world.holds(b) && world.together(a, b)) {
         return None;
     }
-    let arrive = |way: Vec2| {
-        let (nodes, whole) = follow(world, Node { s: 0.0, at: a, way }, 1.0);
-        nodes.last().filter(|_| whole).map(|n| n.at)
+    let (from, to) = (world.crossed(a), world.crossed(b));
+    let way = to - from;
+    let least = RELATIVE_TOLERANCE * (1.0 + from.length().max(to.length()));
+    if way.y < -least || (way.y <= least && way.x < 0.0) {
+        let mut nodes = joined(world, b, a)?;
+        nodes.reverse();
+        for node in &mut nodes {
+            (node.s, node.way) = (1.0 - node.s, node.way * -1.0);
+        }
+        return Some(nodes);
+    }
+    let [right, left] = world.light(a);
+    let size = |way: Vec2| way * (1.0 / way.length());
+    let path = |way: Vec2| {
+        let (s, at, way) = (0.0, a, size(way));
+        follow(world, Node { s, at, way }, Until::Light(to.y), true)
     };
-    let mut way = whole * (1.0 / STAGES as f64);
-    // How the direction changes with the end: the two columns, corrected at every try by the formula of Broyden.
-    let mut turn = [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)];
-    let by = |turn: &[Vec2; 2], v: Vec2| turn[0] * v.x + turn[1] * v.y;
-    for stage in 1..=STAGES {
-        let goal = a + whole * (stage as f64 / STAGES as f64);
-        let exact = if stage == STAGES {
-            EXACT * scale
-        } else {
-            1.0e-3 * size
+    let nodes = if way.y <= least {
+        // It is on the light to the left.
+        let light = Path::from(world, a, size(left), 0.0, f64::INFINITY)?;
+        let end = light.at(world, light.nearest(world, world.lay(b)));
+        let before = light.nodes.into_iter().filter(|n| n.s < end.s);
+        before.chain([end]).collect()
+    } else if way.x.abs() <= least {
+        path(right).0
+    } else {
+        // How much of the light to the left is in a direction, as a logarithm.
+        let direction = |lean: f64| right + left * lean.exp().copysign(way.x);
+        // By how much it crosses too late; without an end where it leaves the world before.
+        let late = |lean: f64| {
+            let (nodes, arrives) = path(direction(lean));
+            let end = nodes[nodes.len() - 1].at;
+            let off = if arrives {
+                world.crossed(end).x - to.x
+            } else if world.leaves_late(end) {
+                f64::INFINITY
+            } else {
+                f64::NEG_INFINITY
+            };
+            off * way.x.signum()
         };
-        let mut off = arrive(way)? - goal;
-        let mut tries = 0;
-        while off.length() > exact {
-            tries += 1;
-            if tries > TRIES {
+        // It is looked for from where it would be if light ran evenly.
+        let small = PARAMETER_TOLERANCE.sqrt();
+        let pace = |way: Vec2| (world.crossed(a + size(way) * small) - from) * way.length();
+        let start = (way.x.abs() / way.y * pace(right).y / pace(left).x).ln();
+        let start = if start.is_finite() { start } else { 0.0 };
+        let mut lo = (start, late(start));
+        let (mut hi, mut reach) = (lo, 0.5);
+        while lo.1 > 0.0 || hi.1 < 0.0 {
+            if reach > MOST_LEAN {
                 return None;
             }
-            let mut change = by(&turn, off) * -1.0;
-            // A turn too far leaves the world: then half of it is taken.
-            let mut next = arrive(way + change);
-            for _ in 0..10 {
-                let better = next.is_some_and(|at| (at - goal).length() < 2.0 * off.length());
-                if better {
-                    break;
-                }
-                change = change * 0.5;
-                next = arrive(way + change);
+            if lo.1 > 0.0 {
+                hi = lo;
+                lo = (lo.0 - reach, late(lo.0 - reach));
+            } else {
+                lo = hi;
+                hi = (hi.0 + reach, late(hi.0 + reach));
             }
-            let now = next? - goal;
-            let moved = now - off;
-            let told = by(&turn, moved);
-            let under = dot(change, told);
-            if under != 0.0 {
-                let miss = (change - told) * (1.0 / under);
-                let row = Vec2::new(dot(change, turn[0]), dot(change, turn[1]));
-                turn = [turn[0] + miss * row.x, turn[1] + miss * row.y];
-            }
-            (way, off) = (way + change, now);
+            reach *= 2.0;
         }
-        if stage < STAGES {
-            way = way * ((stage + 1) as f64 / stage as f64);
-        }
-    }
-    Some(way)
+        path(direction(root(lo, hi, least, late))).0
+    };
+    let end = *nodes.last()?;
+    let even = |n: Node| Node {
+        s: n.s / end.s,
+        way: n.way * end.s,
+        ..n
+    };
+    (end.at.distance(b) <= PARAMETER_TOLERANCE * scale)
+        .then(|| nodes.into_iter().map(even).collect())
 }
 
 /// The interval between two events that are joined by a free path: its length, or minus the time a clock on it shows.
 pub(super) fn interval<W: World + ?Sized>(world: &W, a: Vec2, b: Vec2) -> Option<f64> {
-    let square = world.square(a, direction(world, a, b)?);
+    let start = joined(world, a, b)?[0];
+    let (square, size) = (world.square(a, start.way), start.way.length());
+    if square.abs() <= PARAMETER_TOLERANCE * size * size {
+        return Some(0.0); // light
+    }
     Some(square.abs().sqrt().copysign(square))
 }
 
@@ -407,41 +595,55 @@ pub(super) fn meetings<W: World + ?Sized>(world: &W, first: &Path, second: &Path
     found
 }
 
-/// The light of `count` signals that a clock on one path sends every `every` of its own time, and where it reaches another path:
-/// pairs of events.
-pub(super) fn signals<W: World + ?Sized>(
+/// Something that is only looked at.
+pub(super) struct Picture {
+    pub paths: Vec<Path>,
+    /// How many times as slow as it was sent the first of the signals arrives.
+    pub stretch: Option<f64>,
+}
+
+/// The light of `count` signals that one clock sends every `every` of its own time, as far as another clock that it reaches.
+fn signals<W: World + ?Sized>(
     world: &W,
     from: &Path,
     to: &Path,
     every: f64,
     count: usize,
-) -> Vec<Path> {
-    let pace = (-world.square(from.nodes[0].at, from.nodes[0].way)).sqrt();
-    let (lo, hi) = from.range();
-    let mut out = Vec::new();
+) -> Option<Picture> {
+    let (pace, other) = (from.pace(world)?, to.pace(world)?);
+    let start = from.range().0.max(0.0);
+    let mut out = Picture {
+        paths: Vec::new(),
+        stretch: None,
+    };
     for i in 0..count {
-        let s = lo.max(0.0) + i as f64 * every / pace;
-        if !(s.is_finite() && s <= hi) {
+        let s = start + i as f64 * every / pace;
+        if s > from.range().1 {
             break;
         }
-        let at = from.at(world, s).at;
-        let reached = world.light(at).into_iter().filter_map(|way| {
-            let light = Path::from(world, at, way, 0.0, f64::INFINITY)?;
+        let sent = from.at(world, s);
+        for (side, way) in world.light(sent.at).into_iter().enumerate() {
+            let light = Path::from(world, sent.at, way, 0.0, f64::INFINITY);
+            let Some(light) = light else { continue };
             let met = meetings(world, &light, to);
-            let met = met.iter().find(|n| n.s > PARAMETER_TOLERANCE)?;
-            Path::from(world, at, way, 0.0, met.s)
-        });
-        out.extend(reached);
+            let Some(end) = met.iter().find(|n| n.s > PARAMETER_TOLERANCE) else {
+                continue;
+            };
+            if i == 0 {
+                let seen = to.at(world, to.nearest(world, world.lay(end.at)));
+                // How fast light that has the same of what is kept ticks for a clock.
+                let ticks = |at: Vec2, clock: Vec2, pace: f64| {
+                    let way = world.light(at)[side];
+                    world.product(at, way, clock) / (world.kept(at, way) * pace)
+                };
+                let stretch = ticks(sent.at, sent.way, pace) / ticks(end.at, seen.way, other);
+                out.stretch = Some(stretch).filter(|z| z.is_finite());
+            }
+            out.paths
+                .extend(Path::from(world, sent.at, way, 0.0, end.s));
+        }
     }
-    out
-}
-
-/// Where everything of a construction is.
-pub(super) struct Figure {
-    pub events: HashMap<ObjectId, Vec2>,
-    pub paths: HashMap<ObjectId, Path>,
-    /// What is only looked at, and is made of several paths.
-    pub pictures: HashMap<ObjectId, Vec<Path>>,
+    (!out.paths.is_empty()).then_some(out)
 }
 
 /// What only one of the spacetimes makes of an object.
@@ -450,13 +652,18 @@ pub(super) enum Made {
     Picture(Vec<Path>),
 }
 
-impl Figure {
-    pub fn solve<W: World>(
-        world: &W,
-        c: &Construction,
-        own: &dyn Fn(&Figure, Built, &[ObjectId], &[f64]) -> Option<Made>,
-    ) -> Self {
+/// A spacetime with everything of a construction in it.
+pub(super) struct Figure<W> {
+    pub world: W,
+    pub events: HashMap<ObjectId, Vec2>,
+    pub paths: HashMap<ObjectId, Path>,
+    pub pictures: HashMap<ObjectId, Picture>,
+}
+
+impl<W: World> Figure<W> {
+    pub fn solve(world: W, c: &Construction) -> Self {
         let mut out = Self {
+            world,
             events: HashMap::new(),
             paths: HashMap::new(),
             pictures: HashMap::new(),
@@ -464,26 +671,19 @@ impl Figure {
         let mut ordered: Vec<_> = c.objects.iter().collect();
         ordered.sort_by_key(|o| o.id);
         for object in ordered {
-            if let Some(e) = out.event(world, &object.kind) {
+            if let Some(e) = out.event(&object.kind) {
                 out.events.insert(object.id, e);
-            } else if let Some(path) = out.path(world, &object.kind) {
+            } else if let Some(path) = out.path(&object.kind) {
                 out.paths.insert(object.id, path);
-            } else if let ObjectKind::Built { what, of, numbers } = &object.kind {
-                match own(&out, *what, of, numbers) {
-                    Some(Made::Path(path)) => {
-                        out.paths.insert(object.id, path);
-                    }
-                    Some(Made::Picture(paths)) => {
-                        out.pictures.insert(object.id, paths);
-                    }
-                    None => {}
-                }
+            } else if let Some(picture) = out.picture(&object.kind) {
+                out.pictures.insert(object.id, picture);
             }
         }
         out
     }
 
-    fn event<W: World>(&self, world: &W, kind: &ObjectKind) -> Option<Vec2> {
+    fn event(&self, kind: &ObjectKind) -> Option<Vec2> {
+        let world = &self.world;
         match kind {
             ObjectKind::Point { position } => world.read(*position),
             ObjectKind::Midpoint { a, b } => {
@@ -491,7 +691,7 @@ impl Figure {
                 if a == b {
                     return Some(a);
                 }
-                Some(Path::between(world, a, b, 0.0, 0.5)?.nodes.last()?.at)
+                Some(Path::between(world, a, b, 0.0, 1.0)?.at(world, 0.5).at)
             }
             ObjectKind::PointOn {
                 curve, parameter, ..
@@ -509,8 +709,8 @@ impl Figure {
         }
     }
 
-    fn path<W: World>(&self, world: &W, kind: &ObjectKind) -> Option<Path> {
-        let all = f64::INFINITY;
+    fn path(&self, kind: &ObjectKind) -> Option<Path> {
+        let (world, all) = (&self.world, f64::INFINITY);
         let (a, b, lo, hi) = match kind {
             ObjectKind::Segment { start, end } => (start, end, 0.0, 1.0),
             ObjectKind::Line { start, end } => (start, end, -all, all),
@@ -520,9 +720,34 @@ impl Figure {
                 let way = world.light(at)[usize::from(*index).min(1)];
                 return Path::from(world, at, way, -all, all);
             }
+            ObjectKind::Built { what, of, .. } if what.role() == Role::Curve => {
+                let at = *self.events.get(of.first()?)?;
+                return match world.make(*what, at)? {
+                    Made::Path(path) => Some(path),
+                    Made::Picture(_) => None,
+                };
+            }
             _ => return None,
         };
         Path::between(world, *self.events.get(a)?, *self.events.get(b)?, lo, hi)
+    }
+
+    fn picture(&self, kind: &ObjectKind) -> Option<Picture> {
+        let ObjectKind::Built { what, of, numbers } = kind else {
+            return None;
+        };
+        if let (Built::Signals, [every, count]) = (what, &numbers[..]) {
+            let clock = |i: usize| self.paths.get(of.get(i)?);
+            return signals(&self.world, clock(0)?, clock(1)?, *every, *count as usize);
+        }
+        let at = *self.events.get(of.first()?)?;
+        match self.world.make(*what, at)? {
+            Made::Picture(paths) => Some(Picture {
+                paths,
+                stretch: None,
+            }),
+            Made::Path(_) => None,
+        }
     }
 
     pub fn defined(&self, id: ObjectId) -> bool {
@@ -531,17 +756,57 @@ impl Figure {
             || self.pictures.contains_key(&id)
     }
 
-    pub fn curves<W: World>(&self, world: &W, c: &Construction, tolerance: f64) -> Vec<Drawn> {
+    /// Where the points are drawn: a free one exactly where it was put.
+    pub fn positions(&self, c: &Construction) -> HashMap<ObjectId, Vec2> {
+        let events = self.events.iter();
+        let mut out: HashMap<_, _> = events.map(|(id, e)| (*id, self.world.lay(*e))).collect();
+        for object in &c.objects {
+            if let (ObjectKind::Point { position }, Some(at)) =
+                (&object.kind, out.get_mut(&object.id))
+            {
+                *at = *position;
+            }
+        }
+        out
+    }
+
+    /// The parameters of a point that goes along a path once: as much of it as is near the middle of the picture.
+    pub fn range(&self, id: ObjectId) -> Option<(f64, f64)> {
+        let path = self.paths.get(&id)?;
+        let near = |n: &&Node| self.world.lay(n.at).length() <= WINDOW;
+        let seen = |mut nodes: Box<dyn Iterator<Item = &Node> + '_>| nodes.find(near).map(|n| n.s);
+        let (first, last) = (
+            seen(Box::new(path.nodes.iter())),
+            seen(Box::new(path.nodes.iter().rev())),
+        );
+        Some(
+            first
+                .zip(last)
+                .filter(|(a, b)| a < b)
+                .unwrap_or(path.range()),
+        )
+    }
+
+    pub fn meetings(&self, first: ObjectId, second: ObjectId) -> Vec<Vec2> {
+        let Some((a, b)) = self.paths.get(&first).zip(self.paths.get(&second)) else {
+            return Vec::new();
+        };
+        let met = meetings(&self.world, a, b);
+        met.iter().map(|n| self.world.lay(n.at)).collect()
+    }
+
+    pub fn curves(&self, c: &Construction, pixels_per_unit: f64, tolerance_px: f64) -> Vec<Drawn> {
+        let tolerance = tolerance_px / pixels_per_unit.max(f64::MIN_POSITIVE);
+        let run = |path: &Path| -> Vec<Vec2> {
+            let places = path.drawn(&self.world, tolerance).into_iter();
+            places.map(|(_, at)| at).collect()
+        };
         let drawn = |id: &ObjectId| -> Option<Vec<f64>> {
-            let run = |path: &Path| -> Vec<Vec2> {
-                let places = path.drawn(world, tolerance).into_iter();
-                places.map(|(_, at)| at).collect()
-            };
             let runs: Vec<Vec<Vec2>> = match self.paths.get(id) {
                 Some(path) => vec![run(path)],
-                None => self.pictures.get(id)?.iter().map(run).collect(),
+                None => self.pictures.get(id)?.paths.iter().map(run).collect(),
             };
-            Some(super::shared::packed(&runs))
+            Some(packed(&runs))
         };
         c.objects
             .iter()
@@ -549,77 +814,160 @@ impl Figure {
             .collect()
     }
 
-    /// The interval between two events, or along a segment; `other` for what only one of the spacetimes measures.
-    pub fn measurements<W: World>(
-        &self,
-        world: &W,
-        c: &Construction,
-        other: &dyn Fn(Quantity, Vec2, Vec2) -> Option<f64>,
-    ) -> Vec<Measurement> {
+    /// Intervals between two events and along segments, how far off horizons are, and how signals are stretched.
+    pub fn measurements(&self, c: &Construction) -> Vec<Measurement> {
+        let world = &self.world;
+        let at = |id: &ObjectId| self.events.get(id).copied();
+        let middle = |a: Vec2, b: Vec2| {
+            let whole = Path::between(world, a, b, 0.0, 1.0)?;
+            Some(world.lay(whole.at(world, 0.5).at))
+        };
         let mut out = Vec::new();
         for object in &c.objects {
             let ObjectKind::Measure { quantity, targets } = &object.kind else {
                 continue;
             };
-            let ends = match (quantity, c.get(targets[0]).map(|o| &o.kind)) {
-                (Quantity::Length, Some(ObjectKind::Segment { start, end })) => Some((start, end)),
-                (Quantity::Length, _) => None,
-                _ => targets.first().zip(targets.get(1)),
+            let first = c.get(targets[0]).map(|o| &o.kind);
+            let measured = match (quantity, first) {
+                (Quantity::Redshift, _) => self.pictures.get(&targets[0]).and_then(|picture| {
+                    let light = picture.paths.first()?;
+                    let half = light.at(world, light.range().1 / 2.0).at;
+                    Some((picture.stretch?, world.lay(half)))
+                }),
+                (Quantity::Radius, Some(ObjectKind::Built { what, of, .. })) => {
+                    let e = of.first().and_then(at);
+                    e.and_then(|e| {
+                        let (size, far) = world.horizon(*what, e)?;
+                        Some((size, (world.lay(e) + world.lay(far)) * 0.5))
+                    })
+                }
+                _ => {
+                    let ends = match first {
+                        Some(ObjectKind::Segment { start, end }) => Some((start, end)),
+                        _ => targets.first().zip(targets.get(1)),
+                    };
+                    let ends = ends.and_then(|(a, b)| at(a).zip(at(b)));
+                    ends.and_then(|(a, b)| {
+                        let anchor = (world.lay(a) + world.lay(b)) * 0.5;
+                        if a == b {
+                            return Some((0.0, anchor));
+                        }
+                        Some((interval(world, a, b)?, middle(a, b).unwrap_or(anchor)))
+                    })
+                }
             };
-            let at = |id: &ObjectId| self.events.get(id).copied();
-            let ends = ends.and_then(|(a, b)| at(a).zip(at(b)));
-            let value = ends.and_then(|(a, b)| match quantity {
-                _ if a == b && *quantity == Quantity::Distance => Some(0.0),
-                Quantity::Distance | Quantity::Length => interval(world, a, b),
-                _ => other(*quantity, a, b),
-            });
-            let anchor = ends.map_or(Vec2::ZERO, |(a, b)| {
-                let middle = Path::between(world, a, b, 0.0, 0.5);
-                let middle = middle.and_then(|path| path.nodes.last().copied());
-                middle.map_or((world.lay(a) + world.lay(b)) * 0.5, |n| world.lay(n.at))
-            });
+            let places = targets.iter().filter_map(at).map(|e| world.lay(e));
             out.push(Measurement {
                 id: object.id,
-                value,
-                anchor,
+                value: measured.map(|(value, _)| value),
+                anchor: measured.map_or_else(
+                    || places.fold(Vec2::ZERO, |sum, p| sum + p) * (1.0 / targets.len() as f64),
+                    |(_, at)| at,
+                ),
                 dimension: None,
             });
         }
         out
     }
+
+    /// The numbers of signals when the one that leaves at `from` is pulled along its clock to `to`.
+    pub fn pulled(
+        &self,
+        c: &Construction,
+        id: ObjectId,
+        from: Vec2,
+        to: Vec2,
+        reach: f64,
+    ) -> Option<Vec<f64>> {
+        let ObjectKind::Built {
+            what: Built::Signals,
+            of,
+            numbers,
+        } = &c.get(id)?.kind
+        else {
+            return None;
+        };
+        let (world, clock) = (&self.world, self.paths.get(of.first()?)?);
+        let (pace, start) = (clock.pace(world)?, clock.range().0.max(0.0));
+        let [every, count] = numbers[..] else {
+            return None;
+        };
+        let sent = |i: usize| clock.at(world, start + i as f64 * every / pace).at;
+        let taken = (1..count as usize).min_by(|i, j| {
+            let away = |i: &usize| world.lay(sent(*i)).distance(from);
+            away(i).total_cmp(&away(j))
+        })?;
+        if world.lay(sent(taken)).distance(from) > reach {
+            return None;
+        }
+        let time = (clock.nearest(world, to) - start) * pace;
+        Some(vec![(time / taken as f64).max(LEAST_PAUSE), count])
+    }
+
+    /// The runs of a curve that is not in the document yet: a segment, line or ray from `a` to `b`.
+    pub fn preview(&self, kind: f64, a: Vec2, b: Vec2) -> Option<Vec<f64>> {
+        let (world, all) = (&self.world, f64::INFINITY);
+        let (lo, hi) = match kind as u8 {
+            0 => (0.0, 1.0),
+            1 => (-all, all),
+            2 => (0.0, all),
+            _ => return None,
+        };
+        let path = Path::between(world, world.read(a)?, world.read(b)?, lo, hi)?;
+        let run = path.drawn(world, 0.005).into_iter();
+        Some(packed(&[run.map(|(_, at)| at).collect()]))
+    }
 }
 
-/// The kinds that both of them have.
-pub(super) fn common(kind: &ObjectKind) -> bool {
-    matches!(
-        kind,
+/// The least time between two signals.
+const LEAST_PAUSE: f64 = 0.05;
+/// How far from the middle of the picture a point runs that goes along a path by itself.
+const WINDOW: f64 = 12.0;
+
+/// The kinds that every one of them has. `own` are those that only this one builds from an event.
+pub(super) fn supports(kind: &ObjectKind, own: &[Built]) -> bool {
+    match kind {
+        ObjectKind::Built { what, of, numbers } => match what {
+            Built::Signals => {
+                matches!((&of[..], &numbers[..]), ([from, to], [every, count])
+                    if from != to && *every > 0.0 && (1.0..=MOST_SIGNALS).contains(count) && count.fract() == 0.0)
+            }
+            _ => own.contains(what) && of.len() == 1 && numbers.is_empty(),
+        },
         ObjectKind::Point { .. }
-            | ObjectKind::PointOn { .. }
-            | ObjectKind::Intersection { .. }
-            | ObjectKind::Midpoint { .. }
-            | ObjectKind::Line { .. }
-            | ObjectKind::Segment { .. }
-            | ObjectKind::Ray { .. }
-            | ObjectKind::NullLine { .. }
-            | ObjectKind::Measure { .. }
-            | ObjectKind::Text { .. }
-    )
+        | ObjectKind::PointOn { .. }
+        | ObjectKind::Intersection { .. }
+        | ObjectKind::Midpoint { .. }
+        | ObjectKind::Line { .. }
+        | ObjectKind::Segment { .. }
+        | ObjectKind::Ray { .. }
+        | ObjectKind::NullLine { .. }
+        | ObjectKind::Measure { .. }
+        | ObjectKind::Text { .. } => true,
+        _ => false,
+    }
 }
 
-/// The runs of a curve that is not in the document yet: a segment, line or ray from `a` to `b`.
-pub(super) fn preview<W: World>(world: &W, kind: f64, a: Vec2, b: Vec2) -> Option<Vec<f64>> {
-    let all = f64::INFINITY;
-    let (lo, hi) = match kind as u8 {
-        0 => (0.0, 1.0),
-        1 => (-all, all),
-        2 => (0.0, all),
-        _ => return None,
-    };
-    let path = Path::between(world, world.read(a)?, world.read(b)?, lo, hi)?;
-    let run: Vec<Vec2> = path
-        .drawn(world, 0.005)
-        .into_iter()
-        .map(|(_, at)| at)
-        .collect();
-    Some(super::shared::packed(&[run]))
+/// Whether everything built only here is made of what it needs: signals of two curves, the rest of a point.
+pub(super) fn check(c: &Construction) -> Result<(), GeometryError> {
+    for object in &c.objects {
+        let ObjectKind::Built { what, of, .. } = &object.kind else {
+            continue;
+        };
+        for id in of {
+            let part = &c.get(*id).ok_or(GeometryError::UnknownObject(*id))?.kind;
+            let suits = if *what == Built::Signals {
+                part.is_curve()
+            } else {
+                part.is_point()
+            };
+            if !suits {
+                return Err(GeometryError::InvalidProject(
+                    "signals go from one clock to another, and the rest is built from an event"
+                        .into(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }

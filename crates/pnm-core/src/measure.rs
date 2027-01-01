@@ -9,6 +9,7 @@
 use crate::geometry::GeometryFamily;
 use crate::hconstruct::polygon_values;
 use crate::hyperbolic::{DiskPoint, HPoint};
+use crate::planes::Built;
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE,
 };
@@ -44,6 +45,8 @@ pub enum Quantity {
     Ratio,
     /// Origami only: the sum of every other angle round a corner of the crease pattern, in degrees.
     Corner,
+    /// Signals between two clocks: how many times as slow as they are sent they arrive, which is `1 + z`.
+    Redshift,
 }
 
 impl Quantity {
@@ -62,6 +65,7 @@ impl Quantity {
             Self::Quadrance => "Q",
             Self::Ratio => "ratio",
             Self::Corner => "α₁+α₃",
+            Self::Redshift => "1+z",
         }
     }
 
@@ -79,6 +83,7 @@ impl Quantity {
             "quadrance" => Self::Quadrance,
             "ratio" => Self::Ratio,
             "corner" => Self::Corner,
+            "redshift" => Self::Redshift,
             _ => return None,
         })
     }
@@ -503,7 +508,15 @@ impl Construction {
                     ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
                 ) || first.is_circle()
             }
-            Quantity::Radius => first.is_circle(),
+            Quantity::Radius => {
+                let horizon =
+                    |what: &Built| matches!(what, Built::ParticleHorizon | Built::EventHorizon);
+                first.is_circle()
+                    || matches!(first, ObjectKind::Built { what, .. } if horizon(what))
+            }
+            Quantity::Redshift => {
+                matches!(first, ObjectKind::Built { what, .. } if *what == Built::Signals)
+            }
             Quantity::Slope => first.is_straight(),
             Quantity::Corner => first.is_point(),
             Quantity::ParallelAngle => first.is_point() && kind_of(targets[1])?.is_straight(),
@@ -623,7 +636,8 @@ impl Construction {
                         | Quantity::ParallelAngle
                         | Quantity::Quadrance
                         | Quantity::Ratio
-                        | Quantity::Corner => 1.0,
+                        | Quantity::Corner
+                        | Quantity::Redshift => 1.0,
                     },
                     _ => 1.0,
                 };
@@ -879,8 +893,8 @@ impl Construction {
                     _ => (None, None),
                 },
                 Quantity::Ratio => self.ratio(targets, &positions).unzip(),
-                // Only a projective document has cross-ratios, and only a finite one quadrances: they measure them.
-                Quantity::CrossRatio | Quantity::Quadrance => (None, None),
+                // Only some geometries have these, and measure them themselves.
+                Quantity::CrossRatio | Quantity::Quadrance | Quantity::Redshift => (None, None),
             };
             let ends = match (quantity, kind) {
                 (Quantity::Distance, _) => Some((targets[0], targets[1])),

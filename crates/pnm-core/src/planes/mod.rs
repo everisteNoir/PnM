@@ -8,11 +8,13 @@
 pub mod affine;
 pub mod double_torus;
 mod laid;
+mod lorentz;
 pub mod moulton;
 pub mod padic;
 pub(crate) mod raised;
 mod shared;
 pub mod tropical;
+pub mod universe;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -22,7 +24,9 @@ use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// The settings of a geometry that has a module here, in the file under its name.
+/// The settings of a geometry that has a module here, in the file under its name. They are copied about with the document, so
+/// the corners of a curve are kept in place too.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
@@ -31,6 +35,7 @@ pub enum PlaneConfig {
     DoubleTorus(double_torus::DoubleTorus),
     Padic(padic::Padic),
     Tropical(tropical::Tropical),
+    Universe(universe::Universe),
 }
 
 impl PlaneConfig {
@@ -42,6 +47,7 @@ impl PlaneConfig {
             GeometryFamily::DoubleTorus => Self::DoubleTorus(Default::default()),
             GeometryFamily::Padic => Self::Padic(Default::default()),
             GeometryFamily::Tropical => Self::Tropical(Default::default()),
+            GeometryFamily::Universe => Self::Universe(Default::default()),
             _ => return None,
         })
     }
@@ -61,6 +67,7 @@ impl PlaneConfig {
             Self::DoubleTorus(_) => GeometryFamily::DoubleTorus,
             Self::Padic(_) => GeometryFamily::Padic,
             Self::Tropical(_) => GeometryFamily::Tropical,
+            Self::Universe(_) => GeometryFamily::Universe,
         }
     }
 
@@ -71,6 +78,7 @@ impl PlaneConfig {
             Self::DoubleTorus(plane) => plane,
             Self::Padic(plane) => plane,
             Self::Tropical(plane) => plane,
+            Self::Universe(plane) => plane,
         }
     }
 }
@@ -85,6 +93,14 @@ pub enum Built {
     TropicalCurve,
     /// A p-adic triangle by its three corners.
     PadicTriangle,
+    /// What stays where it is in an expanding universe, by one event of it.
+    Galaxy,
+    /// What can be seen from an event: the light that has come since the beginning, and the farthest galaxies it is from.
+    ParticleHorizon,
+    /// The last light that reaches the galaxy of an event, however long one waits.
+    EventHorizon,
+    /// Light that one clock sends at equal times to another: the two, the time between and how many.
+    Signals,
 }
 
 /// What an object can be used as.
@@ -100,8 +116,10 @@ impl Built {
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
-            Self::TropicalCurve => Role::Curve,
-            Self::PadicTriangle => Role::Picture,
+            Self::TropicalCurve | Self::Galaxy => Role::Curve,
+            Self::PadicTriangle | Self::ParticleHorizon | Self::EventHorizon | Self::Signals => {
+                Role::Picture
+            }
         }
     }
 }

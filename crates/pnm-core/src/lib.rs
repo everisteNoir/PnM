@@ -4384,7 +4384,8 @@ impl Construction {
                 | ObjectKind::Pole { .. }
                 | ObjectKind::Polar { .. } => {}
                 ObjectKind::NullLine { index, .. } => {
-                    if *index > 1 || !self.is_minkowski() {
+                    // A geometry with a module says itself whether it has them.
+                    if *index > 1 || !(self.is_minkowski() || self.plane_rules().is_some()) {
                         return Err(GeometryError::InvalidProject(
                             "light lines belong to spacetime".into(),
                         ));
