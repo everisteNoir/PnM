@@ -259,8 +259,9 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'steiner_chain': return `${object.kind.data.count} circles between #${object.kind.data.circle} and one round P${object.kind.data.point}`;
     case 'nearest': return `${object.kind.data.points.length} points · ${object.kind.data.links ? 'Delaunay' : 'Voronoi'}`;
     case 'limit_set': {
-      const { mirrors, figure = [], depth } = object.kind.data, list = (ids: number[]) => ids.map((id) => `#${id}`).join(', ');
-      return `Mirrors ${list(mirrors)}${figure.some((id) => !mirrors.includes(id)) ? ` · repeat ${list(figure)}` : ''} · ${depth} ${depth === 1 ? 'step' : 'steps'}`;
+      const { mirrors, maps = [], figure = [], depth } = object.kind.data, list = (ids: number[]) => ids.map((id) => `#${id}`).join(', ');
+      const group = [...(mirrors.length ? [`Mirrors ${list(mirrors)}`] : []), ...maps.map((m) => `P${m.slice(0, 3).join(' P')} → P${m.slice(3).join(' P')}`)];
+      return `${group.join(' · ')}${figure.some((id) => !mirrors.includes(id)) ? ` · repeat ${list(figure)}` : ''} · ${depth} ${depth === 1 ? 'step' : 'steps'}`;
     }
     case 'gasket': return `Touching at P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c} · ${object.kind.data.depth} deep`;
     case 'flow': return `From P${object.kind.data.from} to P${object.kind.data.to}`;

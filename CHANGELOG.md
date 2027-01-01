@@ -15,7 +15,7 @@ All notable changes to PnM are documented here.
 - **Affine.** Euclid without ruler and angles. Drag one of the two arrows and the whole figure follows, as if it were seen at a slant: circles and
   ellipses are one, and what is parallel, a middle or a ratio on a line stays. Tools for the ratio of lengths on one line or on parallels and of areas,
   for the affine map that takes three points to three others, and for the ellipse of Steiner in a triangle. Exports that show a grid have it at the
-  same slant.
+  same slant. The coordinates of a point are counted along the arrows, so they stay while an arrow is dragged.
 - **Moulton.** Falling lines break at the axis. Two points still have one line, but the theorem of Desargues fails. The slider **Bend** goes from
   straight lines to ones three times as steep. See `docs/planes/moulton.md`.
 - **Two-holed torus.** An octagon whose opposite sides are glued. The slider **Flat** says how much of its curvature lies in the one corner: none, and it
@@ -31,7 +31,8 @@ All notable changes to PnM are documented here.
 - **Carry an arrow round.** In the hyperbolic plane, on the sphere and in every curved Riemann space the group Measure has a tool that carries an arrow
   round a polygon without ever turning it. It comes back turned all the same, by just the curvature inside, and the picture shows it on its way.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
-  pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. See `docs/planes/limit_set.md`.
+  pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. **Add a map** puts a
+  Möbius map among the mirrors, or takes maps alone. See `docs/planes/limit_set.md`.
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool
   for each of the seven axioms, **O1** to **O7**, on the keys F and 2 to 7: drag what is to land to where it lands, or tap the one and then the other,
   and the paper is folded under the hand. Every fold there is gets found, up to three; each can be tried before it is taken. So paper can cut an

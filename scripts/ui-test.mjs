@@ -3603,6 +3603,49 @@ const TESTS = [
     await page.evaluate(`${button('Done')}.click()`);
     await made([11, 8], 'the limit set with a figure of its own');
   }],
+  ['puts Möbius maps among the mirrors of a limit set, or takes them alone', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), places = [[-3, 1], [-3, -1], [-2, 2], [3, 1], [3, -1]];
+    await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [...places.map(([x, y], i) => point(i + 1, x, y)), point(6, 0, -2), point(7, 0, -1), { id: 8, kind: { type: 'circle', data: { center: 6, through: 7 } } }]);
+    await still(page);
+    const shown = (...names) => page.until(`[...document.querySelectorAll('.finish-chip button')].map((b) => b.textContent).join() === '${names.join()}'`, `the buttons ${names}`);
+    const choose = (name) => page.evaluate(`[...document.querySelectorAll('.finish-chip button')].find((b) => b.textContent === '${name}').click()`);
+    const click = async (x, y) => page.click(...await onScreen(page, x, y)), mirror = [.352, -1.064];
+    const map = async () => {
+      await choose('Add a map');
+      await shown('Cancel');
+      await click(...places[0]);
+      await click(...places[0]);
+      await page.until(`document.body.innerText.includes('Choose a different object')`, 'the same point to be refused');
+      // The third point stays where it is.
+      for (const i of [1, 2, 3, 4, 2]) await click(...places[i]);
+      await shown('Done', 'Repeat a figure', 'Add a map', 'Cancel');
+    };
+    const made = async (mirrors, what) => {
+      await choose('Done');
+      const { data } = (await page.untilDraft((list) => list.at(-1).kind.type === 'limit_set', what)).at(-1).kind;
+      expect(JSON.stringify([data.mirrors, data.maps, data.figure]) === JSON.stringify([mirrors, [[1, 2, 3, 4, 5, 3]], [8]]), `${what} is ${JSON.stringify(data)}`);
+      await shown('Add a map');
+    };
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Limit set of mirrors');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await shown('Add a map');
+    await map();
+    await click(...mirror);
+    await made([8], 'the limit set of a map and a mirror');
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`document.body.innerText.includes('Mirrors #8 · P1 P2 P3 → P4 P5 P3')`, 'the map in the panel');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list.length === 8, 'undo');
+    await still(page);
+    await map();
+    await choose('Repeat a figure');
+    await shown('Done', 'Cancel');
+    await click(...mirror);
+    await made([], 'the limit set of a map alone');
+  }],
   ['turns the Riemann sphere, and the picture in the plane with it', async (page) => {
     const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
     await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [point(1, 0, 0), point(2, 1.5, 0), { id: 3, kind: { type: 'circle', data: { center: 1, through: 2 } } }]);
@@ -6257,6 +6300,42 @@ const TESTS = [
       expect(await page.evaluate(`JSON.stringify(${geometry})`) === kept, `${name} came back as ${await page.evaluate(`JSON.stringify(${geometry})`)} and was ${kept}`);
       expect(kinds(await page.objects()) === kinds(built), `the figure in ${name} came back as ${kinds(await page.objects())}`);
     }
+  }],
+  ['writes and takes the coordinates of an affine plane along its arrows, and keeps them while one is dragged', async (page) => {
+    // The point of the numbers 2 and -1.
+    await openDraft(page, { family: 'affine', model: 'own_plane', plane: { affine: { u: { x: 1, y: .25 }, v: { x: .5, y: 1 } } } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1.5, y: -.5 } } } }, { id: 2, kind: { type: 'point', data: { position: { x: -1.5, y: .5 } } } }]);
+    await bent(page);
+    await still(page);
+    const field = (axis) => `document.querySelector('input[aria-label="${axis} coordinate"]')`, told = (x, y, what) => page.until(`${field('x')}?.value === '${x}' && ${field('y')}?.value === '${y}'`, what);
+    const arrows = () => page.evaluate(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.affine`), at = (list) => list[0].kind.data.position;
+    const along = ({ u, v }, x, y) => [x * u.x + y * v.x, x * u.y + y * v.y];
+    await page.key('v');
+    await page.click(...await onScreen(page, 1.5, -.5));
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    await told('2.000', '-1.000', 'the numbers along the arrows');
+    await still(page);
+    // The second arrow is taken where it is found, and dragged to the left.
+    const before = await arrows(), middle = await onScreen(page, 0, 0);
+    let grip = null;
+    for (let off = 30; off < 260 && !grip; off += 5) {
+      const spot = [middle[0] + .447 * off, middle[1] - .894 * off];
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot[0], y: spot[1] });
+      if (await page.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector('.geometry-canvas').classList.contains('hovering')))))`)) grip = [spot[0] + 3, spot[1] - 6];
+    }
+    expect(grip, 'the second arrow is nowhere');
+    await page.drag(grip, [grip[0] - 45, grip[1]]);
+    await page.until(`JSON.stringify(JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.affine) !== ${JSON.stringify(JSON.stringify(before))}`, 'the arrow dragged');
+    const after = await arrows(), moved = at(await page.objects());
+    expect(after.v.x < before.v.x && near([moved.x, moved.y], along(after, 2, -1)), `the point is at ${JSON.stringify(moved)} with the arrows ${JSON.stringify(after)}`);
+    await told('2.000', '-1.000', 'the same numbers after the arrow was dragged');
+    // What is typed is a number along the first arrow.
+    await page.evaluate(`{ const e = ${field('x')}; e.focus(); e.select(); }`);
+    await page.type('1');
+    await page.key('Tab');
+    const [x, y] = along(after, 1, -1);
+    await page.untilDraft((list) => near([at(list).x, at(list).y], [x, y]), 'the point one arrow back');
+    await told('1.000', '-1.000', 'the numbers to follow');
+    await page.until(`document.body.innerText.includes('(1.00, -1.00)')`, 'the line to say the same numbers');
   }],
   ['goes deep into the p-adic plane, and lays a copy beside its original', async (page) => {
     const zero = { x: 0, y: 0 };

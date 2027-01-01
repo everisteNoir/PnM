@@ -595,7 +595,7 @@
       if (key === 'escape' && bendOpen && target?.closest('.bend-panel')) { toggleBend(); return; }
       if (key === 'escape') {
         openGroup = null; menuOpen = false; keysOpen = false;
-        if (anchorId !== null || picked.length) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
+        if (anchorId !== null || picked.length || mapPoints) { resetPicks(); cursorWorld = null; status = 'Cancelled'; redraw(); }
         else if (isFold(tool) && foldTool?.pending()) { foldTool.clear(); status = foldTool.hint(); }
         else if (tool !== 'select') setTool('select');
         else { selectedId = null; marqueeIds = []; redraw(); }
@@ -1075,7 +1075,7 @@
     } },
     steiner: { picks: ['curve', 'point'], prompts: ['Choose the circle round the chain', 'choose the point its inner circle is about'], noun: 'chain', done: () => 'Created a chain of circles · the sliders below set how many and where it starts', build: (e, i) => addInversive(e, { type: 'steiner_chain', data: { circle: i[0], point: i[1], count: 6, turn: 0 } }) },
     gasket: { picks: ['point', 'point', 'point'], prompts: ['Choose three points where circles are to touch one another', 'choose the second point', 'choose the third point'], noun: 'packing', done: () => 'Created a packing of circles · the slider below sets how deep it goes', build: (e, i) => addInversive(e, { type: 'gasket', data: { a: i[0], b: i[1], c: i[2], depth: 5 } }) },
-    limit_set: { picks: [], prompts: ['Choose the circles and lines that are mirrors', 'choose another mirror', 'choose another mirror, or press Enter when they are all'], noun: 'limit set', done: () => 'Created a limit set: where the images pile up · the slider below sets how many steps are drawn', build: (e, i) => { const mirrors = i.slice(0, mirrorCount ?? i.length), figure = i.slice(mirrors.length); return addInversive(e, { type: 'limit_set', data: { mirrors, figure: figure.length ? figure : mirrors, depth: 3 } }); } },
+    limit_set: { picks: [], prompts: ['Choose the circles and lines that are mirrors', 'choose another mirror', 'choose another mirror, or press Enter when they are all'], noun: 'limit set', done: () => 'Created a limit set: where the images pile up · the slider below sets how many steps are drawn', build: (e, i) => { const mirrors = i.slice(0, mirrorCount ?? i.length), figure = i.slice(mirrors.length); return addInversive(e, { type: 'limit_set', data: { mirrors, maps, figure: figure.length ? figure : mirrors, depth: 3 } }); } },
     cross_ratio: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose four points: the number is real when they lie on one circle', 'second', 'third', 'fourth'], noun: 'cross-ratio', build: (e, i) => e.add_measure('cross_ratio', i) },
     invert: { picks: ['any', 'curve'], prompts: ['Choose the point or figure to invert', 'choose the circle or line'], noun: 'inverse', build: (e, i) => (positions.has(i[0]) ? e.add_inversion(i[0], i[1]) : addInversive(e, { type: 'curve_inversion', data: { curve: i[0], circle: i[1] } })) },
     mobius_map: { picks: ['any', 'point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the point or figure to map', 'first of three points', 'second', 'third', 'where the first goes', 'where the second goes', 'where the third goes'], noun: 'image', build: (e, i) => {
@@ -2138,6 +2138,23 @@
   const finger = window.matchMedia('(pointer: coarse)');
   /** The two arrows of an affine plane; they are drawn and dragged as many times their length as one square of the grid is. */
   $: slant = (family === 'affine' && snapshot.geometry?.plane?.affine) || null;
+  /** The coordinates of a place, or of a step from one to another: along its two arrows in an affine plane. */
+  function counted(p: Vec2): Vec2 {
+    if (!slant) return p;
+    const [x, y] = engine!.ask_plane('numbers', new Float64Array([p.x, p.y]));
+    return { x, y };
+  }
+  /** The place with these coordinates. */
+  function placeAlong(x: number, y: number): [number, number] {
+    if (!slant) return [x, y];
+    const [px, py] = engine!.ask_plane('place', new Float64Array([x, y]));
+    return [px, py];
+  }
+  let coordinates: PointPositions = new Map();
+  $: if (slant) {
+    const all = [...positions], told = engine!.ask_plane('numbers', Float64Array.from(all.flatMap(([, p]) => [p.x, p.y])));
+    coordinates = new Map(all.map(([id], i) => [id, { x: told[2 * i], y: told[2 * i + 1] }]));
+  } else coordinates = positions;
   function frameReach(): number {
     const { step } = gridStep(WORLD_SCALE * view.zoom), least = finger.matches ? 64 : 48;
     return step * WORLD_SCALE * view.zoom < least ? 2 * step : step;
@@ -2996,7 +3013,7 @@
   /** A point's name and where it is. In space, the points of the figure on the floor have negative ids. */
   function pointSaid(id: number): string {
     if (inSpace() && id > 0) return space3d?.spotSaid(id) ?? '';
-    const own = id < 0 ? -id - 1 : id, at = positions.get(own), object = snapshot.objects.find((o) => o.id === own);
+    const own = id < 0 ? -id - 1 : id, there = positions.get(own), at = there && counted(there), object = snapshot.objects.find((o) => o.id === own);
     return object && at ? `${objectTitle(object)} · (${at.x.toFixed(2)}, ${at.y.toFixed(2)})` : '';
   }
 
@@ -3220,6 +3237,8 @@
   let createdByTool: number[] = [];
   /** How many of the picked are mirrors, once a figure for a limit set is picked after them; without one the mirrors themselves are repeated. */
   let mirrorCount: number | null = null;
+  /** The Möbius maps beside the mirrors, each three points and their three images, and the points of the one that is being chosen. */
+  let maps: number[][] = [], mapPoints: number[] | null = null;
   let angleDegrees = 90;
   let rapidityValue = 0.5;
   /** A number or a formula of sliders, such as 2k. */
@@ -3238,21 +3257,26 @@
   let spaceCone = false;
   $: multi = mode === '3d' && !round ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   /** Whether a tool that takes any number of things has enough of them. */
-  $: enough = (tool === 'polygon' && picked.length >= 3) || ((tool === 'limit_set' || ofMany(tool)) && picked.length >= 2);
+  $: enough = (tool === 'polygon' && picked.length >= 3) || (tool === 'limit_set' ? !mapPoints && (maps.length > 0 || picked.length >= 2) : ofMany(tool) && picked.length >= 2);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
-  function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; areaFrom = null; mirrorCount = null; }
+  function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; areaFrom = null; mirrorCount = null; maps = []; mapPoints = null; }
   /** The mirrors of a limit set are all there: what is picked from now on is repeated by them. */
   function pickFigure(): void {
     mirrorCount = picked.length;
     status = 'Choose what the mirrors repeat: points, circles, lines, segments or polygons';
+  }
+  /** One more Möbius map for a limit set: the next six points are for it. */
+  function pickMap(): void {
+    mapPoints = [];
+    status = 'A Möbius map: choose the first of three points, and after them where each one goes';
   }
 
   function applyMulti(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
     if (!engine) return;
     const spec = MULTI_TOOLS[tool];
     if (tool === 'tangent_at') { tangentAtClick(position, pointId); return; }
-    const expected = spec.picks[picked.length] ?? (tool === 'limit_set' ? (mirrorCount === null ? 'curve' : 'any') : 'point');
+    const expected = mapPoints ? 'point' : spec.picks[picked.length] ?? (tool === 'limit_set' ? (mirrorCount === null ? 'curve' : 'any') : 'point');
     const hitCurve = () => curveAt(position);
     let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : hitCurve();
     try {
@@ -3268,12 +3292,15 @@
       }
       if (target === null && expected === 'vector') { status = 'Click a vector: draw one with the Vector tool'; return; }
       if (target === null) { status = spec.noun === 'measurement' ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'Click a line, segment or ray'; return; }
-      if (picked.includes(target, mirrorCount ?? 0)) { status = 'Choose a different object'; return; }
-      picked = [...picked, target];
+      // The image of a point can be one of the points themselves.
+      if (mapPoints ? mapPoints.includes(target, mapPoints.length < 3 ? 0 : 3) : picked.includes(target, mirrorCount ?? 0)) { status = 'Choose a different object'; return; }
+      if (mapPoints?.length === 5) { maps = [...maps, [...mapPoints, target]]; mapPoints = null; }
+      else if (mapPoints) mapPoints = [...mapPoints, target];
+      else picked = [...picked, target];
       selectedId = target;
       anchorId = target;
-      if (picked.length >= (tool === 'limit_set' ? 8 + (mirrorCount ?? 0) : ofMany(tool) ? 64 : pickCount(spec))) { finishMulti(); return; }
-      status = `#${target} chosen · ${mirrorCount === null ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'choose more to repeat, or press Enter when that is all'}`;
+      if (picked.length >= (tool === 'limit_set' ? 8 + (mirrorCount ?? -maps.length) : ofMany(tool) ? 64 : pickCount(spec))) { finishMulti(); return; }
+      status = `#${target} chosen · ${mapPoints ? MULTI_TOOLS.mobius_map.prompts[1 + mapPoints.length] : mirrorCount === null && maps.length ? 'choose a mirror, add another map, or press Enter when they are all' : mirrorCount === null ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'choose more to repeat, or press Enter when that is all'}`;
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -3517,7 +3544,7 @@
     return choosing.figure;
   }
   /** Whether the tool takes a point next, and makes one where there is none. */
-  const wantsPoint = () => tool === 'point' || (TWO_STEP_TOOLS[tool]?.picks[anchorId === null ? 0 : 1] ?? MULTI_TOOLS[tool]?.picks[picked.length]) === 'point';
+  const wantsPoint = () => tool === 'point' || !!mapPoints || (TWO_STEP_TOOLS[tool]?.picks[anchorId === null ? 0 : 1] ?? MULTI_TOOLS[tool]?.picks[picked.length]) === 'point';
   /** The place the pointer would put a point on. */
   function aimed(): Vec2 | null {
     if (!pointerAt || mode === '3d' || !wantsPoint()) return null;
@@ -4726,7 +4753,7 @@
     // Held by a point, that point goes from node to node of the grid; held by a curve, the whole goes by whole steps.
     if (gridSnap && canSnapGrid) {
       const base = onPoint ? grip : { x: 0, y: 0 };
-      const [x, y] = engine.snap_to_grid(base.x + by.x, base.y + by.y, GRID_STEP);
+      const [x, y] = nodeNear(base.x + by.x, base.y + by.y);
       by = { x: x - base.x, y: y - base.y };
     }
     try {
@@ -4734,7 +4761,8 @@
       group.by = by;
       if (snapshot.constraints?.length) engine.live_solve();
       refreshGeometry();
-      status = `Moving ${ids.length} object${ids.length === 1 ? '' : 's'} · (${by.x.toFixed(2)}, ${by.y.toFixed(2)})${note}`;
+      const step = counted(by);
+      status = `Moving ${ids.length} object${ids.length === 1 ? '' : 's'} · (${step.x.toFixed(2)}, ${step.y.toFixed(2)})${note}`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
     }
@@ -4807,7 +4835,7 @@
       refreshGeometry();
       // A point dragged over the elliptic rim is not where the pointer is, nor is one on a curve.
       const slides = snapshot.objects.find((o) => o.id === draggingId)?.kind.type === 'point_on';
-      const at = ((traits.edge(model) === 'rim' || traits.glued || traits.net || slides) && !textGrab && positions.get(draggingId)) || { x, y };
+      const at = counted(((traits.edge(model) === 'rim' || traits.glued || traits.net || slides) && !textGrab && positions.get(draggingId)) || { x, y });
       status = `${textGrab ? 'Text' : `Point #${draggingId}`} · (${at.x.toFixed(prime ? 0 : 2)}, ${at.y.toFixed(prime ? 0 : 2)})`;
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -4924,7 +4952,8 @@
       try {
         move(x, y);
         engine!.end_live_solve(id, x, y);
-        status = `Point #${id} · (${x.toFixed(2)}, ${y.toFixed(2)})`;
+        const at = counted({ x, y });
+        status = `Point #${id} · (${at.x.toFixed(2)}, ${at.y.toFixed(2)})`;
         if (snapshot.constraints?.length) { solveReport = JSON.parse(engine!.solve_constraints()) as SolveReport; status = solveReport.message; }
       } catch (error) { status = error instanceof Error ? error.message : String(error); }
       refresh();
@@ -5153,13 +5182,15 @@
       if (hit.length === 2) return [hit[0], hit[1]];
     }
     if (!gridSnap || !canSnapGrid) return [x, y];
+    return nodeNear(x, y);
+  }
+  /** The corner of the squares of the grid, slanted or not, that is nearest to a place. */
+  function nodeNear(x: number, y: number): [number, number] {
     if (slant) {
-      // To the corners of the slanted squares.
-      const numbers = engine.ask_plane('numbers', new Float64Array([x, y]));
-      const [px, py] = engine.ask_plane('place', numbers.map((n) => Math.round(n / GRID_STEP) * GRID_STEP));
-      return [px, py];
+      const at = counted({ x, y });
+      return placeAlong(Math.round(at.x / GRID_STEP) * GRID_STEP, Math.round(at.y / GRID_STEP) * GRID_STEP);
     }
-    const [sx, sy] = engine.snap_to_grid(x, y, GRID_STEP);
+    const [sx, sy] = engine!.snap_to_grid(x, y, GRID_STEP);
     return [sx, sy];
   }
 
@@ -6186,11 +6217,12 @@
       reach={(px) => px / (mode === '3d' ? WORLD_SCALE : placingScale())} />
   {/if}
 
-  {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
-    <div class="finish-chip glass" style:bottom={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} transition:glide={{ y: 0, duration: 200 }}>
-      {#if enough}<button onclick={finishMulti}>Done</button>{/if}
+  {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0 || tool === 'limit_set')}
+    <div class="finish-chip glass" class:many={tool === 'limit_set'} style:bottom={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} transition:glide={{ y: 0, duration: 200 }}>
+      {#if enough}<button class="ready" onclick={finishMulti} transition:unfold={{ gap: 6, duration: 240 }}>Done</button>{/if}
       {#if enough && tool === 'limit_set' && mirrorCount === null}<button onclick={pickFigure} transition:unfold={{ gap: 6, duration: 240 }}>Repeat a figure</button>{/if}
-      <button onclick={cancelPicks}>Cancel</button>
+      {#if tool === 'limit_set' && mirrorCount === null && !mapPoints}<button onclick={pickMap} transition:unfold={{ gap: 6, duration: 240 }}>Add a map</button>{/if}
+      {#if anchorId !== null || picked.length > 0 || mapPoints}<button onclick={cancelPicks} transition:unfold={{ gap: 6, duration: 240 }}>Cancel</button>{/if}
     </div>
   {/if}
 
@@ -6328,7 +6360,7 @@
       </aside>
     {/if}
 
-    <Inspector corner={corners.find((c) => c.id === selectedId)} {flattenCorner} {repeatCell} {turnCut} textProblem={selectedId === null ? undefined : textProblems.get(selectedId)} bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} {positions} {model} {bendable} turnsRound={family !== 'minkowski' && family !== 'cayley_klein'} {tool} {pinnedPoints} {placePoint}
+    <Inspector corner={corners.find((c) => c.id === selectedId)} {flattenCorner} {repeatCell} {turnCut} textProblem={selectedId === null ? undefined : textProblems.get(selectedId)} bind:selectedId bind:marqueeIds bind:status bind:solveReport open={showInspector} {engine} {snapshot} positions={coordinates} restated={movesPoints(model) || bendable || !!slant} turnsRound={family !== 'minkowski' && family !== 'cayley_klein'} {tool} {pinnedPoints} placePoint={(id, x, y) => placePoint(id, ...placeAlong(x, y))}
       {refresh} {redraw} {setVisible} {deleteById} {deleteSelected} {setLayerState} {openObjectMenu} {startMorph} />
   {/if}
 </div>

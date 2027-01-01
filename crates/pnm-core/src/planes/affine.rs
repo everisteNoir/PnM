@@ -55,10 +55,19 @@ impl Affine {
         [Vec2::ZERO, self.u, self.v]
     }
 
-    /// The two numbers of a place, counted along the arrows.
-    fn numbers(self, p: Vec2) -> Vec2 {
+    /// The two numbers of a place, counted along the arrows. A place on one axis has exactly 0 along the other.
+    pub(crate) fn numbers(self, p: Vec2) -> Vec2 {
         let whole = cross(self.u, self.v);
-        Vec2::new(cross(p, self.v) / whole, cross(self.u, p) / whole)
+        let part = |a: Vec2, b: Vec2| {
+            let off = cross(a, b);
+            let there = off.abs() > RELATIVE_TOLERANCE * a.length() * b.length();
+            if there {
+                off / whole
+            } else {
+                0.0
+            }
+        };
+        Vec2::new(part(p, self.v), part(self.u, p))
     }
 
     fn place(self, numbers: Vec2) -> Vec2 {
@@ -241,10 +250,11 @@ impl Plane for Affine {
     fn ask(&self, _c: &Construction, what: &str, with: &[f64]) -> Vec<f64> {
         match (what, with) {
             ("grid", [x0, y0, x1, y1, step]) => self.grid([*x0, *y0, *x1, *y1], *step),
-            // The numbers of a place, and the place of two numbers.
-            ("numbers", [x, y]) => {
-                let n = self.numbers(Vec2::new(*x, *y));
-                vec![n.x, n.y]
+            // The numbers of each of some places, and the place of two numbers.
+            ("numbers", places) => {
+                let of = |p: &[f64]| self.numbers(Vec2::new(p[0], p[1]));
+                let all = places.chunks_exact(2).map(of);
+                all.flat_map(|n| [n.x, n.y]).collect()
             }
             ("place", [a, b]) => {
                 let p = self.place(Vec2::new(*a, *b));
@@ -292,6 +302,36 @@ mod tests {
         assert!(image(middle(from), from, to).unwrap().distance(middle(to)) < 1e-12);
         let flat = [Vec2::ZERO, Vec2::new(1.0, 1.0), Vec2::new(3.0, 3.0)];
         assert!(image(Vec2::ZERO, flat, to).is_none());
+    }
+
+    #[test]
+    fn coordinates_go_by_the_arrows_and_stay_when_they_move() {
+        let (mut history, mut c) = (History::default(), plane());
+        let [a, b] = points(&mut c, [(2.0, -1.5), (0.0, 3.0)]);
+        c.set_label(a, Some("A".into())).unwrap();
+        let text = c.add_text("{x(A)}, {y(A)}", Vec2::ZERO, None).unwrap();
+        let told = |c: &Construction| {
+            let at = c.positions();
+            let places = [at[&a], at[&b]].map(|p| [p.x, p.y]).concat();
+            (
+                c.ask_plane("numbers", &places),
+                c.live_texts()[&text].shown.clone(),
+            )
+        };
+        assert_eq!(
+            told(&c),
+            (vec![2.0, -1.5, 0.0, 3.0], "2, \u{2212}1.5".into())
+        );
+        history.set_plane(&mut c, slanted()).unwrap();
+        assert!(c.positions()[&a].distance(Vec2::new(3.75, -0.625)) < 1e-12);
+        let (numbers, words) = told(&c);
+        assert_eq!(words, "2, \u{2212}1.5");
+        // On an axis the other number is 0 and nothing else.
+        assert!((numbers[0] - 2.0).abs() < 1e-12 && numbers[2] == 0.0);
+        // A place of two numbers is read back as these two.
+        let place = c.ask_plane("place", &[1.0, 2.0]);
+        let back = c.ask_plane("numbers", &place);
+        assert!((back[0] - 1.0).abs() < 1e-12 && (back[1] - 2.0).abs() < 1e-12);
     }
 
     #[test]

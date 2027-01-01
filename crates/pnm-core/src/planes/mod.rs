@@ -363,6 +363,14 @@ impl Construction {
         }
     }
 
+    /// The coordinates of a place: along its two arrows in an affine plane.
+    pub(crate) fn counted(&self, p: Vec2) -> Vec2 {
+        match self.geometry.plane {
+            Some(PlaneConfig::Affine(plane)) => plane.numbers(p),
+            _ => p,
+        }
+    }
+
     /// Whether the geometry of this document has a module here that computes its figures.
     pub fn has_own_plane(&self) -> bool {
         self.own_plane().is_some()
