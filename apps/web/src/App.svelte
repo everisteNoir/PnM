@@ -320,7 +320,8 @@
   $: noGrid = traits.grid === null;
   /** Whether this view has a grid or axes to turn on, and squares to snap to. What it has not is not offered anywhere: not as a
    * button, in a menu, in the palette or by its key. */
-  $: canGrid = !((closed || traits.paper) && mode === '3d') && (modelGrid || !noGrid || (onGlobe && !hyper));
+  // The squares of the p-adic plane are the plane itself, and always there.
+  $: canGrid = family !== 'padic' && !((closed || traits.paper) && mode === '3d') && (modelGrid || !noGrid || (onGlobe && !hyper));
   $: canAxes = !((closed || traits.paper) && mode === '3d') && (!gridless || (onGlobe && !hyper && !traits.sheet));
   $: canSnapGrid = mode === '2d' && (traits.grid === 'square' || !!slant);
   /** The documents shown in 3D as a sphere with the figure on it, not as a room of solids. */
@@ -3744,7 +3745,7 @@
     }
     const tiled = snapshot.geometry?.symmetry && !snapshot.geometry.symmetry.plain;
     // The tiles of a kaleidoscope take the place of the grid.
-    const gridTarget = showGrid && !landing && !noGrid && !tiled ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
+    const gridTarget = (showGrid || family === 'padic') && !landing && !noGrid && !tiled ? 1 : 0, axesTarget = showAxes && !landing && !gridless ? 1 : 0, step = dt / 800;
     if (gridP !== gridTarget) { gridP = gridTarget > gridP ? Math.min(1, gridP + dt / GRID_MS) : Math.max(0, gridP - dt / GRID_MS); busy = true; }
     // The grid changes along with the curvature, not after it.
     const polarTarget = (bendGoal ?? documentK) > 0 ? 1 : 0;

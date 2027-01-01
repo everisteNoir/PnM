@@ -192,6 +192,11 @@ pub(crate) trait Plane {
         Vec::new()
     }
 
+    /// The surface of the 3D view in rows of places, to fill it with colour (see `Construction::curved_surface_mesh`).
+    fn skin(&self, _rise: f64) -> Vec<f64> {
+        Vec::new()
+    }
+
     /// The place under a ray in the 3D view.
     fn under(&self, _c: &Construction, _origin: Vec3, _direction: Vec3) -> Option<Vec2> {
         None
@@ -362,6 +367,12 @@ impl Construction {
     pub fn plane_items(&self, rise: f64) -> Vec<Item> {
         self.own_plane()
             .map_or_else(Vec::new, |plane| plane.items(self, rise))
+    }
+
+    /// The surface that such a geometry has in its 3D view.
+    pub fn plane_skin(&self, rise: f64) -> Vec<f64> {
+        self.own_plane()
+            .map_or_else(Vec::new, |plane| plane.skin(rise))
     }
 
     /// The place of such a geometry under a ray in its 3D view.

@@ -743,6 +743,23 @@ impl Plane for DoubleTorus {
         out
     }
 
+    fn skin(&self, rise: f64) -> Vec<f64> {
+        const ROUND: usize = 96;
+        const OUT: usize = 32;
+        let (surface, octagon) = (self.surface(), Octagon::new(self.flat));
+        let mut out = vec![(ROUND + 1) as f64, ((ROUND + 1) * (OUT + 1)) as f64];
+        for i in 0..=OUT {
+            // The first ring is not quite the middle, for a place alone faces no way.
+            let part = (i as f64).max(0.1) / OUT as f64;
+            for j in 0..=ROUND {
+                let way = (j % ROUND) as f64 * TAU / ROUND as f64;
+                let at = surface.place(heading(way) * (octagon.edge(way) * part), rise);
+                out.extend([at.x, at.y, at.z, self.flat - 1.0]);
+            }
+        }
+        out
+    }
+
     fn under(&self, _c: &Construction, origin: Vec3, direction: Vec3) -> Option<Vec2> {
         const ROUND: usize = 96;
         const OUT: usize = 24;
@@ -790,6 +807,7 @@ impl Plane for DoubleTorus {
             Octagon::new(self.flat).home(p).filter(|p| p.is_finite())
         };
         match (what, with) {
+            ("flat", []) => vec![self.flat],
             ("sides", []) => {
                 let figure = self.figure(c);
                 let sides: Option<Vec<_>> = (0..8).map(|k| figure.side(k)).collect();

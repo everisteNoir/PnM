@@ -1805,12 +1805,20 @@ impl PnmEngine {
 
     /// `[kind, size, twist, rise, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none.
     pub fn surface_state(&self) -> Vec<f64> {
-        self.construction.curved_surface_state(self.pose())
+        let mut state = self.construction.ask_plane("flat", &[]);
+        if state.is_empty() {
+            return self.construction.curved_surface_state(self.pose());
+        }
+        state.push(self.rise);
+        state
     }
 
     /// The curved surface of the 3D view as places in rows, to fill it with colour (see
     /// `Construction::curved_surface_mesh`).
     pub fn surface_mesh(&self) -> Vec<f64> {
+        if self.construction.has_own_plane() {
+            return self.construction.plane_skin(self.rise);
+        }
         self.construction.curved_surface_mesh(self.pose())
     }
 

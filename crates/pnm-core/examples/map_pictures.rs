@@ -562,8 +562,8 @@ fn plates() -> Vec<Plate> {
             ..plate(
                 "double_torus",
                 || Construction::new_plane(PlaneConfig::DoubleTorus(Default::default())),
-                at(1.4, 0.7),
-                2.6,
+                at(0.3, 0.2),
+                2.3,
                 0.6,
                 (zero, 5.6),
             )
