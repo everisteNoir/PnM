@@ -164,3 +164,23 @@ export class ShapeHandles {
     context.stroke();
   }
 }
+
+/** The two arrows that an affine plane is counted along, from the origin to their tips on the screen. */
+export function drawFrame(context: CanvasRenderingContext2D, tips: Vec2[], from: Vec2, rgb: string, alpha: number): void {
+  context.save();
+  context.lineCap = context.lineJoin = 'round';
+  context.strokeStyle = `rgba(${rgb},${alpha})`;
+  context.lineWidth = 2;
+  for (const tip of tips) {
+    const way = Math.atan2(tip.y - from.y, tip.x - from.x);
+    context.beginPath();
+    context.moveTo(from.x, from.y);
+    context.lineTo(tip.x, tip.y);
+    for (const side of [-1, 1]) {
+      context.moveTo(tip.x, tip.y);
+      context.lineTo(tip.x - 10 * Math.cos(way + side * .42), tip.y - 10 * Math.sin(way + side * .42));
+    }
+    context.stroke();
+  }
+  context.restore();
+}

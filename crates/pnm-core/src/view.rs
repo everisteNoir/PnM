@@ -746,6 +746,9 @@ impl Construction {
         if self.is_finite_plane() {
             return self.finite_curves();
         }
+        if let Some(plane) = self.own_plane() {
+            return plane.curves(self, pixels_per_unit, tolerance_px);
+        }
         if self.is_metric_plane() {
             return self.metric_curves(pixels_per_unit, tolerance_px);
         }
@@ -881,6 +884,9 @@ impl Construction {
         }
         if self.is_metric_plane() {
             return Vec::new();
+        }
+        if let Some(plane) = self.own_plane() {
+            return plane.angles(self);
         }
         if self.glue().is_some() {
             return self.glued_angles();

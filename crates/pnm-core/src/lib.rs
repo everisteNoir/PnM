@@ -56,6 +56,7 @@ mod pconstruct;
 pub mod pdf_font;
 pub mod picture;
 pub mod places;
+pub mod planes;
 mod polyhedron;
 pub mod projective;
 mod quotient;
@@ -646,6 +647,17 @@ pub enum ObjectKind {
         c: ObjectId,
         depth: u8,
     },
+    /// What the group repeats that some mirrors, which are circles and lines, and some Möbius maps, each by three points and
+    /// their images, generate together: the figure, by its copies that are no more than `depth` steps away, and the limit set
+    /// of the group, where such copies pile up.
+    LimitSet {
+        mirrors: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        maps: Vec<[ObjectId; 6]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        figure: Vec<ObjectId>,
+        depth: u8,
+    },
     /// The two points the plane flows from and to (see [`inversive::MotionConfig`]).
     Flow {
         from: ObjectId,
@@ -743,6 +755,13 @@ pub enum ObjectKind {
         creases: Vec<(ObjectId, bool)>,
         gap: u8,
     },
+    /// What only one of the geometries in [`planes`] has: what it is, the objects it is made of and the numbers that go with it.
+    Built {
+        what: planes::Built,
+        of: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        numbers: Vec<f64>,
+    },
 }
 
 fn unreadable(error: serde_json::Error) -> GeometryError {
@@ -791,7 +810,9 @@ impl ObjectKind {
                 .into_iter()
                 .chain(creases.iter().map(|c| c.0))
                 .collect(),
-            Self::Orthogonal { to } | Self::Apollonius { to, .. } => to.clone(),
+            Self::Orthogonal { to } | Self::Apollonius { to, .. } | Self::Built { of: to, .. } => {
+                to.clone()
+            }
             Self::CurveInversion { curve, circle } => vec![*curve, *circle],
             Self::MobiusCurve {
                 curve: image,
@@ -805,6 +826,12 @@ impl ObjectKind {
             } => [&[*image], from.as_slice(), to].concat(),
             Self::SteinerChain { circle, point, .. } => vec![*circle, *point],
             Self::Gasket { a, b, c, .. } => vec![*a, *b, *c],
+            Self::LimitSet {
+                mirrors,
+                maps,
+                figure,
+                ..
+            } => [mirrors.as_slice(), &maps.concat(), figure].concat(),
             Self::Flow { from, to } => vec![*from, *to],
             Self::Line { start, end } | Self::Segment { start, end } => vec![*start, *end],
             Self::Circle { center, through } => vec![*center, *through],
@@ -896,7 +923,16 @@ impl ObjectKind {
 
     /// True for lines, segments, rays, derived lines and circles.
     pub fn is_curve(&self) -> bool {
-        self.is_straight() || self.is_circle() || self.is_conic() || self.is_cycle()
+        self.is_straight()
+            || self.is_circle()
+            || self.is_conic()
+            || self.is_cycle()
+            || self.built_as(planes::Role::Curve)
+    }
+
+    /// Whether this is something only one geometry has, and can be used as a `role`.
+    fn built_as(&self, role: planes::Role) -> bool {
+        matches!(self, Self::Built { what, .. } if what.role() == role)
     }
 
     /// True for horocycles and hypercycles, the curves of the hyperbolic plane that are neither.
@@ -997,7 +1033,7 @@ impl ObjectKind {
                 | Self::PaperCorner { .. }
                 | Self::PaperMiddle
                 | Self::PointAt { .. }
-        )
+        ) || self.built_as(planes::Role::Point)
     }
 }
 
@@ -1735,7 +1771,10 @@ impl Construction {
     }
 
     fn require_plane(&self) -> Result<(), GeometryError> {
-        if self.geometry.family.is_euclidean() {
+        // What an affine plane does not have of it is refused when it is added.
+        if self.geometry.family.is_euclidean()
+            || self.geometry.family == geometry::GeometryFamily::Affine
+        {
             Ok(())
         } else {
             Err(GeometryError::InvalidProject(
@@ -2111,6 +2150,8 @@ impl Construction {
             self.ck_object_defined(id)
         } else if self.is_finite_plane() {
             self.finite_object_defined(id)
+        } else if let Some(plane) = self.own_plane() {
+            plane.object_defined(self, id)
         } else {
             self.conic_geometries().contains_key(&id)
         }
@@ -2355,6 +2396,7 @@ impl Construction {
             || self.is_inversive()
             || self.is_polyhedral()
             || self.is_finite_plane()
+            || self.own_plane().is_some()
         {
             return BTreeMap::new();
         }
@@ -2743,6 +2785,7 @@ impl Construction {
             || self.is_inversive()
             || self.is_polyhedral()
             || self.is_finite_plane()
+            || self.own_plane().is_some()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3083,6 +3126,15 @@ impl Construction {
                 "this object has no meaning in a finite plane".into(),
             ));
         }
+        let strange =
+            |plane: &dyn planes::Plane| !self.objects.iter().all(|o| plane.supports(&o.kind));
+        if self.plane_rules().is_some_and(strange) {
+            self.objects.pop();
+            self.next_id -= 1;
+            return Err(GeometryError::Refused(
+                "this object has no meaning in this geometry".into(),
+            ));
+        }
         if (self.is_curved() && !self.curved_object_defined(id))
             || (self.is_minkowski() && !self.minkowski_object_defined(id))
         {
@@ -3241,6 +3293,12 @@ impl Construction {
                 return Err(GeometryError::InvalidIntersectionIndex);
             }
             if usize::from(index) >= self.finite_meetings(first, second).len() {
+                return Err(GeometryError::NoIntersection);
+            }
+            return self.push_intersection(first, second, index);
+        }
+        if let Some(plane) = self.own_plane() {
+            if first == second || plane.meetings(self, first, second).len() <= usize::from(index) {
                 return Err(GeometryError::NoIntersection);
             }
             return self.push_intersection(first, second, index);
@@ -3622,6 +3680,7 @@ impl Construction {
             || self.is_inversive()
             || self.is_polyhedral()
             || self.is_finite_plane()
+            || self.own_plane().is_some()
             || self.glue().is_some()
         {
             return BTreeMap::new();
@@ -3677,6 +3736,9 @@ impl Construction {
         if self.is_finite_plane() {
             return self.finite_positions();
         }
+        if let Some(plane) = self.own_plane() {
+            return plane.positions(self);
+        }
         if self.is_metric_plane() {
             return self.metric_positions();
         }
@@ -3709,6 +3771,18 @@ impl Construction {
                     let (sin, cos) = degrees.to_radians().sin_cos();
                     *p + Vec2::new(cos, sin) * *length
                 }),
+                ObjectKind::Built {
+                    what: planes::Built::AffineImage,
+                    of,
+                    ..
+                } => {
+                    let all: Option<Vec<Vec2>> =
+                        of.iter().map(|p| positions.get(p).copied()).collect();
+                    all.and_then(|all| match all[..] {
+                        [p, a, b, c, d, e, f] => planes::affine::image(p, [a, b, c], [d, e, f]),
+                        _ => None,
+                    })
+                }
                 ObjectKind::Center { of } => match curve_of(&index, *of, &positions, mink) {
                     Some(Curve::Circle { center, .. }) => Some(center),
                     Some(Curve::Conic(c)) if !matches!(c.kind, conic::ConicKind::Parabola) => {
@@ -3911,6 +3985,7 @@ impl Construction {
             geometry::GeometryFamily::Torus
             | geometry::GeometryFamily::Mobius
             | geometry::GeometryFamily::KleinBottle => self.validate_glued()?,
+            _ => self.validate_plane()?,
         }
 
         let mut ids = BTreeSet::new();
@@ -4120,6 +4195,8 @@ impl Construction {
                         }
                     }
                     (kind, _) if Self::only_inversive(kind) => {}
+                    // Its geometry knows what it is made of.
+                    (ObjectKind::Built { .. }, _) => {}
                     _ if !kind.is_point() => return Err(GeometryError::ExpectedPoint(dependency)),
                     _ => {}
                 }
@@ -4326,6 +4403,7 @@ impl Construction {
                 | ObjectKind::MobiusCurve { .. }
                 | ObjectKind::SteinerChain { .. }
                 | ObjectKind::Gasket { .. }
+                | ObjectKind::LimitSet { .. }
                 | ObjectKind::Flow { .. } => {
                     if !self.is_inversive() {
                         return Err(GeometryError::InvalidProject(
@@ -4336,8 +4414,15 @@ impl Construction {
                 ObjectKind::TriangleCentre { .. } => {
                     self.require_centre_geometry()?;
                 }
+                ObjectKind::Built { numbers, .. } => {
+                    if self.plane_rules().is_none() || !numbers.iter().all(|n| n.is_finite()) {
+                        return Err(GeometryError::InvalidProject(
+                            "this object exists only in another geometry".into(),
+                        ));
+                    }
+                }
                 ObjectKind::ConicPolar { .. } | ObjectKind::ConicPole { .. }
-                    if self.geometry.family.is_euclidean() => {}
+                    if self.require_plane().is_ok() => {}
                 ObjectKind::PointAtInfinity { .. }
                 | ObjectKind::HarmonicConjugate { .. }
                 | ObjectKind::ConicTangents { .. }
@@ -4469,6 +4554,9 @@ impl Construction {
                             hconic::MOST_MEETINGS as u8 - 1
                         }
                         None if self.is_riemannian() => gconstruct::MOST_MEETINGS as u8 - 1,
+                        None if self.own_plane().is_some() => {
+                            self.own_plane().map_or(1, |plane| plane.most_meetings()) as u8 - 1
+                        }
                         None if conic_involved || self.is_elliptic() || self.is_ck() => 3,
                         None => 1,
                     };
@@ -4560,6 +4648,8 @@ impl Construction {
         });
         if (self.is_curved() && !self.curved_curve_defined(id))
             || (self.is_minkowski() && !self.minkowski_object_defined(id))
+            || (self.plane_rules())
+                .is_some_and(|plane| self.get(id).is_some_and(|o| !plane.supports(&o.kind)))
         {
             // E.g. a perpendicular from an end point of the line itself.
             self.objects.pop();

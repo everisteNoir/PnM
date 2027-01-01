@@ -1194,6 +1194,8 @@ impl Construction {
             self.polyhedron_meetings(first, second)
         } else if self.is_finite_plane() {
             self.finite_meetings(first, second)
+        } else if let Some(plane) = self.own_plane() {
+            plane.meetings(self, first, second)
         } else {
             return Err(GeometryError::InvalidProject(
                 "this geometry does not choose a meeting by place".into(),
@@ -1777,7 +1779,7 @@ impl Construction {
 }
 
 /// What `centre` sees up to the polyline `rim` of the plane as small triangles, fine enough to lie on a curved surface.
-fn fill(centre: Vec2, rim: &[Vec2]) -> Vec<[Vec2; 3]> {
+pub(crate) fn fill(centre: Vec2, rim: &[Vec2]) -> Vec<[Vec2; 3]> {
     const ROWS: usize = 6;
     let mut out = Vec::new();
     for side in rim.windows(2) {

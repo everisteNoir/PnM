@@ -185,9 +185,17 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
         crate::export_marks::add_marks(construction, &mut scene);
         return Ok(scene);
     }
+    let own = construction.own_plane();
+    if let Some(mut scene) = own.and_then(|plane| plane.scene(construction)) {
+        crate::export_marks::add_marks(construction, &mut scene);
+        return Ok(scene);
+    }
     if !matches!(
         construction.geometry.family,
-        GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami
+        GeometryFamily::Euclidean
+            | GeometryFamily::Minkowski
+            | GeometryFamily::Origami
+            | GeometryFamily::Affine
     ) {
         let mut scene = crate::export_curved::scene(construction);
         construction.export_copies(&mut scene, construction.view_map());

@@ -406,6 +406,116 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'slant',
+    title: 'One ellipse for every triangle',
+    blurb: 'The ellipse touches the sides at their midpoints, and its centre is the centroid. Drag an arrow of the frame: the triangle becomes any other, and all of this stays true. That is what affine geometry is about.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('affine');
+      const [a, b, c] = [[-3, -2], [3, -2], [1, 3]].map(([x, y]) => engine.add_point(x, y));
+      [a, b, c].forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      const sides = [[a, b], [b, c], [c, a]].map(([from, to]) => engine.add_segment(from, to));
+      const middles = [[a, b], [b, c], [c, a]].map(([from, to]) => engine.add_midpoint(from, to));
+      const medians = [[a, 1], [b, 2], [c, 0]].map(([corner, side]) => engine.add_segment(corner, middles[side]));
+      const centre = engine.add_triangle_centre(a, b, c, 'centroid');
+      engine.set_label(centre, 'G');
+      const turned = middles.slice(0, 2).map((point) => engine.add_rotation(point, centre, 180));
+      for (const point of turned) engine.set_hidden(point, true);
+      const ellipse = engine.add_conic_five([...middles, ...turned]);
+      engine.set_style(medians, JSON.stringify({ dash: 'dashed', width: 1.5 }));
+      engine.set_style([ellipse], JSON.stringify({ color: '#f2b25e' }));
+      engine.add_measure('ratio', [a, middles[1], centre]);
+      steps(engine, [
+        { action: 'draw', targets: sides, duration_ms: 1800, caption: 'Any triangle' },
+        { action: 'draw', targets: medians, duration_ms: 1800, caption: 'Its medians meet two thirds of the way down' },
+        { action: 'draw', targets: [ellipse], duration_ms: 2200, caption: 'One ellipse touches all three sides at their midpoints' },
+      ]);
+    },
+  },
+  {
+    id: 'desargues',
+    title: 'Desargues fails',
+    blurb: 'Two triangles are seen from O one behind the other. In the plane of Euclid their sides meet on one line, whatever they look like. Here the third point is off it, because lines bend at the axis. Slide Bend down to 1 and it falls into place.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('moulton');
+      const eye = engine.add_point(1, -1);
+      engine.set_label(eye, 'O');
+      const near = [[-2, -2.5], [3.5, 0.5], [-3, 0]].map(([x, y]) => engine.add_point(x, y));
+      const sight = near.map((corner) => engine.add_line(eye, corner));
+      const far = [[-0.2, -1.6], [5.375, 1.625], [-1.4, -0.32]].map(([x, y], i) => engine.add_point_on(sight[i], x, y));
+      near.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      far.forEach((corner, i) => engine.set_label(corner, `${'ABC'[i]}′`));
+      const sides = [near, far].map((corners) => [0, 1, 2].map((i) => engine.add_line(corners[i], corners[(i + 1) % 3])));
+      const meets = sides[0].map((side, i) => engine.add_intersection(side, sides[1][i], 0));
+      meets.forEach((point, i) => engine.set_label(point, 'PQR'[i]));
+      const axis = engine.add_line(meets[0], meets[1]);
+      engine.set_style(sight, JSON.stringify({ dash: 'dotted', width: 1 }));
+      engine.set_style(sides[0], JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style(sides[1], JSON.stringify({ color: '#6fd39a' }));
+      engine.set_style([axis, ...meets], JSON.stringify({ color: '#f2b25e' }));
+      steps(engine, [
+        { action: 'draw', targets: sight, duration_ms: 1800, caption: 'Three lines of sight from O' },
+        { action: 'draw', targets: [...sides[0], ...sides[1]], duration_ms: 2600, caption: 'Two triangles with their corners on them' },
+        { action: 'draw', targets: [axis], duration_ms: 1600, caption: 'Two pairs of sides meet on this line' },
+        { action: 'indicate', targets: [meets[2]], duration_ms: 1300, caption: 'The third pair does not' },
+      ]);
+    },
+  },
+  {
+    id: 'through_the_wall',
+    title: 'Two holes, one octagon',
+    blurb: 'Opposite sides of the octagon are one: the short way from A to B goes out on the right and comes in on the left. Slide Flat to 1, and all the curvature gathers in the corner.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('double_torus');
+      const [a, b, c, d] = [[3.4, 0.4], [-3.3, 0.6], [-1, -1.5], [0.5, -1.5]].map(([x, y]) => engine.add_point(x, y));
+      [a, b].forEach((point, i) => engine.set_label(point, 'AB'[i]));
+      const way = engine.add_segment(a, b);
+      const circle = engine.add_circle(c, d);
+      engine.set_style([way], JSON.stringify({ color: '#f2b25e' }));
+      engine.add_measure('distance', [a, b]);
+      steps(engine, [
+        { action: 'draw', targets: [way], duration_ms: 2400, caption: 'Out over one side, in over the opposite one' },
+        { action: 'draw', targets: [circle], duration_ms: 2000, caption: 'Near a point it looks like any plane' },
+      ]);
+    },
+  },
+  {
+    id: 'tropical_lines',
+    title: 'A line is a Y',
+    blurb: 'Where a sum is the larger number, a line is three rays from one point. Two points still have one line, two lines meet exactly once, and five points have one conic. Drag any point.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('tropical');
+      const five = [[-3, 1], [2, 2.5], [0, -2], [3, -1], [-1, 3]].map(([x, y]) => engine.add_point(x, y));
+      const conic = engine.add_conic_five(five);
+      const line = engine.add_line(five[0], five[1]);
+      const other = engine.add_line(five[2], five[3]);
+      engine.add_intersection(line, other, 0);
+      engine.set_style([conic], JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style([line, other], JSON.stringify({ color: '#f2b25e' }));
+      steps(engine, [
+        { action: 'draw', targets: [line, other], duration_ms: 2400, caption: 'Two lines and the one point where they meet' },
+        { action: 'draw', targets: [conic], duration_ms: 2800, caption: 'The conic through five points' },
+      ]);
+    },
+  },
+  {
+    id: 'padic_triangle',
+    title: 'Every triangle has two equal sides',
+    blurb: 'Two numbers are close here when their last digits agree, so a distance is the size of the smallest square that has both points. The two longest sides of a triangle always come out equal. Drag a corner, or choose another prime.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('padic');
+      // A point is given by its place in the picture: the last digit chooses the square, the one before it the square in that.
+      const corners = [[-1, -1], [1, 1], [3.6, -3.6]].map(([x, y]) => { const [px, py] = engine.ask_plane('place', new Float64Array([x, y, 52])); return engine.add_point(px, py); });
+      corners.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      engine.add_built(JSON.stringify([{ type: 'built', data: { what: 'padic_triangle', of: corners, numbers: [] } }]));
+      [[0, 1], [1, 2], [2, 0]].forEach(([from, to]) => engine.add_measure('distance', [corners[from], corners[to]]));
+    },
+  },
+  {
     id: 'steiner',
     title: 'A chain that always closes',
     blurb: 'Eight circles between two others, each touching the next. Drag the point inside, choose the chain and move its Start: it stays closed. Slide Flow, or press 3D and turn the ball, and it still does.',
@@ -420,6 +530,21 @@ export const EXAMPLES: readonly Example[] = [
         { action: 'draw', targets: [outer], duration_ms: 1200, caption: 'A circle, and a point inside it' },
         { action: 'draw', targets: [chain], duration_ms: 3200, caption: 'A ring of circles that fits exactly, wherever it starts' },
       ]);
+    },
+  },
+  {
+    id: 'limit_set',
+    title: 'Mirrors that see each other',
+    blurb: 'Four circles are mirrors, and every image is mirrored again. The images get smaller and smaller, and where they pile up is the limit set. While the mirrors touch it hangs together; drag one of them off, and it falls to dust.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('inversive');
+      const size = 1.4, high = Math.sqrt(3) * size, middle = high / 3;
+      const mirror = (x: number, y: number, r: number): number => engine.add_circle(engine.add_point(x, y - middle), engine.add_point(x + r, y - middle));
+      const mirrors = [mirror(-size, 0, size), mirror(size, 0, size), mirror(0, high, size), mirror(0, middle, 2 * size / Math.sqrt(3) - size)];
+      const [limit] = inversive(engine, { type: 'limit_set', data: { mirrors, figure: mirrors, depth: 4 } });
+      engine.set_style([limit], JSON.stringify({ color: '#f2b25e' }));
+      steps(engine, [{ action: 'draw', targets: [limit], duration_ms: 3600, caption: 'Each image is seen in every other mirror' }]);
     },
   },
   {

@@ -8,6 +8,7 @@ use pnm_core::inversive::{FlowKind, MotionConfig};
 use pnm_core::origami::{Crease, FoldCondition};
 use pnm_core::pattern::FoldWay;
 use pnm_core::places::Drawn;
+use pnm_core::planes::PlaneConfig;
 use pnm_core::simulate::{Laid, Simulation};
 use pnm_core::space::{Item, ItemKind, Space};
 use pnm_core::stack::Keep;
@@ -450,9 +451,10 @@ impl PnmEngine {
                 fresh
             }
             other => {
-                return Err(JsValue::from_str(&format!(
-                    "{other} geometry is not supported yet"
-                )))
+                let config = PlaneConfig::family_named(other).and_then(PlaneConfig::usual);
+                Construction::new_plane(config.ok_or_else(|| {
+                    JsValue::from_str(&format!("{other} geometry is not supported yet"))
+                })?)
             }
         };
         self.construction = fresh.opened().map_err(js_error)?;
@@ -500,7 +502,8 @@ impl PnmEngine {
             "riemannian" => GeometryFamily::Riemannian,
             "inversive" => GeometryFamily::Inversive,
             "finite" => GeometryFamily::Finite,
-            _ => return Err(JsValue::from_str("unknown plane")),
+            other => PlaneConfig::family_named(other)
+                .ok_or_else(|| JsValue::from_str("unknown plane"))?,
         };
         self.end_turn();
         let solids = self.construction.solids.clone();
@@ -1504,6 +1507,52 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Gives a geometry that has a module of its own (see `pnm_core::planes`) other settings, written as in a file:
+    /// `{"moulton":{"bend":2}}`. One drag of a slider is one undo step.
+    pub fn set_plane(&mut self, config_json: &str) -> Result<(), JsValue> {
+        self.end_turn();
+        let config: PlaneConfig = serde_json::from_str(config_json).map_err(js_error)?;
+        self.history
+            .set_plane(&mut self.construction, config)
+            .map_err(js_error)
+    }
+
+    /// What only such a geometry can tell (see `Plane::ask`); empty in the others and for what it does not know.
+    pub fn ask_plane(&self, what: &str, with: &[f64]) -> Vec<f64> {
+        self.construction.ask_plane(what, with)
+    }
+
+    /// Adds objects that only such a geometry has, a JSON list of their kinds, as one undo step.
+    pub fn add_built(&mut self, kinds_json: &str) -> Result<Vec<u32>, JsValue> {
+        let kinds = ObjectKind::list_from_json(kinds_json).map_err(js_error)?;
+        let made = self
+            .history
+            .add_built(&mut self.construction, kinds)
+            .map_err(js_error)?;
+        Ok(made.into_iter().map(|id| id.0).collect())
+    }
+
+    /// Gives an object that only such a geometry has other numbers, as many as it has. One drag of a slider is one undo step.
+    pub fn set_numbers(&mut self, id: u32, numbers: Vec<f64>) -> Result<(), JsValue> {
+        self.history
+            .record_slid(&mut self.construction, oid(id), |c| {
+                c.set_numbers(oid(id), numbers)
+            })
+            .map_err(js_error)
+    }
+
+    /// Pulls such an object by a place on it: `[fromX, fromY, toX, toY]` from where it was taken hold of at the beginning of
+    /// the drag, within `reach`, to where the pointer is now. One drag is one undo step.
+    pub fn pull_built(&mut self, id: u32, way: &[f64], reach: f64) -> Result<(), JsValue> {
+        let [x, y, to_x, to_y] = *way else {
+            return Err(JsValue::from_str("a pull needs two places"));
+        };
+        let (from, to) = (Vec2::new(x, y), Vec2::new(to_x, to_y));
+        self.history
+            .pull_built(&mut self.construction, oid(id), from, to, reach)
+            .map_err(js_error)
+    }
+
     /// The points of the lines, circles and conics of a finite plane: `[id, count of numbers, x0, y0, x1, y1, ..., id,
     /// ...]`. The strokes of the lines are in [`Self::hyperbolic_curves`]. Empty in other geometries.
     pub fn finite_dots(&self) -> Vec<f64> {
@@ -1756,12 +1805,20 @@ impl PnmEngine {
 
     /// `[kind, size, twist, rise, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none.
     pub fn surface_state(&self) -> Vec<f64> {
-        self.construction.curved_surface_state(self.pose())
+        let mut state = self.construction.ask_plane("flat", &[]);
+        if state.is_empty() {
+            return self.construction.curved_surface_state(self.pose());
+        }
+        state.push(self.rise);
+        state
     }
 
     /// The curved surface of the 3D view as places in rows, to fill it with colour (see
     /// `Construction::curved_surface_mesh`).
     pub fn surface_mesh(&self) -> Vec<f64> {
+        if self.construction.has_own_plane() {
+            return self.construction.plane_skin(self.rise);
+        }
         self.construction.curved_surface_mesh(self.pose())
     }
 
@@ -3100,6 +3157,9 @@ impl PnmEngine {
         if self.construction.is_finite_plane() {
             return self.construction.finite_items(self.rise);
         }
+        if self.construction.has_own_plane() {
+            return self.construction.plane_items(self.rise);
+        }
         if curved {
             return self.construction.curved_surface_items(self.pose());
         }
@@ -3289,6 +3349,14 @@ impl PnmEngine {
             };
             return under.map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
+        if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.has_own_plane()) {
+            let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
+            let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
+            return self
+                .construction
+                .plane_under(origin, direction)
+                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+        }
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_finite_plane()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
@@ -3371,6 +3439,7 @@ impl PnmEngine {
             || self.construction.is_inversive()
             || self.construction.is_polyhedral()
             || self.construction.is_finite_plane()
+            || self.construction.has_own_plane()
         {
             // The plane on a surface: what is built in it, counted without laying it there.
             let shown = self.construction.objects().iter().filter(|o| !o.hidden);

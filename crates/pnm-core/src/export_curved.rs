@@ -114,7 +114,7 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             | GeometryFamily::Hilbert
             | GeometryFamily::Riemannian
             | GeometryFamily::Inversive
-    );
+    ) || construction.own_plane().is_some();
     // The domain of a Hilbert geometry is always in the picture.
     let domain: Vec<Vec2> = construction
         .metric_boundary()
@@ -324,7 +324,8 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             );
             // Where the model shows only part of a curve, gaps stand between its runs; a filled outline is
             // closed across them.
-            let runs: Vec<Vec<Vec2>> = if filled && family == GeometryFamily::Elliptic {
+            let regions = family == GeometryFamily::Elliptic || construction.own_plane().is_some();
+            let runs: Vec<Vec<Vec2>> = if filled && regions {
                 // The region and its sides are not the same outline: it is also closed along the rim.
                 let (rings, sides) = rings_and_sides(run);
                 let unstroked = Style {

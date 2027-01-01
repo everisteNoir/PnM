@@ -1195,17 +1195,17 @@ They go into the folders of the Geometry list, by the larger kind they belong to
 
 | Folder | Geometry | What there is to see | Builds on | Size |
 |---|---|---|---|---|
-| Riemann | **Two-holed torus** | A hyperbolic octagon with its sides glued; lines that wind round both holes | the hyperbolic plane, the glued surfaces | Medium |
 | Riemann | **Refraction** | Light that breaks at water, bends in a lens and makes a mirage | the black holes | Medium |
-| Finsler | **Car** | A car cannot turn sharply, so the way from A to B is not the way from B to A | the wind of the normed planes | Medium |
+| Sub-Riemannian (new) | **Car** | A car cannot turn sharply, so the way from A to B is not the way from B to A | the wind of the normed planes | Medium |
 | Finsler | **Rotating black hole** | Light goes round faster with the spin than against it | the black holes, the wind | Large |
-| Incidence | **Tropical** | Lines have the shape of a Y, and two of them still meet in one point | the projective plane | Medium |
-| Incidence | **Affine** | Euclid without lengths and angles: circles and ellipses are one | the Euclidean and the projective plane | Small |
-| Incidence | **Moulton** | Lines break where they cross an axis, and Desargues' theorem fails | the projective plane | Small |
-| Incidence | **Laguerre** | Circles and lines with a direction, and points that are circles of radius 0 | the inversive plane | Medium |
-| Incidence | **p-adic** | Every triangle is isosceles, and every point of a disk is its centre | the finite plane | Medium |
-| Thurston (new, 3D) | **Closed spaces** | The 3-torus and the dodecahedral space, where one sees oneself from many sides | flat, spherical and hyperbolic space | Large |
+| Without lengths | **Laguerre** | Circles and lines with a direction, and points that are circles of radius 0 | the inversive plane | Medium |
+| Riemann | **Closed spaces** | The 3-torus and the dodecahedral space, where one sees oneself from many sides | flat, spherical and hyperbolic space | Large |
+| Lorentz (new) | **Expanding universe** | Galaxies that stand still and yet move apart; horizons and redshift | Minkowski, the handles of Pottery | Medium |
+| Lorentz (new) | **Event horizon** | Light cones that tilt until nothing comes out again | Minkowski, the black holes | Large |
+| Sub-Riemannian (new) | **Heisenberg** | A closed walk ends higher up by the area it goes round | the space of Euclid | Medium |
 | Thurston (new, 3D) | **The five other spaces** | In Nil, for one, a closed walk ends higher up by the area it goes round | spherical and hyperbolic space | Very large |
+
+Left out on purpose: the geometry of bell curves (Fisher's distance), which is the hyperbolic plane again.
 
 ### New features
 
@@ -1241,4 +1241,4 @@ What the folding of paper leaves out for now (`docs/ORIGAMI.md` has what there i
 
 ### Suggested first
 
-Of the geometries the two-holed torus and the tropical plane; of the features the recognition of properties and the link that holds the figure.
+Of the geometries the expanding universe and the car; of the features the recognition of properties and the link that holds the figure.

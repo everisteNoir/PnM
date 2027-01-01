@@ -16,6 +16,7 @@ use crate::constraints::{plane_distance, SolveStatus, System, SOLVE_TOLERANCE};
 use crate::geometry::{GeometryConfig, GeometryFamily, GeometryModel};
 use crate::hyperbolic::IDEAL_TOLERANCE;
 use crate::measure::Quantity;
+use crate::planes::PlaneConfig;
 use crate::quotient::Glue;
 use crate::solid::{SolidId, SolidKind};
 use crate::view::ViewMap;
@@ -169,7 +170,7 @@ pub(crate) fn is_flat_variant(family: GeometryFamily) -> bool {
             | GeometryFamily::KleinBottle
             | GeometryFamily::Polyhedral
             | GeometryFamily::Origami
-    )
+    ) || PlaneConfig::usual(family).is_some()
 }
 
 /// Asks of `system` what it has room for among `parts`, those before the others, on top of what is `asked` already:
@@ -349,6 +350,7 @@ impl Construction {
             space: self.geometry.space && family == GeometryFamily::Spherical,
             finite: None,
             paper: None,
+            plane: None,
             passing: None,
         }
     }
@@ -607,6 +609,8 @@ impl Construction {
                         if !quantity.supported_in(target))
                     || matches!((sides, &object.kind), (Some((x, y)), ObjectKind::Point { position })
                         if position.x.abs() > x || carried(*position).y.abs() > y)
+                    || matches!((probe.own_plane(), &object.kind), (Some(plane), ObjectKind::Point { position })
+                        if !plane.takes(*position))
             })
             .map(|object| object.id)
             .collect();
@@ -714,6 +718,13 @@ impl Construction {
         }
         if out.is_finite_plane() {
             out.snap_to_places();
+        }
+        if let Some(config) = out.geometry.plane {
+            for object in &mut out.objects {
+                if let ObjectKind::Point { position } = &mut object.kind {
+                    *position = config.plane().admit(*position).unwrap_or(*position);
+                }
+            }
         }
         out.rematch(&source, carried);
         // Round a glued surface points can be nearer to one another than they were, so what constrains them is solved
@@ -1388,6 +1399,8 @@ impl Construction {
                     };
                     let most = if self.is_polyhedral() {
                         self.polyhedron_meetings(first, second).len() as u8
+                    } else if let Some(plane) = self.own_plane() {
+                        plane.meetings(self, first, second).len() as u8
                     } else {
                         2
                     };

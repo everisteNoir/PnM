@@ -3472,12 +3472,12 @@ const TESTS = [
     };
     await openDraft(page, { family: 'riemannian', model: 'conformal_plane', surface: { kind: 'saddle', size: .25 } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1, y: 2 } } } }]);
     let rows = await listed();
-    expect(rows === 'Black holes,Wormhole,Saddle*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle', `with a drawing on the saddle there are ${rows}`);
+    expect(rows === 'Torus,Möbius strip,Klein bottle,Two-holed torus,Cosmic strings,Polyhedra,Black holes,Wormhole,Saddle*,Pottery', `with a drawing on the saddle there are ${rows}`);
     expect(kinds(await page.objects()) === 'point', 'the point on the saddle is gone');
     await choose(page, 'Wormhole');
     await page.until(`!document.querySelector('.geo-list') && JSON.parse(localStorage.getItem('pnm-autosave')).geometry.surface.kind === 'wormhole'`, 'the wormhole');
     rows = await listed();
-    expect(rows === 'Black holes,Wormhole*,Pottery,Cosmic strings,Polyhedra,Torus,Möbius strip,Klein bottle', `off the saddle there are ${rows}`);
+    expect(rows === 'Torus,Möbius strip,Klein bottle,Two-holed torus,Cosmic strings,Polyhedra,Black holes,Wormhole*,Pottery', `off the saddle there are ${rows}`);
     await page.key('Escape');
     const domains = `[...document.querySelectorAll('.domain-row[aria-label="Domain"] button[role="radio"]')].map((b) => b.textContent + (b.classList.contains('current') ? '*' : '')).join()`;
     await openDraft(page, { family: 'hilbert', model: 'hilbert_domain', domain: { kind: 'disk', funk: true } }, [{ id: 1, kind: { type: 'point', data: { position: { x: .2, y: .3 } } } }]);
@@ -6120,25 +6120,25 @@ const TESTS = [
     const list = async () => { if (!(await page.evaluate(`!!document.querySelector('.geo-list')`))) await page.press('button[aria-label="Geometry"]'); await page.until(`!!document.querySelector('.geo-list')`, 'the list of geometries'); };
     const folders = () => page.evaluate(`[...document.querySelectorAll('.geo-list .geo-head')].map((head) => head.querySelector('b').textContent + ': ' + [...(document.getElementById(head.getAttribute('aria-controls'))?.querySelectorAll('.geo-row') ?? [])].map((row) => row.dataset.geometry).join(' ')).join(' | ')`);
     await list();
-    const all = 'Riemann: holes wormhole wheel strings polyhedral torus mobius klein_bottle | Finsler: lp hexagonal hilbert | Incidence: projective inversive finite | Constructions: origami';
+    const all = 'Riemann: torus mobius klein_bottle double_torus strings polyhedral holes wormhole wheel | Finsler: lp hexagonal hilbert | Without lengths: affine projective moulton inversive | Other numbers: finite tropical padic | Constructions: origami';
     const reopen = async () => {
       await page.key('Escape');
       await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
       await list();
     };
     // All of them are closed at first, and one that is opened stays so on this device.
-    expect((await folders()) === 'Riemann:  | Finsler:  | Incidence:  | Constructions: ', `at first the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler:  | Without lengths:  | Other numbers:  | Constructions: ', `at first the list is ${await folders()}`);
     const fold = () => page.press('.geo-head[aria-controls="geo-finsler"]');
     await fold();
     await page.until(`document.querySelectorAll('#geo-finsler .geo-row').length === 3 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.id === 'geo-finsler')`, 'the folder to open');
     await reopen();
-    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Incidence:  | Constructions: ', `with one folder open the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Without lengths:  | Other numbers:  | Constructions: ', `with one folder open the list is ${await folders()}`);
     await fold();
     await page.until(`!document.querySelector('#geo-finsler')`, 'the folder to close');
     await openFolders(page);
     expect((await folders()) === all, `the list is ${await folders()}`);
     const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
-    const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, origami: `family === 'origami'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
+    const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, double_torus: `family === 'double_torus'`, affine: `family === 'affine'`, moulton: `family === 'moulton'`, tropical: `family === 'tropical'`, padic: `family === 'padic'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, origami: `family === 'origami'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
     // From one to the next; a flow has no place on the finite plane, and the last two begin a new drawing.
     for (const [id, test] of Object.entries(leads)) {
       if (id === 'finite' || id === 'hilbert' || id === 'projective') await start(page);
@@ -6173,11 +6173,85 @@ const TESTS = [
     await page.until(`((g) => g.${leads.hexagonal})(${geometry})`, 'the hexagonal plane chosen from space');
     expect(!(await page.evaluate(`!!document.querySelector('.mode-3d')`)), 'the hexagonal plane is not shown flat');
   }],
+  ['shows the geometries as a map, says how the one pointed at is related to others, and opens it', async (page) => {
+    await start(page);
+    await page.press('button[aria-label="Geometry"]');
+    await page.press('.ck-view button', 'Map');
+    await page.until(`!!document.querySelector('.geo-map') && !document.querySelector('.ck-page.leaving')`, 'the map');
+    // Every geometry of the list has its place there, and what is planned can be seen and not opened.
+    const tiles = await page.evaluate(`[...document.querySelectorAll('.map-tile')].map((t) => [t.dataset.geometry, t.getAttribute('aria-disabled') === 'true'])`);
+    const ready = tiles.filter(([, planned]) => !planned).map(([id]) => id), planned = tiles.filter(([, planned]) => planned).map(([id]) => id);
+    expect(new Set(tiles.map(([id]) => id)).size === tiles.length, `a geometry is on the map twice: ${tiles}`);
+    for (const id of ['euclidean', 'torus', 'double_torus', 'hilbert', 'affine', 'moulton', 'tropical', 'padic', 'origami']) expect(ready.includes(id), `${id} is not on the map: ${ready}`);
+    expect(planned.length > 0, 'nothing planned is on the map');
+    const at = (id) => page.evaluate(`(() => { const t = document.querySelector('.map-tile[data-geometry="${id}"]'); t.scrollIntoView({ block: 'center' }); const r = t.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the map to come to rest');
+    await rest();
+    const [left, right] = await page.evaluate(`(() => { const r = document.getElementById('ck-table').getBoundingClientRect(); return [r.left, innerWidth - r.right]; })()`);
+    expect(Math.abs(left - right) < 2, `the map has ${left} px on its left and ${right} px on its right`);
+    const [x, y] = await at('hilbert');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await page.until(`document.querySelector('.map-words b')?.textContent.includes('Hilbert') && document.querySelectorAll('.map-tile.lit').length > 1 && !!document.querySelector('.map-link')`, 'what Hilbert is related to');
+    await page.press(`.map-tile[data-geometry="${planned[0]}"]`);
+    expect(await page.evaluate(`!!document.querySelector('.geo-map')`), 'what is only planned was opened');
+    await page.press('.map-tile[data-geometry="moulton"]');
+    await page.until(`!document.querySelector('.geo-map') && JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'moulton'`, 'the Moulton plane');
+    // The picker opens as it was left.
+    await page.press('button[aria-label="Geometry"]');
+    await page.until(`document.querySelector('.map-tile.current')?.dataset.geometry === 'moulton'`, 'the map with the plane in use');
+  }],
+  ['builds in each of the planes with a module of its own, moves its slider, and keeps both', async (page) => {
+    for (const [name, family, key] of [['Affine', 'affine'], ['Moulton', 'moulton', 'bend'], ['Two-holed torus', 'double_torus', 'flat'], ['Tropical', 'tropical', 'thin'], ['p-adic', 'padic', 'p']]) {
+      await start(page);
+      await choose(page, name);
+      const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
+      await page.until(`!document.querySelector('.geo-list') && ${geometry}.family === '${family}'`, name);
+      await bent(page);
+      await page.key('l');
+      await page.click(560, 330);
+      await page.click(700, 420);
+      const built = await page.untilDraft((list) => list.some((o) => o.kind.type === 'line'), `a line in ${name}`);
+      if (key) {
+        const before = await page.evaluate(`JSON.stringify(${geometry}.plane)`);
+        await page.evaluate(`document.querySelector('.bend-panel input[type="range"]').focus()`);
+        for (let i = 0; i < 3; i++) await page.key(await page.evaluate(`(() => { const r = document.activeElement; return +r.value < +r.max ? 'ArrowRight' : 'ArrowLeft'; })()`));
+        await page.until(`JSON.stringify(${geometry}.plane) !== ${JSON.stringify(before)}`, `the slider of ${name}`);
+        await bent(page);
+      }
+      const kept = await page.evaluate(`JSON.stringify(${geometry})`);
+      await page.load('/');
+      await page.press('button.origin');
+      await page.until(`!document.querySelector('.landing')`, 'the canvas');
+      await page.until(`document.querySelector('button[aria-label="Geometry"]').textContent.includes('${name}')`, `${name} opened again`);
+      expect(await page.evaluate(`JSON.stringify(${geometry})`) === kept, `${name} came back as ${await page.evaluate(`JSON.stringify(${geometry})`)} and was ${kept}`);
+      expect(kinds(await page.objects()) === kinds(built), `the figure in ${name} came back as ${kinds(await page.objects())}`);
+    }
+  }],
+  ['pulls a tropical curve by an edge, in one undo step', async (page) => {
+    await openDraft(page, { family: 'tropical', model: 'own_plane', plane: { tropical: { thin: 1 } } }, [{ id: 1, kind: { type: 'built', data: { what: 'tropical_curve', of: [], numbers: [0, 0, 0, -2, 1, -2] } } }]);
+    await bent(page);
+    // Two points put on the screen tell where the places of the plane are.
+    await page.key('p');
+    await page.click(250, 200);
+    await page.click(400, 560);
+    const [p, q] = (await page.untilDraft((list) => list.length === 3, 'two points')).slice(1).map((o) => o.kind.data.position);
+    await page.key('z', 'ctrl');
+    await page.key('z', 'ctrl');
+    await page.key('Escape');
+    const size = 150 / (q.x - p.x), at = ([x, y]) => [250 + (x - p.x) * size, 200 + (p.y - y) * size];
+    const numbers = (list) => JSON.stringify(list[0].kind.data.numbers), before = numbers(await page.untilDraft((list) => list.length === 1, 'the points to go'));
+    // The level edge from (0, -1) to (2, -1).
+    await page.drag(at([1, -1]), at([1, -1.6]));
+    const pulled = await page.untilDraft((list) => numbers(list) !== before, 'the curve to follow');
+    expect(pulled.length === 1, `pulling the curve made ${kinds(pulled)}`);
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => numbers(list) === before, 'one undo to bring it back');
+  }],
   ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
     // Shown as on a desktop, where the system's bars take room.
     await page.send('Emulation.setScrollbarsHidden', { hidden: false });
     const faults = `(() => {
-      const out = [], seen = (e) => e.checkVisibility() && e.getBoundingClientRect().width > .5, name = (e) => e.id || e.className || e.tagName, app = document.querySelector('.app-shell') ?? document.body;
+      const out = [], seen = (e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width > .5, name = (e) => e.id || e.className || e.tagName, app = document.querySelector('.app-shell') ?? document.body;
       for (const e of app.querySelectorAll('*')) {
         const c = getComputedStyle(e);
         if (/auto|scroll/.test(c.overflowY) && seen(e) && e.offsetWidth - e.clientWidth - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth) > 1) out.push('a scrollbar takes room from ' + name(e));
@@ -6223,6 +6297,11 @@ const TESTS = [
       await check('the panel');
       await page.press('button[aria-label="Geometry"]');
       await check('the picker');
+      await page.press('.ck-view button', 'Map');
+      await page.until(`!!document.querySelector('.geo-map') && !document.querySelector('.ck-page.leaving')`, 'the map');
+      await check('the map');
+      await page.press('.ck-view button', 'List');
+      await page.until(`!document.querySelector('.geo-map')`, 'the list');
       // Under the sliders of K and Time stand the names of a whole row of the table.
       for (const name of ['Galilean', 'de Sitter']) {
         await page.press('.ck-cell', name);
@@ -6230,7 +6309,7 @@ const TESTS = [
         await check(name);
         await page.press('button[aria-label="Geometry"]');
       }
-      for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(name); }
+      for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive', 'Affine', 'Moulton', 'Two-holed torus', 'Tropical', 'p-adic']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(name); }
       await page.key('k', 'ctrl');
       await check('the commands');
       await page.key('Escape');

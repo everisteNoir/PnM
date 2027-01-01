@@ -194,6 +194,7 @@ impl Constraint {
                         | Self::OnConic5 { .. }
                 )
             }
+            _ => false,
         }
     }
 

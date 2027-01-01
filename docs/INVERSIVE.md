@@ -1,6 +1,6 @@
 # Inversive geometry: circles, lines and Möbius maps
 
-**Inversive** is in the Geometry list, in the folder **Incidence**. It is the plane with one more point, infinity, and with one kind of curve: a line is a circle that goes through infinity. What counts are angles and what touches what; distances and centres do not, for the maps of this geometry change them.
+**Inversive** is in the Geometry list, in the folder **Without lengths**. It is the plane with one more point, infinity, and with one kind of curve: a line is a circle that goes through infinity. What counts are angles and what touches what; distances and centres do not, for the maps of this geometry change them.
 
 Choosing it keeps the points, lines, circles, polygons and angles that are there. What has no meaning in it, such as a length or a midpoint, is named and asked about first, and undo brings everything back.
 

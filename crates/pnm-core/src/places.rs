@@ -442,7 +442,10 @@ impl Construction {
     /// Whether straight lines are drawn straight and the page works from their ends, and not from polylines.
     pub fn is_drawn_straight(&self) -> bool {
         match self.geometry.family {
-            GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami => true,
+            GeometryFamily::Euclidean
+            | GeometryFamily::Minkowski
+            | GeometryFamily::Origami
+            | GeometryFamily::Affine => true,
             GeometryFamily::Projective => self.geometry.model != GeometryModel::ProjectiveDisk,
             _ => false,
         }
