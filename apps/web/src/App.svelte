@@ -2125,6 +2125,13 @@
   }
   /** The places along the sides of a plane that ends. */
   const ownSides = (): number[] => (family === 'padic' ? [-5, -5, 5, 5] : [...engine!.ask_plane('sides', new Float64Array())].filter(Number.isFinite));
+  let sidesCache: { key: string; runs: Float64Array } | null = null;
+  /** The sides of the two-holed torus: the same until its slider moves. */
+  function sidesNow(): Float64Array {
+    const key = JSON.stringify(snapshot.geometry?.plane);
+    if (sidesCache?.key !== key) sidesCache = { key, runs: engine!.ask_plane('sides', new Float64Array()) };
+    return sidesCache.runs;
+  }
   let ownGridCache: { key: string; grid: Float64Array } | null = null;
   /** The grid that a geometry with a module of its own has. */
   function ownGridNow(): Float64Array {
@@ -3671,7 +3678,7 @@
     const shown = folded ? folded.points : traits.finite ? lattice.places : morphedPositions(performance.now());
     drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}`, ground: groundP > 0 && ground ? { share: eased(groundP), ...ground } : null }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts: folded && paperShare ? [] : ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
-      if (family === 'double_torus') drawSides(context, engine!.ask_plane('sides', new Float64Array()), screenAt);
+      if (family === 'double_torus') drawSides(context, sidesNow(), screenAt);
       drawShape(context);
       foldTool?.draw(context, screenAt, accent(), isManim());
       drawArrows(context);

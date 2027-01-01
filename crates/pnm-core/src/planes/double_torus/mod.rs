@@ -28,6 +28,16 @@ use std::rc::Rc;
 
 /// How much larger the octagon is drawn than its chart has it: about as large as the rectangle of the torus.
 const SCALE: f64 = 3.0;
+
+/// How strongly the surface is coloured where it is curved: the lines on it are to be seen through it.
+const TINT: f64 = 0.1;
+
+thread_local! {
+    /// The lines that show the surface, for the setting and the height they were last asked for.
+    static GROUND: RefCell<Option<((f64, f64), Vec<Item>)>> = const { RefCell::new(None) };
+    /// The places that a ray is tried against, for the setting they were last asked for.
+    static SEEN: RefCell<Option<(f64, Rc<Vec<Seen>>)>> = const { RefCell::new(None) };
+}
 /// The most pieces one arc is drawn with.
 const MOST_STEPS: f64 = 512.0;
 /// The most rings of the grid.
@@ -733,12 +743,19 @@ impl Plane for DoubleTorus {
             let runs = points.split(|p| p.x.is_nan());
             runs.map(<[Vec2]>::to_vec).collect()
         };
-        let mut out = vec![raised.ground(&runs(&grid(&figure.octagon, 1.0)))];
-        let sides: Vec<Vec<Vec2>> = (0..8).filter_map(|k| figure.side(k)).collect();
-        let mut border = raised.ground(&sides);
-        border.label = Some("boundary".into());
-        border.opacity = 0.5;
-        out.push(border);
+        // The lines of the surface itself are the same while a point is dragged.
+        let mut out = GROUND.with_borrow_mut(|kept| match kept {
+            Some((of, ground)) if *of == (self.flat, rise) => ground.clone(),
+            _ => {
+                let sides: Vec<Vec<Vec2>> = (0..8).filter_map(|k| figure.side(k)).collect();
+                let mut border = raised.ground(&sides);
+                border.label = Some("boundary".into());
+                border.opacity = 0.5;
+                let ground = vec![raised.ground(&runs(&grid(&figure.octagon, 1.0))), border];
+                *kept = Some(((self.flat, rise), ground.clone()));
+                ground
+            }
+        });
         out.extend(raised.items(self, c));
         out
     }
@@ -754,7 +771,7 @@ impl Plane for DoubleTorus {
             for j in 0..=ROUND {
                 let way = (j % ROUND) as f64 * TAU / ROUND as f64;
                 let at = surface.place(heading(way) * (octagon.edge(way) * part), rise);
-                out.extend([at.x, at.y, at.z, self.flat - 1.0]);
+                out.extend([at.x, at.y, at.z, TINT * (self.flat - 1.0)]);
             }
         }
         out
@@ -763,16 +780,26 @@ impl Plane for DoubleTorus {
     fn under(&self, _c: &Construction, origin: Vec3, direction: Vec3) -> Option<Vec2> {
         const ROUND: usize = 96;
         const OUT: usize = 24;
-        let (surface, octagon) = (self.surface(), Octagon::new(self.flat));
-        let seen = |i: usize, j: usize| -> Seen {
-            let way = (j % ROUND) as f64 * TAU / ROUND as f64;
-            let p = heading(way) * (octagon.edge(way) * i as f64 / OUT as f64);
-            (p * SCALE, surface.place(p, 1.0))
-        };
-        let places: Vec<Seen> = (0..=OUT)
-            .flat_map(|i| (0..=ROUND).map(move |j| (i, j)))
-            .map(|(i, j)| seen(i, j))
-            .collect();
+        // The surface is met again at every move of the pointer.
+        let places = SEEN.with_borrow_mut(|kept| match kept {
+            Some((flat, places)) if *flat == self.flat => places.clone(),
+            _ => {
+                let (surface, octagon) = (self.surface(), Octagon::new(self.flat));
+                let seen = |i: usize, j: usize| -> Seen {
+                    let way = (j % ROUND) as f64 * TAU / ROUND as f64;
+                    let p = heading(way) * (octagon.edge(way) * i as f64 / OUT as f64);
+                    (p * SCALE, surface.place(p, 1.0))
+                };
+                let places: Rc<Vec<Seen>> = Rc::new(
+                    (0..=OUT)
+                        .flat_map(|i| (0..=ROUND).map(move |j| (i, j)))
+                        .map(|(i, j)| seen(i, j))
+                        .collect(),
+                );
+                *kept = Some((self.flat, places.clone()));
+                places
+            }
+        });
         let at = |i: usize, j: usize| places[i * (ROUND + 1) + j];
         let squares = (0..OUT).flat_map(|i| (0..ROUND).map(move |j| (i, j)));
         let faces = squares.flat_map(|(i, j)| {

@@ -76,7 +76,12 @@ pub(crate) fn figure(
         } else if let (Some((value, at)), ObjectKind::Measure { quantity, .. }) =
             (measured.get(&object.id), &object.kind)
         {
-            let value = measure_number(*value);
+            // Only the p-adic plane measures here, and a distance in it is one over a power of p.
+            let value = if *value > 0.0 && *value < 1.0 {
+                format!("1/{}", (1.0 / *value).round())
+            } else {
+                measure_number(*value)
+            };
             words(format!("{} = {value}", quantity.symbol()), *at)
         } else if let (ObjectKind::Text { content, .. }, Some(at)) =
             (&object.kind, texts.get(&object.id))

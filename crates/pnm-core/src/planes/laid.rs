@@ -90,11 +90,13 @@ impl Raised<'_> {
         for pair in run.windows(2) {
             let d = pair[1] - pair[0];
             let steps = (d.length() / self.step).ceil().clamp(1.0, 1000.0) as usize;
-            for i in 0..steps {
-                let [a, b] = [i, i + 1].map(|i| pair[0] + d * (i as f64 / steps as f64));
-                let ends = [(self.place)(a), (self.place)(b)];
-                places.push(ends[0]);
-                self.between(a, b, ends, 5, &mut places);
+            let (mut a, mut start) = (pair[0], (self.place)(pair[0]));
+            for i in 1..=steps {
+                let b = pair[0] + d * (i as f64 / steps as f64);
+                let end = (self.place)(b);
+                places.push(start);
+                self.between(a, b, [start, end], 5, &mut places);
+                (a, start) = (b, end);
             }
         }
         places.extend(run.last().map(|p| (self.place)(*p)));
