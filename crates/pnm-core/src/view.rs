@@ -292,6 +292,16 @@ impl ViewMap {
         }
     }
 
+    /// A place and a direction there, of length 1, as the model shows them.
+    pub(crate) fn arrow(self, p: Vec2, d: Vec2) -> Option<(Vec2, Vec2)> {
+        if self.is_plain() {
+            return Some((p, d));
+        }
+        let (at, way) = (self.drawable(p)).then(|| (self.point(p), self.direction(p, d)))?;
+        let size = way.length();
+        (placed(at) && size.is_finite() && size > 0.0).then(|| (at, way * (1.0 / size)))
+    }
+
     fn drawable(self, p: Vec2) -> bool {
         let (from, to) = self.ends();
         if from == to {

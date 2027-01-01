@@ -561,6 +561,7 @@ const WITHOUT: Record<Exclude<GeometryId, keyof typeof HAS>, ReadonlySet<string>
 const ONLY_IN: Record<string, GeometryId[]> = {
   antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'],
   limiting_parallel: ['hyperbolic', 'cayley_klein'], common_perpendicular: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'],
+  measure_turn: ['hyperbolic', 'spherical', 'riemannian'],
   light_cone: ['minkowski'], boost: ['minkowski'],
   hole: ['riemannian'], string: ['riemannian'], beam: ['riemannian'],
   infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], limit_set: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],

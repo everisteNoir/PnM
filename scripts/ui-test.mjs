@@ -6247,6 +6247,48 @@ const TESTS = [
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => numbers(list) === before, 'one undo to bring it back');
   }],
+  ['carries an arrow round a polygon and says how far it has turned', async (page) => {
+    const corner = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    const octant = [corner(1, 0, 0), corner(2, 1, 0), corner(3, 0, 1), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } }];
+    const turns = (test, what) => page.until(`[...written].some((text) => ${test})`, what);
+    await openDraft(page, { family: 'spherical', model: 'sphere' }, [...octant, { id: 5, kind: { type: 'measure', data: { quantity: 'turn', targets: [4] } } }]);
+    await page.evaluate(WRITTEN);
+    await bent(page);
+    await page.click(200, 620);
+    await turns(`text === 'turn = 90°'`, 'the turn round an eighth of the sphere');
+    // Drawn by hand where the curvature is the other way, it comes back turned the other way.
+    await openDraft(page, { family: 'hyperbolic', model: 'poincare_disk' }, []);
+    await bent(page);
+    const offers = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.until(`document.querySelector('[aria-label="Search commands"]').value === '${name}'`, 'the words to arrive');
+      await page.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`);
+      return page.evaluate(`document.querySelector('#palette-list').textContent.includes('${name}')`);
+    };
+    expect(await offers('Carry an arrow round'), 'the hyperbolic plane does not offer it');
+    await page.key('Escape');
+    await page.key('p');
+    // The first side goes through the middle, so it is straight.
+    const corners = [[560, 400], [720, 400], [640, 320]];
+    for (const at of corners) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point', 'three points');
+    await page.key('y');
+    for (const at of [...corners, corners[0]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list).endsWith(',polygon'), 'the triangle');
+    await page.evaluate(WRITTEN);
+    await offers('Carry an arrow round');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await page.click(600, 400);
+    const made = (await page.untilDraft((list) => kinds(list).endsWith(',measure'), 'the arrow')).at(-1).kind.data;
+    expect(made.quantity === 'turn', `it made ${JSON.stringify(made)}`);
+    await turns(`/^turn = −\\d/.test(text)`, 'the turn in the hyperbolic plane');
+    // Where nothing is curved there is nothing to see, and it is not offered.
+    await openDraft(page, { family: 'euclidean', model: 'cartesian' }, []);
+    expect(!await offers('Carry an arrow round'), 'the flat plane offers it');
+  }],
   ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
     // Shown as on a desktop, where the system's bars take room.
     await page.send('Emulation.setScrollbarsHidden', { hidden: false });

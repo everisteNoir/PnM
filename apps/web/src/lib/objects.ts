@@ -91,7 +91,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'parabola': return `Parabola ${object.id}`;
     case 'tangent_at': return `Tangent ${object.id}`;
     case 'angle': case 'line_angle': return `Angle ${object.id}`;
-    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'Vertex check' : 'Measurement'} ${object.id}`;
+    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'Vertex check' : object.kind.data.quantity === 'turn' ? 'Carried arrow' : 'Measurement'} ${object.id}`;
     case 'text': return `Text ${object.id}`;
     case 'parametric': return `Curve ${object.id}`;
     case 'locus': return `Locus ${object.id}`;
@@ -229,7 +229,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
     case 'text': return object.kind.data.content.replaceAll('\n', ' ').slice(0, 48);
     case 'parametric': return `(${object.kind.data.x}, ${object.kind.data.y}) for ${object.kind.data.parameter} from ${object.kind.data.from.toFixed(2)} to ${object.kind.data.to.toFixed(2)}`;
-    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'angles and creases' : object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
+    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'angles and creases of' : object.kind.data.quantity === 'turn' ? 'arrow carried round' : `${object.kind.data.quantity} of`} ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
     case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
     case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
     case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;

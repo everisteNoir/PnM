@@ -106,6 +106,7 @@ export const ICONS: Record<string, string> = {
   measure_distance: '<path d="M4 15h16M4 11v8M20 11v8M12 15v-2.5"/>',
   measure_length: `<path d="M4 18L20 6"/><path d="M4 14l-1.5 3 3 1.5M20 10l1.5-3-3-1.5" opacity=".7"/>`,
   measure_perimeter: `<path d="M5 17l3-11 10 3 2 8z" stroke-dasharray="3 2"/>`,
+  measure_turn: `<path d="M6 20h15L13.500 7z" stroke-dasharray="3 2.500" opacity=".55"/><path d="M6 20V8.500M3.200 11.500L6 8.500l2.800 3"/>`,
   measure_area: `<path d="M5 17l3-11 10 3 2 8z" fill="currentColor" fill-opacity=".22"/>`,
   measure_radius: `<circle cx="12" cy="12" r="8"/><path d="M12 12l5.7-5.7"/>${dot(12, 12, 1.7)}`,
   measure_slope: `<path d="M4 19L20 7"/><path d="M4 19h16M20 19V7" opacity=".6" stroke-dasharray="2.5 2.5"/>`,

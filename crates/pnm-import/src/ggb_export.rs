@@ -397,6 +397,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                         skipped.push(format!("{tag}: GeoGebra has no angle of parallelism"));
                         continue;
                     }
+                    Quantity::Turn => {
+                        skipped.push(format!("{tag}: GeoGebra carries no arrow round"));
+                        continue;
+                    }
                     Quantity::Corner => {
                         skipped.push(format!("{tag}: GeoGebra has no crease patterns"));
                         continue;

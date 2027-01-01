@@ -4,7 +4,7 @@
  */
 import type { CornerCheck } from './paper';
 
-export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot' | 'quadrance' | 'ratio' | 'corner';
+export type Quantity = 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'dot' | 'quadrance' | 'ratio' | 'corner' | 'turn';
 
 /** A dimension line as in technical drawing: world-space polylines `[x0, y0, x1, y1, ...]`, curved when the space is. */
 export interface Dimension { line: Float64Array; feet: [Float64Array, Float64Array]; }
@@ -13,7 +13,7 @@ export interface MeasureValue { value: number; x: number; y: number; dimension: 
 
 /** The short name written before the number on the canvas. */
 export const QUANTITY_SYMBOL: Record<Quantity, string> = {
-  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ', parallel_angle: 'Π', dot: '·', quadrance: 'Q', ratio: 'ratio', corner: 'α₁ + α₃',
+  distance: 'd', length: 'ℓ', perimeter: 'P', area: 'A', radius: 'r', slope: 'm', cross_ratio: 'λ', parallel_angle: 'Π', dot: '·', quadrance: 'Q', ratio: 'ratio', corner: 'α₁ + α₃', turn: 'turn',
 };
 
 /** Decodes the engine's flat list: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1` per measurement. */
@@ -34,6 +34,13 @@ export function readMeasurements(flat: ArrayLike<number>): Map<number, MeasureVa
     const feet: [Float64Array, Float64Array] = [path(), path()];
     map.set(id, { value, x, y, dimension: { line, feet } });
   }
+  return map;
+}
+
+/** The arrows carried round polygons, by their measurement: `id, n, [x, y, dx, dy] * n` each. */
+export function readCarried(flat: Float64Array): Map<number, Float64Array> {
+  const map = new Map<number, Float64Array>();
+  for (let i = 0; i + 1 < flat.length; i += 2 + 4 * flat[i + 1]) map.set(flat[i], flat.subarray(i + 2, i + 2 + 4 * flat[i + 1]));
   return map;
 }
 
@@ -58,7 +65,7 @@ export function measureText(quantity: Quantity, value: number, spacetime = false
     if (value < 0) return `τ = ${measureNumber(-value)}`;
     return value === 0 ? 's = 0' : 'undefined';
   }
-  return `${name} = ${measureNumber(value)}${(quantity === 'parallel_angle' || quantity === 'corner') && Number.isFinite(value) ? '°' : ''}`;
+  return `${name} = ${measureNumber(value)}${(quantity === 'parallel_angle' || quantity === 'corner' || quantity === 'turn') && Number.isFinite(value) ? '°' : ''}`;
 }
 
 /** What is written at a corner of creases that is checked: the sum of every other angle, and the mountains less the valleys. */

@@ -1111,6 +1111,7 @@ impl Construction {
                 | Quantity::CrossRatio
                 | Quantity::ParallelAngle
                 | Quantity::Corner
+                | Quantity::Turn
                 | Quantity::Dot
                 | Quantity::Quadrance
                 | Quantity::Ratio => (None, None),

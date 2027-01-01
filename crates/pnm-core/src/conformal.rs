@@ -69,7 +69,7 @@ fn times(a: Vec2, b: Vec2) -> Vec2 {
 }
 
 /// By how much one turns to the left from `a` to `b`, from `-π` to `π`.
-fn turn_between(a: Vec2, b: Vec2) -> f64 {
+pub(crate) fn turn_between(a: Vec2, b: Vec2) -> f64 {
     cross(a, b).atan2(dot(a, b))
 }
 

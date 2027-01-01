@@ -44,6 +44,9 @@ pub enum Quantity {
     Ratio,
     /// Origami only: the sum of every other angle round a corner of the crease pattern, in degrees.
     Corner,
+    /// By how much an arrow carried once round a polygon, without being turned on the way, has turned when it is back, in
+    /// degrees: the curvature inside (see `carry`).
+    Turn,
 }
 
 impl Quantity {
@@ -62,7 +65,19 @@ impl Quantity {
             Self::Quadrance => "Q",
             Self::Ratio => "ratio",
             Self::Corner => "α₁+α₃",
+            Self::Turn => "turn",
         }
+    }
+
+    /// What is written of it in a picture in space: `d = 5.000`, an angle with its sign.
+    pub(crate) fn written(self, value: Option<f64>) -> String {
+        let angle = matches!(self, Self::ParallelAngle | Self::Turn) && value.is_some();
+        let number = value.map_or("undefined".into(), crate::sconstruct::measure_number);
+        format!(
+            "{} = {number}{}",
+            self.symbol(),
+            if angle { "°" } else { "" }
+        )
     }
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -79,6 +94,7 @@ impl Quantity {
             "quadrance" => Self::Quadrance,
             "ratio" => Self::Ratio,
             "corner" => Self::Corner,
+            "turn" => Self::Turn,
             _ => return None,
         })
     }
@@ -96,6 +112,16 @@ impl Quantity {
         }
         if self == Self::Ratio {
             return family == GeometryFamily::Affine;
+        }
+        if self == Self::Turn {
+            return matches!(
+                family,
+                GeometryFamily::Euclidean
+                    | GeometryFamily::Hyperbolic
+                    | GeometryFamily::Spherical
+                    | GeometryFamily::Curvature
+                    | GeometryFamily::Riemannian
+            );
         }
         match family {
             GeometryFamily::Euclidean | GeometryFamily::Origami => {
@@ -496,7 +522,7 @@ impl Construction {
                         | ObjectKind::Semicircle { .. }
                 ) || first.is_circle()
             }
-            Quantity::Perimeter => matches!(first, ObjectKind::Polygon { .. }),
+            Quantity::Perimeter | Quantity::Turn => matches!(first, ObjectKind::Polygon { .. }),
             Quantity::Area => {
                 matches!(
                     first,
@@ -606,7 +632,8 @@ impl Construction {
     /// Current value and label position of every measurement, in ID order. `pixels_per_unit` is
     /// the view's scale, which sets how far dimension lines stand off.
     pub fn measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
-        let mut measured = self.engine_measurements(pixels_per_unit);
+        let mut measured =
+            self.with_turns(self.engine_measurements(pixels_per_unit), pixels_per_unit);
         // A bent plane is measured in its own unit, not in that of the engine that computes on it.
         let l = self.length_scale();
         if l != 1.0 {
@@ -623,7 +650,8 @@ impl Construction {
                         | Quantity::ParallelAngle
                         | Quantity::Quadrance
                         | Quantity::Ratio
-                        | Quantity::Corner => 1.0,
+                        | Quantity::Corner
+                        | Quantity::Turn => 1.0,
                     },
                     _ => 1.0,
                 };
@@ -866,6 +894,8 @@ impl Construction {
                         Some(s.origin + s.direction * 0.5),
                     )
                 }),
+                // Worked out for every geometry alike in `measurements`.
+                Quantity::Turn => (None, None),
                 Quantity::Corner => (
                     self.fan_at(target).map(|fan| fan.sums()[0].to_degrees()),
                     positions.get(&target).copied(),

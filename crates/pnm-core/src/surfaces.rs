@@ -11,6 +11,7 @@
 //!   outline there is: none is the flat plane, and 1 the surface itself.
 
 use crate::bend::Blockers;
+use crate::carry::{turned_arrows, CARRIED_LENGTH};
 use crate::conformal::Shape;
 use crate::geometry::GeometryFamily;
 use crate::geometry::{Corners, SurfaceConfig, SurfaceKind};
@@ -953,15 +954,18 @@ impl Construction {
             ));
         }
         let texts = self.text_positions();
-        for m in self.riemann_measurements(
-            crate::measure::DIMENSION_OFFSET_PX / (DIMENSION_OFFSET * surface.unit()),
-        ) {
+        let scale = crate::measure::DIMENSION_OFFSET_PX / (DIMENSION_OFFSET * surface.unit());
+        for m in self.with_turns(self.riemann_measurements(scale), scale) {
             let Some(object) = self.get(m.id).filter(|o| !o.hidden) else {
                 continue;
             };
-            let ObjectKind::Measure { quantity, .. } = &object.kind else {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
                 continue;
             };
+            let most = CARRIED_LENGTH * surface.unit();
+            for (strength, arrows) in turned_arrows(self, *quantity, targets, most) {
+                out.push(line(object, &arrows, strength));
+            }
             if let Some(d) = &m.dimension {
                 let runs: Vec<Vec<Vec2>> = std::iter::once(&d.line)
                     .chain(d.feet.iter())
@@ -971,14 +975,7 @@ impl Construction {
                     .collect();
                 out.push(line(object, &runs, 0.7));
             }
-            let value = m
-                .value
-                .map_or("undefined".into(), crate::sconstruct::measure_number);
-            out.push(words(
-                object,
-                format!("{} = {value}", quantity.symbol()),
-                m.anchor,
-            ));
+            out.push(words(object, quantity.written(m.value), m.anchor));
         }
         let live = self.live_texts();
         for object in self.objects.iter().filter(|o| !o.hidden) {

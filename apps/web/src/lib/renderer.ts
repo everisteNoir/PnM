@@ -34,6 +34,9 @@ export function setConicGeometries(conics: Map<number, Vec2[]>): void { conicSha
 /** Current value and label position of every measurement, set by the app before each frame. */
 let measureValues: Map<number, MeasureValue> = new Map();
 export function setMeasurements(values: Map<number, MeasureValue>): void { measureValues = values; }
+/** The arrows carried round polygons, by their measurement: `[x, y, dx, dy]` at each place of the way, `(dx, dy)` of length 1. */
+let carried: ReadonlyMap<number, Float64Array> = new Map();
+export function setCarried(arrows: ReadonlyMap<number, Float64Array>): void { carried = arrows; }
 /** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
 /** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
 let sphericalView = false;
@@ -613,12 +616,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; finite: LatticeFigure | null; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; finite: LatticeFigure | null; carried: ReadonlyMap<number, Float64Array>; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite, carried };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite, carried } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -627,6 +630,8 @@ export interface Extras {
   fades?: ReadonlyMap<number, Fade>; ghosts?: readonly Ghost[];
   /** Objects that were just picked: a spark of light runs once along each (id -> start time). */
   sweeps?: ReadonlyMap<number, number>;
+  /** Arrows on their way round a polygon (the id of the measurement -> start time). */
+  rounds?: ReadonlyMap<number, number>;
   /** Points of the 3D view seen from above, drawn faintly in the Oxy plane. */
   shadows?: readonly { x: number; y: number; z: number; label?: string }[];
   /** The pushpins of pinned points that show right now, by point. */
@@ -688,6 +693,8 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
 
 /** Milliseconds the spark of light takes to run along a picked object. */
 export const SWEEP_MS = 900;
+/** Milliseconds an arrow takes to be carried round a polygon. */
+export const ROUND_MS = 4200;
 
 /** Milliseconds a new object takes to draw itself in. */
 export const REVEAL_MS = 1900;
@@ -1341,6 +1348,10 @@ export function drawConstruction(
   }
   if (calm() > .003) {
     drawAngles(context, construction, width, height, view, lit);
+    if (carried.size) for (const object of construction.objects) {
+      const start = extras.rounds?.get(object.id);
+      if (carried.has(object.id)) drawCarried(context, object, calm() * visibility(object, extras, lit(object.id)), extras.draw?.get(object.id) ?? (start === undefined ? 1 : Math.min(1, Math.max(0, (extras.now - start) / ROUND_MS))), revealProgress(extras, object.id), width, height, view);
+    }
     drawMeasures(context, construction, width, height, view, lit);
     if (paper) drawChecks(context, paper.checks, construction, extras, width, height, view, lit);
   }
@@ -2687,6 +2698,70 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
   context.restore();
 }
 
+/** How many of the arrows along the way round are drawn, and the most room one takes on the screen. */
+const CARRIED = 24, CARRIED_PX = 30;
+/** An arrow carried round a polygon: where it was on its way, faintly, and at the corner it comes back to how far it has
+ *  turned. While `round` goes from 0 to 1 it is on its way. */
+function drawCarried(context: CanvasRenderingContext2D, object: GeometryObject, alpha: number, round: number, shown: number, width: number, height: number, view: CanvasView): void {
+  const arrows = carried.get(object.id), n = arrows ? arrows.length / 4 : 0;
+  if (!arrows || n < 2 || alpha <= .003) return;
+  const place = (k: number) => screenPoint({ x: arrows[4 * k], y: arrows[4 * k + 1] }, width, height, view);
+  let length = 0;
+  for (let k = 1, a = place(0); k < n; k++) { const b = place(k); length += Math.hypot(b.x - a.x, b.y - a.y); a = b; }
+  const size = Math.min(CARRIED_PX, length / CARRIED * 1.1), manim = isManim(), ink = inkOf(object.style, false), bright = object.style?.color ? ink : accent();
+  const draw = (x: number, y: number, dx: number, dy: number, color: string, strength: number, line: number, long = size) => {
+    if (strength <= .003) return;
+    const head = Math.min(long * .42, 4 + line * 2), tip = { x: x + dx * long, y: y - dy * long };
+    context.globalAlpha = alpha * strength;
+    context.strokeStyle = context.fillStyle = `rgb(${color})`;
+    context.lineWidth = line;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(tip.x - dx * head * .8, tip.y + dy * head * .8);
+    context.stroke();
+    context.beginPath();
+    context.moveTo(tip.x, tip.y);
+    context.lineTo(tip.x - dx * head - dy * head * .45, tip.y + dy * head - dx * head * .45);
+    context.lineTo(tip.x - dx * head + dy * head * .45, tip.y + dy * head + dx * head * .45);
+    context.fill();
+  };
+  context.save();
+  context.lineCap = 'round';
+  alpha *= Math.min(1, shown * 5);
+  // One that is sent round again lets go of how it stood before it sets out.
+  const before = shown < 1 ? 0 : Math.max(0, 1 - round / .08), gone = smoothStep(round) * (n - 1), there = Math.max(before, Math.min(1, Math.max(0, (round - .9) / .1)));
+  for (let i = 1; i < CARRIED; i++) {
+    const k = Math.round(i * (n - 1) / CARRIED), p = place(k);
+    // Those it has passed stand out; on a new one the others come as it gets to them.
+    const passed = Math.max(before, Math.min(1, Math.max(0, (gone - k) / 3 + 1))), least = .35 * shown;
+    draw(p.x, p.y, arrows[4 * k + 2], arrows[4 * k + 3], ink, .42 * (least + (1 - least) * passed), manim ? 1.8 : 1.3);
+  }
+  const home = place(0), end = 4 * (n - 1), long = Math.min(CARRIED_PX, size * 1.5);
+  // By how much it has turned, as a wedge between how it left and how it is back.
+  const from = Math.atan2(arrows[3], arrows[2]), turn = (measureValues.get(object.id)?.value ?? 0) * Math.PI / 180;
+  const open = Math.sign(turn) * Math.min(Math.PI * 2, Math.abs(turn)) * there;
+  if (Math.abs(open) > 1e-3) {
+    context.globalAlpha = alpha * (manim ? .55 : .28);
+    context.fillStyle = `rgb(${manim ? MANIM_JADE : bright})`;
+    context.beginPath();
+    context.moveTo(home.x, home.y);
+    context.arc(home.x, home.y, long * .72, -from, -(from + open), open > 0);
+    context.closePath();
+    context.fill();
+  }
+  draw(home.x, home.y, arrows[2], arrows[3], ink, .95, manim ? 2.4 : 1.8, long);
+  const k = Math.min(n - 2, Math.floor(gone)), part = gone - k, a = place(k), b = place(k + 1);
+  const dx = arrows[4 * k + 2] * (1 - part) + arrows[4 * k + 6] * part, dy = arrows[4 * k + 3] * (1 - part) + arrows[4 * k + 7] * part, whole = Math.hypot(dx, dy) || 1;
+  const main = (x: number, y: number, dx: number, dy: number, strength: number) => {
+    // In Space it goes in a soft light of its own.
+    if (!manim) draw(x, y, dx, dy, bright, .22 * strength, 7, long);
+    draw(x, y, dx, dy, bright, strength, manim ? 3 : 2.2, long);
+  };
+  main(home.x, home.y, arrows[end + 2], arrows[end + 3], round < 1 ? before : 1);
+  if (round < 1) main(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part, dx / whole, dy / whole, 1 - before);
+  context.restore();
+}
+
 const SHADOW = legible('160,200,255');
 /** Where the 3D points stand over the Oxy plane: a dim ring, with the height when it is not on the plane. */
 function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView): void {
@@ -2741,6 +2816,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         else drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
         drawLineMarks(context, object, alpha, false, width, height, view);
         drawCurveName(context, object, alpha, width, height, view);
+        drawCarried(context, object, alpha, 1, 1, width, height, view);
         if (object.style?.arrow && object.kind.type === 'segment') drawArrowhead(canvasPen(context), maps, object, width, height, view, Math.min(1, alpha));
       }
     }

@@ -240,6 +240,23 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'carried-arrow',
+    title: 'An arrow comes home turned',
+    blurb: 'It is carried round an eighth of a sphere and never turned on the way, yet it comes back at a right angle to how it left. Pick it to send it round again, and drag a corner: the turn is the area.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('spherical');
+      const corners = [[0, 0], [2, 0], [0, 2]].map(([x, y]) => engine.add_point(x, y));
+      const octant = engine.add_polygon(corners);
+      const arrow = engine.add_measure('turn', [octant]);
+      steps(engine, [
+        { action: 'draw', targets: [octant], duration_ms: 2000, caption: 'Three right angles: an eighth of the sphere' },
+        { action: 'draw', targets: [arrow], duration_ms: 5200, caption: 'The arrow keeps its angle with each side' },
+        { action: 'indicate', targets: [octant], duration_ms: 1500, caption: 'Back home it has turned by 90°, as much as the area' },
+      ]);
+    },
+  },
+  {
     id: 'string-triangle',
     title: 'A triangle round a cosmic string',
     blurb: 'All its sides are straight and nothing inside is curved, but its angles add up to 180° and what is missing round the string. Drag a corner until the string is outside.',

@@ -14,7 +14,7 @@
 //!
 //! Any other pair goes by way of the hemisphere.
 
-use crate::sconstruct::measure_number;
+use crate::carry::{turned_arrows, CARRIED_LENGTH};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE};
 use std::f64::consts::{PI, TAU};
@@ -1080,10 +1080,18 @@ impl Construction {
             let Some(object) = self.get(m.id).filter(|o| !o.hidden) else {
                 continue;
             };
-            let ObjectKind::Measure { quantity, .. } = &object.kind else {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
                 continue;
             };
             let color = object.style.as_ref().and_then(|s| s.color.clone());
+            for (strength, arrows) in turned_arrows(self, *quantity, targets, CARRIED_LENGTH) {
+                let runs = arrows.iter().flat_map(|run| lift.runs(run)).collect();
+                let mut arrows = Item::polyline(None, runs);
+                arrows.id = Some(m.id.0);
+                arrows.color = color.clone();
+                arrows.opacity = strength * share;
+                out.push(arrows);
+            }
             if let Some(dimension) = &m.dimension {
                 let runs = std::iter::once(&dimension.line)
                     .chain(dimension.feet.iter())
@@ -1098,11 +1106,7 @@ impl Construction {
             let Some(at) = lift.point(m.anchor) else {
                 continue;
             };
-            let text = format!(
-                "{} = {}",
-                quantity.symbol(),
-                m.value.map_or("undefined".into(), measure_number)
-            );
+            let text = quantity.written(m.value);
             out.push(Item {
                 id: Some(m.id.0),
                 label: Some(text),

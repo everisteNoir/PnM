@@ -31,11 +31,11 @@
   import type { GlobeHit } from './lib/viewer3d';
   import { EXCHANGE, risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
   import { TRAITS, DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
-  import { readMeasurements, setMeasurePrime, type MeasureValue } from './lib/measure';
+  import { readCarried, readMeasurements, setMeasurePrime, type MeasureValue } from './lib/measure';
   import type { BendReport, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView, SpaceGround } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCarried, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, ROUND_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -169,6 +169,7 @@
     { id: 'measure_length', label: 'Length of a segment, arc or circle', shortcut: '' },
     { id: 'measure_perimeter', label: 'Perimeter of a polygon', shortcut: '' },
     { id: 'measure_area', label: 'Area of a polygon, circle or sector', shortcut: '' },
+    { id: 'measure_turn', label: 'Carry an arrow round a polygon', shortcut: '' },
     { id: 'measure_radius', label: 'Radius of a circle', shortcut: '' },
     { id: 'measure_slope', label: 'Slope of a line', shortcut: '' },
     { id: 'measure_volume', label: 'Volume of a sphere or solid', shortcut: '' },
@@ -248,7 +249,7 @@
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope', 'conic_tangents', 'steiner_ellipse', 'tropical_conic', 'tropical_cubic'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle', 'padic_triangle'] },
-    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'measure_quadrance', 'measure_ratio', 'measure_compare'] },
+    { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text', 'measure_turn', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'measure_quadrance', 'measure_ratio', 'measure_compare'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'inversion', 'boost', 'invert', 'mobius_map', 'flow', 'centre_on', 'affine_map', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'functions', label: 'Function', tools: ['function', 'graph_area', 'region_corners'] },
@@ -422,6 +423,16 @@
   let reveals = new Map<number, number>();
   /** A spark of light runs once along an object when it is picked; the same object is not sparked again for a few seconds. */
   let sweeps = new Map<number, number>();
+  /** Arrows on their way round a polygon, by their measurement, with when they set out. */
+  let rounds = new Map<number, number>();
+  const isCarried = ({ kind }: GeometryObject): boolean => kind.type === 'measure' && kind.data.quantity === 'turn';
+  const NO_ARROWS: ReadonlyMap<number, Float64Array> = new Map();
+  /** Sends the arrow of that measurement round its polygon, unless it is on its way. */
+  function carryRound(id: number | null): void {
+    if (id === null || rounds.has(id) || !snapshot.objects.some((o) => o.id === id && isCarried(o))) return;
+    rounds.set(id, performance.now());
+    kick();
+  }
   const sweepLast = new Map<number, number>();
   let fades = new Map<number, Fade>();
   let ghosts: Ghost[] = [];
@@ -1093,6 +1104,7 @@
     measure_length: { picks: ['curve'], prompts: ['Choose a segment, an arc or a circle'], noun: 'measurement', build: (e, i) => e.add_measure('length', i) },
     measure_perimeter: { picks: ['curve'], prompts: ['Choose a polygon'], noun: 'measurement', build: (e, i) => e.add_measure('perimeter', i) },
     measure_area: { picks: ['curve'], prompts: ['Choose a polygon, a circle or a sector'], noun: 'measurement', build: (e, i) => e.add_measure('area', i) },
+    measure_turn: { picks: ['curve'], prompts: ['Choose a polygon to carry an arrow round'], noun: 'carried arrow', build: (e, i) => e.add_measure('turn', i) },
     measure_radius: { picks: ['curve'], prompts: ['Choose a circle'], noun: 'measurement', build: (e, i) => e.add_measure('radius', i) },
     measure_slope: { picks: ['curve'], prompts: ['Choose a line, a segment or a ray'], noun: 'measurement', build: (e, i) => e.add_measure('slope', i) },
     constrain_on_conic: { picks: ['point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the free point to keep on the conic', 'first of the five points', 'second', 'third', 'fourth', 'fifth'], noun: 'constraint', constraint: 'on_conic5', build: () => -1 },
@@ -3663,6 +3675,7 @@
       if (inversive) for (const [id, [, imaginary]] of readRim(engine.cross_ratios())) { const value = measured.get(id); if (value) value.imaginary = imaginary; }
       mcCache = { snapshot, positions, zoom: view.zoom, measured };
       setMeasurements(measured);
+      setCarried(snapshot.objects.some(isCarried) ? readCarried(engine.carried_arrows()) : NO_ARROWS);
     }
     followLattice();
     setCurveNames(besideCurves(namesToPlace(snapshot), 'curve_places'), WORLD_SCALE * view.zoom);
@@ -3676,7 +3689,7 @@
     setRegionSampler((ids, x0, y0, x1, y1, cols, rows) => engine?.region(new Uint32Array(ids), x0, y0, x1, y1, cols, rows) ?? null,
       (ids, x0, y0, x1, y1, cols, rows, gap) => engine?.region_texture(new Uint32Array(ids), x0, y0, x1, y1, cols, rows, gap) ?? null);
     const shown = folded ? folded.points : traits.finite ? lattice.places : morphedPositions(performance.now());
-    drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}`, ground: groundP > 0 && ground ? { share: eased(groundP), ...ground } : null }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, fades, ghosts: folded && paperShare ? [] : ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
+    drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}`, ground: groundP > 0 && ground ? { share: eased(groundP), ...ground } : null }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, rounds, fades, ghosts: folded && paperShare ? [] : ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       if (family === 'double_torus') drawSides(context, sidesNow(), screenAt);
       drawShape(context);
@@ -3774,8 +3787,9 @@
     for (const [id, start] of reveals) if (now - start > REVEAL_MS) reveals.delete(id);
     if (reveals.size) busy = true;
     for (const [id, start] of sweeps) if (now - start > SWEEP_MS) sweeps.delete(id);
+    for (const [id, start] of rounds) if (now - start > ROUND_MS) rounds.delete(id);
     if (litFades.size) busy = true;
-    if (sweeps.size) busy = true;
+    if (sweeps.size || rounds.size) busy = true;
     for (const [id, start] of morphs) if (now - start > MORPH_MS) morphs.delete(id);
     if (morphs.size) busy = true;
     for (const [id, fade] of fades) if (now - fade.t0 > FADE_MS) fades.delete(id);
@@ -4006,12 +4020,14 @@
     kick();
   }
   $: startSweep(selectedId);
+  $: carryRound(selectedId);
 
   function startReveal(id: number | null): void {
     // The copies of a cell come in with the way they are folded.
     if (snapshot.objects.find((o) => o.id === id)?.kind.type === 'repeat') return;
     if (id === null) return;
     reveals.set(id, performance.now());
+    carryRound(id);
     kick();
   }
 
@@ -5308,6 +5324,7 @@
     pulses = [];
     reveals = new Map();
     sweeps = new Map();
+    rounds = new Map();
     fades = new Map();
     morphs = new Map();
     // Written at once, so that closing the page right now does not bring the old drawing back.

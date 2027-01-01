@@ -129,7 +129,7 @@ export interface BuiltObject { id: number; label?: string; hidden?: boolean; sty
 export type BuiltKind = 'affine_image' | 'tropical_curve' | 'padic_triangle';
 /** Which of these are points. */
 const BUILT_POINTS: ReadonlySet<BuiltKind> = new Set(['affine_image']);
-export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'corner' | 'dot' | 'quadrance' | 'ratio'; targets: number[] } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'corner' | 'dot' | 'quadrance' | 'ratio' | 'turn'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
@@ -276,7 +276,7 @@ export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
   | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'conic_tangents' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
   | 'text' | 'perspectivity' | 'involution' | 'tangent_line' | 'horocycle' | 'hypercycle' | 'measure_parallel_angle'
-  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio' | 'measure_quadrance' | 'measure_ratio' | 'measure_compare' | 'affine_map' | 'steiner_ellipse' | 'tropical_conic' | 'tropical_cubic' | 'padic_triangle'
+  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio' | 'measure_quadrance' | 'measure_ratio' | 'measure_compare' | 'measure_turn' | 'affine_map' | 'steiner_ellipse' | 'tropical_conic' | 'tropical_cubic' | 'padic_triangle'
   | 'inversion' | 'circumcentre' | 'incentre' | 'orthocentre' | 'centroid'
   | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
@@ -367,6 +367,8 @@ export interface PnmEngine {
   add_line_angle(first: number, second: number): number;
   add_measure(quantity: string, targets: number[] | Uint32Array): number;
   /** Flat list, see `readMeasurements` in measure.ts; the value is NaN while undefined. */
+  /** Per arrow carried round a polygon: `id, n, [x, y, dx, dy] * n`. */
+  carried_arrows(): Float64Array;
   measurements(pixelsPerUnit: number): Float64Array;
   /** What is written before the number of a measurement. */
   measure_name(id: number): string;

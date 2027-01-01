@@ -2480,6 +2480,20 @@ impl PnmEngine {
         self.construction.measure_name(oid(id))
     }
 
+    /// Every arrow carried round a polygon, per measurement: `id, n, [x, y, dx, dy] * n`, where it is on its way and where
+    /// it points.
+    pub fn carried_arrows(&self) -> Vec<f64> {
+        self.construction
+            .carried_arrows(self.view())
+            .into_iter()
+            .flat_map(|(id, arrows)| {
+                [f64::from(id.0), (arrows.len() / 4) as f64]
+                    .into_iter()
+                    .chain(arrows)
+            })
+            .collect()
+    }
+
     /// Every measurement as a flat list, per measurement: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1`.
     /// The value is NaN when currently undefined and `(x, y)` is where its label belongs. `n` is the
     /// number of points of its dimension line (0 when it has none), followed by the two gauge lines

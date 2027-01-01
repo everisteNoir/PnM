@@ -3,6 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use crate::carry::{between, CARRIED};
 use crate::export::{pdf_writable, Scene, ScenePath, SceneText};
 use crate::geometry::GeometryFamily;
 use crate::marks::angle_mark;
@@ -154,6 +155,45 @@ fn arrowhead(tip: Vec2, from: Vec2, size: f64, style: Style) -> Option<ScenePath
     })
 }
 
+/// The most room an arrow on its way round a polygon takes, as on the canvas.
+const CARRIED_PX: f64 = 30.0;
+
+/// An arrow carried round a polygon: where it was on its way, faintly, and how it left and came back.
+fn carried(arrows: &[f64], style: &Option<Style>, unit: f64) -> Vec<ScenePath> {
+    let places: Vec<(Vec2, Vec2)> = arrows
+        .chunks(4)
+        .map(|a| (Vec2::new(a[0], a[1]), Vec2::new(a[2], a[3])))
+        .collect();
+    let Some(last) = places.len().checked_sub(1).filter(|last| *last > 0) else {
+        return Vec::new();
+    };
+    let length: f64 = places.windows(2).map(|w| w[0].0.distance(w[1].0)).sum();
+    let most = CARRIED_PX * unit;
+    let size = most.min(length / CARRIED as f64 * 1.1);
+    let draw = |which: &[usize], size: f64, style: Style| {
+        let (mut shafts, mut heads) = (Vec::new(), Vec::new());
+        for k in which {
+            let (at, way) = places[*k];
+            let (tip, head) = (at + way * size, (size * 0.42).min(ARROW_PX * 0.7 * unit));
+            shafts.push(vec![at, tip - way * (head * 0.8)]);
+            heads.extend(head_of(tip, at, head).map(|h| h.to_vec()));
+        }
+        [(shafts, false), (heads, true)].map(|(runs, filled)| ScenePath {
+            runs,
+            filled,
+            style: style.clone(),
+        })
+    };
+    let ends = Style {
+        width: Some(2.0),
+        ..thin(style, 1.0)
+    };
+    draw(&between(last), size, thin(style, 0.42))
+        .into_iter()
+        .chain(draw(&[0, last], most.min(size * 1.5), ends))
+        .collect()
+}
+
 /// Texts, line by line, standing above and to the right of where they are.
 pub(crate) fn add_texts(construction: &Construction, scene: &mut Scene) {
     let unit = scene.width() / WIDTH_PX;
@@ -292,6 +332,12 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         }
     }
 
+    for (id, arrows) in construction.carried_arrows(construction.view_map()) {
+        if let Some(object) = shown(id) {
+            scene.paths.extend(carried(&arrows, &object.style, unit));
+        }
+    }
+
     for measured in construction.view_measurements(construction.view_map(), pixels_per_unit) {
         let Some(object) = shown(measured.id) else {
             continue;
@@ -334,7 +380,10 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
                         "{} = {}{}",
                         construction.measure_name(measured.id),
                         number(value),
-                        if matches!(quantity, Some(Quantity::ParallelAngle | Quantity::Corner)) {
+                        if matches!(
+                            quantity,
+                            Some(Quantity::ParallelAngle | Quantity::Corner | Quantity::Turn)
+                        ) {
                             "°"
                         } else {
                             ""
@@ -563,6 +612,29 @@ mod tests {
         assert!(tikz.contains("$^\\circ$") && tikz.contains("A = 6"));
         let pdf = String::from_utf8(to_pdf(&c, &options).unwrap()).unwrap();
         assert!(pdf.contains("(A = 6) Tj") && pdf.contains(" Tm "));
+    }
+
+    #[test]
+    fn an_arrow_carried_round_reaches_every_format() {
+        let mut c = Construction::new_spherical();
+        let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]
+            .map(|(x, y)| c.add_point(Vec2::new(x, y)).unwrap());
+        let octant = c.add_polygon(&corners).unwrap();
+        let without = build_scene(&c).unwrap().paths.len();
+        let turn = c.add_measure(Quantity::Turn, vec![octant]).unwrap();
+        let scene = build_scene(&c).unwrap();
+        // The arrows on the way and the two at the corner, each as shafts and heads.
+        let arrows = &scene.paths[scene.paths.len() - 4..];
+        assert_eq!(scene.paths.len(), without + 4);
+        assert_eq!(arrows[0].runs.len(), CARRIED - 1);
+        assert_eq!((arrows[2].runs.len(), arrows[3].runs.len()), (2, 2));
+        assert_eq!(scene.texts[0].text, "turn = 90°");
+        let options = ExportOptions::default();
+        assert!(to_svg(&c, &options).unwrap().contains(">turn = 90°</text>"));
+        assert!(to_tikz(&c, &options).unwrap().contains("turn = 90"));
+        assert!(to_pdf(&c, &options).is_ok());
+        c.set_hidden(turn, true).unwrap();
+        assert_eq!(build_scene(&c).unwrap().paths.len(), without);
     }
 
     #[test]

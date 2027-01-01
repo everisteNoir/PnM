@@ -99,6 +99,13 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
+/** The part of a facet on the near half of a ball about the origin, so that a filled figure ends where the ball does. */
+const nearPart = (pts: Screen[]): Screen[] => (pts.every((p) => p.depth <= 0) ? pts : pts.flatMap((p, i) => {
+  const q = pts[(i + 1) % pts.length], own = p.depth <= 0 ? [p] : [];
+  if (p.depth <= 0 === q.depth <= 0) return own;
+  const t = p.depth / (p.depth - q.depth);
+  return [...own, { ...p, x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, depth: 0 }];
+}));
 interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** A point of a curve of a finite plane. */ hollow?: boolean; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; /** Its colour in pictures on white. */ pale?: string; shows?: number; /** That part is a fan of triangles about its first corner. */ fan?: boolean; }
 
 const DASHES = [6, 5];
@@ -1524,7 +1531,7 @@ export class Viewer3D {
     const out: Drawable[] = [];
     for (const d of list) {
       if (d.ball || d.kind === 'point') { out.push(d); continue; }
-      if (d.kind === 'polygon') { if (d.depth <= 0) out.push(d); continue; }
+      if (d.kind === 'polygon') { const pts = nearPart(d.pts); if (pts.length > 2) out.push(pts === d.pts ? d : { ...d, pts }); continue; }
       const grid = !!d.thin; // the globe's own grid is hidden behind it, not dashed
       let run: Screen[] = [];
       let far = d.pts[0].depth > 0;

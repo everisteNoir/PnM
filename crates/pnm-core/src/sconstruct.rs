@@ -15,6 +15,7 @@
 //!
 //! All the work is done on unit vectors; only the stored positions and the drawn images use the plane.
 
+use crate::carry::{turned_arrows, CARRIED_LENGTH};
 use crate::euclid::CentreKind;
 use crate::geometry::GeometryFamily;
 use crate::marks::angle_mark;
@@ -1488,6 +1489,7 @@ impl Construction {
                 | Quantity::CrossRatio
                 | Quantity::ParallelAngle
                 | Quantity::Corner
+                | Quantity::Turn
                 | Quantity::Dot
                 | Quantity::Quadrance
                 | Quantity::Ratio => (None, None),
@@ -1842,11 +1844,11 @@ impl Construction {
     fn spherical_measure_items(&self, index: &Index, out: &mut Vec<crate::space::Item>) {
         use crate::space::{Item, ItemKind};
         let up = |p: Vec2| from_plane(p).map(|s| s.vector());
-        for m in self.spherical_measurements(100.0) {
+        for m in self.with_turns(self.spherical_measurements(100.0), 200.0) {
             let Some(object) = index.get(&m.id).filter(|o| !o.hidden) else {
                 continue;
             };
-            let ObjectKind::Measure { quantity, .. } = &object.kind else {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
                 continue;
             };
             let color = object.style.as_ref().and_then(|s| s.color.clone());
@@ -1862,12 +1864,19 @@ impl Construction {
                 line.opacity = 0.7;
                 out.push(line);
             }
+            for (strength, arrows) in turned_arrows(self, *quantity, targets, CARRIED_LENGTH) {
+                let runs = arrows
+                    .iter()
+                    .map(|run| run.iter().filter_map(|p| up(*p)).collect())
+                    .collect();
+                let mut arrows = Item::polyline(None, runs);
+                arrows.id = Some(m.id.0);
+                arrows.color = color.clone();
+                arrows.opacity = strength;
+                out.push(arrows);
+            }
             let Some(at) = up(m.anchor) else { continue };
-            let text = format!(
-                "{} = {}",
-                quantity.symbol(),
-                m.value.map_or("undefined".into(), measure_number)
-            );
+            let text = quantity.written(m.value);
             out.push(Item {
                 id: Some(m.id.0),
                 label: Some(text),
