@@ -38,7 +38,7 @@ const MAX_OFFSET: f64 = 1.5;
 // Complex numbers, as points of the plane
 // ---------------------------------------------------------------------------------------------
 
-fn times(a: Vec2, b: Vec2) -> Vec2 {
+pub(crate) fn times(a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
 }
 
@@ -47,7 +47,7 @@ fn over(a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new((a.x * b.x + a.y * b.y) / d, (a.y * b.x - a.x * b.y) / d)
 }
 
-fn conj(a: Vec2) -> Vec2 {
+pub(crate) fn conj(a: Vec2) -> Vec2 {
     Vec2::new(a.x, -a.y)
 }
 
@@ -76,15 +76,15 @@ fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Kappa(f64);
+pub(crate) struct Kappa(pub(crate) f64);
 
 impl Kappa {
-    fn root(self) -> f64 {
+    pub(crate) fn root(self) -> f64 {
         self.0.abs().sqrt()
     }
 
     /// The sine of this curvature: `sin(sx)/s`, `x`, or `sinh(sx)/s`.
-    fn sn(self, x: f64) -> f64 {
+    pub(crate) fn sn(self, x: f64) -> f64 {
         let s = self.root();
         if self.0 > 0.0 {
             (s * x).sin() / s
@@ -96,7 +96,7 @@ impl Kappa {
     }
 
     /// The tangent of this curvature.
-    fn tn(self, x: f64) -> f64 {
+    pub(crate) fn tn(self, x: f64) -> f64 {
         let s = self.root();
         if self.0 > 0.0 {
             (s * x).tan() / s
@@ -107,7 +107,7 @@ impl Kappa {
         }
     }
 
-    fn atn(self, t: f64) -> f64 {
+    pub(crate) fn atn(self, t: f64) -> f64 {
         let s = self.root();
         if self.0 > 0.0 {
             (s * t).atan() / s
@@ -137,7 +137,7 @@ impl Kappa {
     }
 
     /// The isometry that takes `v` to the origin without turning.
-    fn to(self, v: Vec2, z: Vec2) -> Vec2 {
+    pub(crate) fn to(self, v: Vec2, z: Vec2) -> Vec2 {
         over(
             z - v,
             Vec2::new(1.0, 0.0) + times(conj(v), z) * (self.0 / 4.0),
@@ -145,7 +145,7 @@ impl Kappa {
     }
 
     /// Its inverse: takes the origin to `v`.
-    fn from(self, v: Vec2, w: Vec2) -> Vec2 {
+    pub(crate) fn from(self, v: Vec2, w: Vec2) -> Vec2 {
         self.to(v * -1.0, w)
     }
 
@@ -161,13 +161,13 @@ impl Kappa {
     }
 
     /// The point `t` from `a` going the way `u` (a unit vector at `a`).
-    fn along(self, a: Vec2, u: Vec2, t: f64) -> Vec2 {
+    pub(crate) fn along(self, a: Vec2, u: Vec2, t: f64) -> Vec2 {
         self.from(a, u * (2.0 * self.tn(t / 2.0)))
     }
 
     /// The direction at `a` of the shortest way to `b`, and its length; `None` when they are one point or
     /// opposite ones.
-    fn way(self, a: Vec2, b: Vec2) -> Option<(Vec2, f64)> {
+    pub(crate) fn way(self, a: Vec2, b: Vec2) -> Option<(Vec2, f64)> {
         let length = self.distance(a, b);
         let w = self.to(a, b);
         let size = w.length();
@@ -192,7 +192,7 @@ impl Kappa {
         self.from(p, self.to(p, z) * -1.0)
     }
 
-    fn lift(self, p: Vec2) -> [f64; 3] {
+    pub(crate) fn lift(self, p: Vec2) -> [f64; 3] {
         let q = self.0 * inner(p, p) / 4.0;
         [p.x / (1.0 + q), p.y / (1.0 + q), (1.0 - q) / (1.0 + q)]
     }
@@ -203,7 +203,7 @@ impl Kappa {
     }
 
     /// The signed area of the triangle `a b c`, anticlockwise positive.
-    fn triangle(self, a: Vec2, b: Vec2, c: Vec2) -> f64 {
+    pub(crate) fn triangle(self, a: Vec2, b: Vec2, c: Vec2) -> f64 {
         let (a, b, c) = (self.lift(a), self.lift(b), self.lift(c));
         let cross = cross3(b, c);
         let det = a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2];
@@ -222,8 +222,8 @@ impl Kappa {
 
 /// `a|z|² + b·z + c = 0`, scaled so that `|b|² - 4ac = 1`: the gradient on the curve is then a unit vector.
 #[derive(Debug, Clone, Copy)]
-struct Circline {
-    a: f64,
+pub(crate) struct Circline {
+    pub(crate) a: f64,
     b: Vec2,
     c: f64,
 }
@@ -246,7 +246,7 @@ impl Circline {
     }
 
     /// The common points of two circlines, at most two, in an order that turns with the figure.
-    fn common(self, other: Self) -> Vec<Vec2> {
+    pub(crate) fn common(self, other: Self) -> Vec<Vec2> {
         if self.a == 0.0 && other.a == 0.0 {
             let det = self.b.x * other.b.y - self.b.y * other.b.x;
             if det.abs() <= EDGE {
@@ -296,8 +296,8 @@ impl Circline {
 
 /// A line, ray or segment: the points `lo..=hi` along the way `u` from `start`.
 #[derive(Debug, Clone, Copy)]
-struct Line {
-    form: Circline,
+pub(crate) struct Line {
+    pub(crate) form: Circline,
     start: Vec2,
     u: Vec2,
     /// The length the parameter of a point on it is measured in.
@@ -308,7 +308,7 @@ struct Line {
 
 impl Line {
     /// The whole line through `start` going the way `u`.
-    fn new(plane: Kappa, start: Vec2, u: Vec2, span: f64) -> Option<Self> {
+    pub(crate) fn new(plane: Kappa, start: Vec2, u: Vec2, span: f64) -> Option<Self> {
         // A step of one is less than half way round at every curvature.
         let next = plane.along(start, u, 1.0);
         let q = |p: Vec2| 1.0 - plane.0 * inner(p, p) / 4.0;
@@ -336,7 +336,7 @@ impl Line {
     }
 
     /// How far along the line the point of it nearest to `p` is.
-    fn parameter(&self, plane: Kappa, p: Vec2) -> f64 {
+    pub(crate) fn parameter(&self, plane: Kappa, p: Vec2) -> f64 {
         // Seen from the start with the line as the real axis, the foot of the perpendicular from `w`.
         let w = times(plane.to(self.start, p), conj(self.u));
         let under = 1.0 - plane.0 * inner(w, w) / 4.0;
@@ -378,14 +378,14 @@ impl Line {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Ring {
+pub(crate) struct Ring {
     center: Vec2,
     radius: f64,
-    form: Circline,
+    pub(crate) form: Circline,
 }
 
 impl Ring {
-    fn new(plane: Kappa, center: Vec2, radius: f64) -> Option<Self> {
+    pub(crate) fn new(plane: Kappa, center: Vec2, radius: f64) -> Option<Self> {
         if !(radius.is_finite()
             && radius > PARAMETER_TOLERANCE
             && radius < plane.half_turn() - EDGE

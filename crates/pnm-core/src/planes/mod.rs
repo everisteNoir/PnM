@@ -5,7 +5,9 @@
 //! module, its name in [`crate::geometry::GeometryFamily`] and its lines in this file. What only one of them can build is an
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
+pub mod double_torus;
 pub mod moulton;
+mod shared;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -20,6 +22,7 @@ use std::collections::HashMap;
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
     Moulton(moulton::Moulton),
+    DoubleTorus(double_torus::DoubleTorus),
 }
 
 impl PlaneConfig {
@@ -27,6 +30,7 @@ impl PlaneConfig {
     pub fn usual(family: GeometryFamily) -> Option<Self> {
         Some(match family {
             GeometryFamily::Moulton => Self::Moulton(Default::default()),
+            GeometryFamily::DoubleTorus => Self::DoubleTorus(Default::default()),
             _ => return None,
         })
     }
@@ -42,12 +46,14 @@ impl PlaneConfig {
     pub fn family(&self) -> GeometryFamily {
         match self {
             Self::Moulton(_) => GeometryFamily::Moulton,
+            Self::DoubleTorus(_) => GeometryFamily::DoubleTorus,
         }
     }
 
     pub(crate) fn plane(&self) -> &dyn Plane {
         match self {
             Self::Moulton(plane) => plane,
+            Self::DoubleTorus(plane) => plane,
         }
     }
 }
@@ -96,6 +102,11 @@ pub(crate) trait Plane {
     /// Where a point asked for at `at` goes, or `None` where there is no place for it.
     fn admit(&self, at: Vec2) -> Option<Vec2> {
         Some(at)
+    }
+
+    /// Whether a point of the flat plane has a place here when its figure is brought here.
+    fn takes(&self, at: Vec2) -> bool {
+        self.admit(at).is_some()
     }
 
     /// The points that are defined.
