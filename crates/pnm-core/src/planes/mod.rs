@@ -6,6 +6,8 @@
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
 pub mod moulton;
+pub(crate) mod raised;
+pub mod tropical;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -20,6 +22,7 @@ use std::collections::HashMap;
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
     Moulton(moulton::Moulton),
+    Tropical(tropical::Tropical),
 }
 
 impl PlaneConfig {
@@ -27,6 +30,7 @@ impl PlaneConfig {
     pub fn usual(family: GeometryFamily) -> Option<Self> {
         Some(match family {
             GeometryFamily::Moulton => Self::Moulton(Default::default()),
+            GeometryFamily::Tropical => Self::Tropical(Default::default()),
             _ => return None,
         })
     }
@@ -42,12 +46,14 @@ impl PlaneConfig {
     pub fn family(&self) -> GeometryFamily {
         match self {
             Self::Moulton(_) => GeometryFamily::Moulton,
+            Self::Tropical(_) => GeometryFamily::Tropical,
         }
     }
 
     pub(crate) fn plane(&self) -> &dyn Plane {
         match self {
             Self::Moulton(plane) => plane,
+            Self::Tropical(plane) => plane,
         }
     }
 }
@@ -55,7 +61,10 @@ impl PlaneConfig {
 /// What is built in one of these geometries alone. `of` of the object is what it is made of, in the order said here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Built {}
+pub enum Built {
+    /// A tropical curve by the numbers of its terms 1, x, y, x², xy, y², and for degree 3 also x³, x²y, xy², y³.
+    TropicalCurve,
+}
 
 /// What an object can be used as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +77,9 @@ pub enum Role {
 
 impl Built {
     pub fn role(self) -> Role {
-        match self {}
+        match self {
+            Self::TropicalCurve => Role::Curve,
+        }
     }
 }
 
@@ -106,6 +117,11 @@ pub(crate) trait Plane {
 
     /// The same for any object.
     fn object_defined(&self, c: &Construction, id: ObjectId) -> bool;
+
+    /// The most often that two curves meet.
+    fn most_meetings(&self) -> usize {
+        4
+    }
 
     /// Where two curves meet, in the order that the number of an intersection counts.
     fn meetings(&self, c: &Construction, first: ObjectId, second: ObjectId) -> Vec<Vec2>;
@@ -154,6 +170,19 @@ pub(crate) trait Plane {
 
     /// The figure of `c` when these settings take the place of its own. The places of its points stay unless this says otherwise.
     fn changed(&self, _c: &mut Construction) {}
+
+    /// The numbers of a built object after it has been taken hold of within `reach` of `from` and pulled to `to`; `None` for
+    /// one that is not moved so.
+    fn pulled(
+        &self,
+        _c: &Construction,
+        _id: ObjectId,
+        _from: Vec2,
+        _to: Vec2,
+        _reach: f64,
+    ) -> Option<Vec<f64>> {
+        None
+    }
 
     /// What the app wants to know of this geometry alone.
     fn ask(&self, _c: &Construction, _what: &str, _with: &[f64]) -> Vec<f64> {
@@ -234,6 +263,53 @@ impl Construction {
             return Err(error);
         }
         Ok(id)
+    }
+
+    fn numbers_of(&mut self, id: ObjectId) -> Option<&mut Vec<f64>> {
+        match &mut self.objects.iter_mut().find(|o| o.id == id)?.kind {
+            ObjectKind::Built { numbers, .. } => Some(numbers),
+            _ => None,
+        }
+    }
+
+    /// Gives an object that only this geometry can build other numbers, as many as it has.
+    pub fn set_numbers(&mut self, id: ObjectId, to: Vec<f64>) -> Result<(), GeometryError> {
+        let fits = |now: &Vec<f64>| now.len() == to.len() && to.iter().all(|n| n.is_finite());
+        if !self.numbers_of(id).is_some_and(|now| fits(now)) {
+            return Err(GeometryError::InvalidProject(
+                "this object does not have such numbers".into(),
+            ));
+        }
+        let was = self.numbers_of(id).map(|now| std::mem::replace(now, to));
+        let fits = self.validate_plane();
+        if let (true, Some(now), Some(was)) = (fits.is_err(), self.numbers_of(id), was) {
+            *now = was;
+        }
+        fits
+    }
+
+    /// Pulls such an object by the place `from` on it, or within `reach` of it, to `to`. What it `began` with are the numbers
+    /// it had when it was taken hold of.
+    pub(crate) fn pull_built(
+        &mut self,
+        id: ObjectId,
+        began: Option<Vec<f64>>,
+        [from, to]: [Vec2; 2],
+        reach: f64,
+    ) -> Result<(), GeometryError> {
+        let mut start = self.clone();
+        if let (Some(now), Some(began)) = (start.numbers_of(id), began) {
+            *now = began;
+        }
+        let pulled = start
+            .own_plane()
+            .and_then(|plane| plane.pulled(&start, id, from, to, reach));
+        match pulled {
+            Some(numbers) if to.is_valid() => self.set_numbers(id, numbers),
+            _ => Err(GeometryError::Refused(
+                "this cannot be taken hold of here".into(),
+            )),
+        }
     }
 
     /// Whether the geometry of this document has a module here.

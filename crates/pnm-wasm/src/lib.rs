@@ -1531,6 +1531,27 @@ impl PnmEngine {
         Ok(made.into_iter().map(|id| id.0).collect())
     }
 
+    /// Gives an object that only such a geometry has other numbers, as many as it has. One drag of a slider is one undo step.
+    pub fn set_numbers(&mut self, id: u32, numbers: Vec<f64>) -> Result<(), JsValue> {
+        self.history
+            .record_slid(&mut self.construction, oid(id), |c| {
+                c.set_numbers(oid(id), numbers)
+            })
+            .map_err(js_error)
+    }
+
+    /// Pulls such an object by a place on it: `[fromX, fromY, toX, toY]` from where it was taken hold of at the beginning of
+    /// the drag, within `reach`, to where the pointer is now. One drag is one undo step.
+    pub fn pull_built(&mut self, id: u32, way: &[f64], reach: f64) -> Result<(), JsValue> {
+        let [x, y, to_x, to_y] = *way else {
+            return Err(JsValue::from_str("a pull needs two places"));
+        };
+        let (from, to) = (Vec2::new(x, y), Vec2::new(to_x, to_y));
+        self.history
+            .pull_built(&mut self.construction, oid(id), from, to, reach)
+            .map_err(js_error)
+    }
+
     /// The points of the lines, circles and conics of a finite plane: `[id, count of numbers, x0, y0, x1, y1, ..., id,
     /// ...]`. The strokes of the lines are in [`Self::hyperbolic_curves`]. Empty in other geometries.
     pub fn finite_dots(&self) -> Vec<f64> {

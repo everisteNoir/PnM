@@ -4521,6 +4521,9 @@ impl Construction {
                             hconic::MOST_MEETINGS as u8 - 1
                         }
                         None if self.is_riemannian() => gconstruct::MOST_MEETINGS as u8 - 1,
+                        None if self.own_plane().is_some() => {
+                            self.own_plane().map_or(1, |plane| plane.most_meetings()) as u8 - 1
+                        }
                         None if conic_involved || self.is_elliptic() || self.is_ck() => 3,
                         None => 1,
                     };

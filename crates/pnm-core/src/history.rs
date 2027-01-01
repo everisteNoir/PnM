@@ -581,8 +581,9 @@ impl History {
                 }
             }
         }
-        // In a finite plane a small move is none.
-        if construction.is_finite_plane() && construction.point_position(id) == Some(from) {
+        // Where points have fixed places a small move is none.
+        let steps = construction.is_finite_plane() || construction.has_own_plane();
+        if steps && construction.point_position(id) == Some(from) {
             return Ok(());
         }
         self.push(Operation::Move {
@@ -1367,6 +1368,30 @@ impl History {
         });
         *construction = after;
         Ok(made)
+    }
+
+    /// Pulls an object that only this geometry can build by a place on it; one drag (see `begin_action`) is one undo step.
+    /// `from` is where it was taken hold of when the drag began, and it is pulled from how it was then.
+    pub fn pull_built(
+        &mut self,
+        construction: &mut Construction,
+        id: ObjectId,
+        from: Vec2,
+        to: Vec2,
+        reach: f64,
+    ) -> Result<(), GeometryError> {
+        let began = match self.undo.last() {
+            Some(Operation::Replace { before, .. }) if self.gesture_open && before.id == id => {
+                match &before.kind {
+                    ObjectKind::Built { numbers, .. } => Some(numbers.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        self.record_slid(construction, id, |c| {
+            c.pull_built(id, began, [from, to], reach)
+        })
     }
 
     /// Gives black holes another mass; one drag of the slider (see `begin_action`) is one undo step.

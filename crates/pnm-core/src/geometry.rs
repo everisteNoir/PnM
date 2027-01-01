@@ -54,6 +54,8 @@ pub enum GeometryFamily {
     Origami,
     /// The plane in which falling lines bend at the y-axis (see `planes::moulton`).
     Moulton,
+    /// The plane where a sum is a maximum and a product a sum (see `planes::tropical`).
+    Tropical,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
