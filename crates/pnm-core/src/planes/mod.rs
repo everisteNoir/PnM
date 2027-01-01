@@ -6,6 +6,7 @@
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
 pub mod moulton;
+pub mod padic;
 pub(crate) mod raised;
 pub mod tropical;
 
@@ -22,6 +23,7 @@ use std::collections::HashMap;
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
     Moulton(moulton::Moulton),
+    Padic(padic::Padic),
     Tropical(tropical::Tropical),
 }
 
@@ -30,6 +32,7 @@ impl PlaneConfig {
     pub fn usual(family: GeometryFamily) -> Option<Self> {
         Some(match family {
             GeometryFamily::Moulton => Self::Moulton(Default::default()),
+            GeometryFamily::Padic => Self::Padic(Default::default()),
             GeometryFamily::Tropical => Self::Tropical(Default::default()),
             _ => return None,
         })
@@ -46,6 +49,7 @@ impl PlaneConfig {
     pub fn family(&self) -> GeometryFamily {
         match self {
             Self::Moulton(_) => GeometryFamily::Moulton,
+            Self::Padic(_) => GeometryFamily::Padic,
             Self::Tropical(_) => GeometryFamily::Tropical,
         }
     }
@@ -53,6 +57,7 @@ impl PlaneConfig {
     pub(crate) fn plane(&self) -> &dyn Plane {
         match self {
             Self::Moulton(plane) => plane,
+            Self::Padic(plane) => plane,
             Self::Tropical(plane) => plane,
         }
     }
@@ -64,6 +69,8 @@ impl PlaneConfig {
 pub enum Built {
     /// A tropical curve by the numbers of its terms 1, x, y, x², xy, y², and for degree 3 also x³, x²y, xy², y³.
     TropicalCurve,
+    /// A p-adic triangle by its three corners.
+    PadicTriangle,
 }
 
 /// What an object can be used as.
@@ -79,6 +86,7 @@ impl Built {
     pub fn role(self) -> Role {
         match self {
             Self::TropicalCurve => Role::Curve,
+            Self::PadicTriangle => Role::Picture,
         }
     }
 }

@@ -3,7 +3,7 @@
 use super::Drawn;
 use crate::sconstruct::measure_number;
 use crate::space::{Item, ItemKind, Vec3};
-use crate::{Construction, ObjectId, ObjectKind, Vec2};
+use crate::{Construction, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::HashMap;
 
 /// The colour of what belongs to the geometry and not to the figure.
@@ -13,6 +13,15 @@ pub(crate) const GROUND_COLOR: &str = "#8aa0b8";
 pub(crate) fn ground(mut item: Item, opacity: f64) -> Item {
     item.color = Some(GROUND_COLOR.into());
     item.opacity = opacity;
+    item
+}
+
+/// An item of an object, with its name and looks.
+pub(crate) fn dressed(object: &GeometryObject, mut item: Item) -> Item {
+    let style = object.style.clone().unwrap_or_default();
+    item.id = Some(object.id.0);
+    item.color = style.color;
+    item.opacity = style.opacity.unwrap_or(item.opacity);
     item
 }
 
@@ -77,13 +86,7 @@ pub(crate) fn figure(
         } else {
             None
         };
-        if let Some(mut item) = item {
-            let style = object.style.clone().unwrap_or_default();
-            item.id = Some(object.id.0);
-            item.color = style.color;
-            item.opacity = style.opacity.unwrap_or(item.opacity);
-            out.push(item);
-        }
+        out.extend(item.map(|item| dressed(object, item)));
     }
     // A point stands over the lines through its place.
     out.sort_by_key(|item| item.label.is_some());

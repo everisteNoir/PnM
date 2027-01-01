@@ -56,6 +56,8 @@ pub enum GeometryFamily {
     Moulton,
     /// The plane where a sum is a maximum and a product a sum (see `planes::tropical`).
     Tropical,
+    /// The plane whose points have p-adic coordinates (see `planes::padic`).
+    Padic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
