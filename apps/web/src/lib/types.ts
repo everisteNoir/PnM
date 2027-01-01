@@ -104,7 +104,7 @@ export interface NullLineObject { id: number; label?: string; hidden?: boolean; 
 export interface HoleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'hole'; data: { center: number; mass: number } }; }
 export interface BeamObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'beam'; data: { source: number; toward: number } }; }
 /** What only inversive geometry has. */
-export interface InversiveObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'infinity'; data?: undefined } | { type: 'orthogonal'; data: { to: number[] } } | { type: 'apollonius'; data: { to: number[]; index: number } } | { type: 'curve_inversion'; data: { curve: number; circle: number } } | { type: 'mobius_image'; data: { point: number; from: number[]; to: number[] } } | { type: 'mobius_curve'; data: { curve: number; from: number[]; to: number[] } } | { type: 'steiner_chain'; data: { circle: number; point: number; count: number; turn: number } } | { type: 'gasket'; data: { a: number; b: number; c: number; depth: number } } | { type: 'flow'; data: { from: number; to: number } }; }
+export interface InversiveObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'infinity'; data?: undefined } | { type: 'orthogonal'; data: { to: number[] } } | { type: 'apollonius'; data: { to: number[]; index: number } } | { type: 'curve_inversion'; data: { curve: number; circle: number } } | { type: 'mobius_image'; data: { point: number; from: number[]; to: number[] } } | { type: 'mobius_curve'; data: { curve: number; from: number[]; to: number[] } } | { type: 'steiner_chain'; data: { circle: number; point: number; count: number; turn: number } } | { type: 'gasket'; data: { a: number; b: number; c: number; depth: number } } | { type: 'limit_set'; data: { mirrors: number[]; maps?: number[][]; figure?: number[]; depth: number } } | { type: 'flow'; data: { from: number; to: number } }; }
 export interface TranslateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'translate'; data: { point: number; from: number; to: number } }; }
 export interface DilateObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'dilate'; data: { point: number; center: number; factor: number; /** A formula of sliders the factor follows. */ by?: string } }; }
 
@@ -196,7 +196,7 @@ export function isPointObject(object: GeometryObject): boolean {
 /** How far, in pixels each way, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
 export const NAME_REACH = 120;
 
-const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'graph_area']);
+const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'limit_set', 'graph_area']);
 
 /** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
 export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
@@ -285,7 +285,7 @@ export type Tool =
   | 'compass' | 'regular_polygon' | 'measure_volume' | 'limiting_parallel' | 'center' | 'segment_length' | 'angle_size' | 'antipode' | 'centre_on' | 'pole' | 'polar' | 'conic_polar' | 'conic_pole' | 'reflect_point' | 'regular_polygon_center' | 'median' | 'foot' | 'common_perpendicular'
   | 'boost' | 'light_cone' | 'hole' | 'string' | 'beam' | 'fold' | 'fold_2' | 'fold_3' | 'fold_4' | 'fold_5' | 'fold_6' | 'fold_7' | 'lands' | 'mark' | 'vertex_check' | 'repeat' | 'cut'
   | 'region_corners' | 'graph_area' | 'vector_sum' | 'vector_chain' | 'vector_multiple' | 'vector_projection' | 'measure_dot'
-  | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
+  | 'infinity' | 'orthogonal' | 'apollonius' | 'steiner' | 'gasket' | 'limit_set' | 'cross_ratio' | 'invert' | 'mobius_map' | 'flow'
   | 'plane' | 'perp_plane' | 'parallel_plane' | 'cube' | 'tetrahedron' | 'octahedron' | 'dodecahedron' | 'icosahedron' | 'cuboctahedron' | 'truncated_octahedron' | 'pyramid' | 'prism' | 'hull' | 'cone' | 'tilted_plane' | 'dandelin' | 'cylinder' | 'solid_cone' | 'frustum' | 'revolution';
 
 /** What an import produced and what it could not represent. */

@@ -193,6 +193,7 @@
     { id: 'apollonius', label: 'Circles touching three circles or points', shortcut: '' },
     { id: 'steiner', label: 'Chain of circles between two', shortcut: '' },
     { id: 'gasket', label: 'Circles packed between three', shortcut: '' },
+    { id: 'limit_set', label: 'Limit set of mirrors', shortcut: '' },
     { id: 'cross_ratio', label: 'Cross-ratio of four points', shortcut: '' },
     { id: 'invert', label: 'Invert a point or figure in a circle', shortcut: '' },
     { id: 'mobius_map', label: 'Möbius map from three pairs of points', shortcut: '' },
@@ -244,7 +245,7 @@
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'light_cone'] },
     { id: 'vectors', label: 'Vectors', tools: ['vector', 'vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'limiting_parallel', 'common_perpendicular', 'polar'] },
-    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope', 'conic_tangents', 'steiner_ellipse', 'tropical_conic', 'tropical_cubic'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle', 'padic_triangle'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'measure_quadrance', 'measure_ratio', 'measure_compare'] },
@@ -594,7 +595,7 @@
       else if (key === 'r') setTool('ray');
       else if (key === 'm') setTool('midpoint');
       else if (key === 'x') setTool('intersection');
-      else if (key === 'enter' && tool === 'polygon' && picked.length >= 3) finishMulti();
+      else if (key === 'enter' && enough) finishMulti();
       else if (key === '?') keysOpen = !keysOpen;
       // The space tools' keys belong to the 3D view; here "=" zooms in.
       else if (!event.shiftKey && keyed(key)) activate(keyed(key)!.id);
@@ -1054,6 +1055,7 @@
     } },
     steiner: { picks: ['curve', 'point'], prompts: ['Choose the circle round the chain', 'choose the point its inner circle is about'], noun: 'chain', done: () => 'Created a chain of circles · the sliders below set how many and where it starts', build: (e, i) => addInversive(e, { type: 'steiner_chain', data: { circle: i[0], point: i[1], count: 6, turn: 0 } }) },
     gasket: { picks: ['point', 'point', 'point'], prompts: ['Choose three points where circles are to touch one another', 'choose the second point', 'choose the third point'], noun: 'packing', done: () => 'Created a packing of circles · the slider below sets how deep it goes', build: (e, i) => addInversive(e, { type: 'gasket', data: { a: i[0], b: i[1], c: i[2], depth: 5 } }) },
+    limit_set: { picks: [], prompts: ['Choose the circles and lines that are mirrors', 'choose another mirror', 'choose another mirror, or press Enter when they are all'], noun: 'limit set', done: () => 'Created a limit set: where the images pile up · the slider below sets how many steps are drawn', build: (e, i) => addInversive(e, { type: 'limit_set', data: { mirrors: i, figure: i, depth: 3 } }) },
     cross_ratio: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose four points: the number is real when they lie on one circle', 'second', 'third', 'fourth'], noun: 'cross-ratio', build: (e, i) => e.add_measure('cross_ratio', i) },
     invert: { picks: ['any', 'curve'], prompts: ['Choose the point or figure to invert', 'choose the circle or line'], noun: 'inverse', build: (e, i) => (positions.has(i[0]) ? e.add_inversion(i[0], i[1]) : addInversive(e, { type: 'curve_inversion', data: { curve: i[0], circle: i[1] } })) },
     mobius_map: { picks: ['any', 'point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the point or figure to map', 'first of three points', 'second', 'third', 'where the first goes', 'where the second goes', 'where the third goes'], noun: 'image', build: (e, i) => {
@@ -3195,6 +3197,8 @@
   let revolved = { expression: 'sqrt(x)', from: '0', to: '4', degrees: '360' };
   let spaceCone = false;
   $: multi = mode === '3d' && !round ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
+  /** Whether a tool that takes any number of things has enough of them. */
+  $: enough = (tool === 'polygon' && picked.length >= 3) || (tool === 'limit_set' && picked.length >= 2);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
   function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; areaFrom = null; }
@@ -3203,7 +3207,7 @@
     if (!engine) return;
     const spec = MULTI_TOOLS[tool];
     if (tool === 'tangent_at') { tangentAtClick(position, pointId); return; }
-    const expected = spec.picks[picked.length] ?? 'point';
+    const expected = spec.picks[picked.length] ?? (tool === 'limit_set' ? 'curve' : 'point');
     const hitCurve = () => curveAt(position);
     let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : hitCurve();
     try {
@@ -3223,7 +3227,7 @@
       picked = [...picked, target];
       selectedId = target;
       anchorId = target;
-      if (picked.length >= pickCount(spec)) { finishMulti(); return; }
+      if (picked.length >= (tool === 'limit_set' ? 8 : pickCount(spec))) { finishMulti(); return; }
       status = `#${target} chosen · ${spec.prompts[Math.min(picked.length, spec.prompts.length - 1)]}`;
       redraw();
     } catch (error) {
@@ -4456,7 +4460,7 @@
         const onCurve = pointId === null && !traits.finite ? curveAt(position) : null;
         const host = onCurve === null ? undefined : snapshot.objects.find((o) => o.id === onCurve);
         // The sphere, the elliptic and the Cayley–Klein planes also put points on arcs and the arcs of sectors.
-        const unheld = ['polygon', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', ...(['spherical', 'elliptic', 'cayley_klein'].includes(family) ? [] : ['sector', 'arc', 'semicircle'])];
+        const unheld = ['polygon', 'parametric', 'text', 'beam', 'steiner_chain', 'gasket', 'limit_set', ...(['spherical', 'elliptic', 'cayley_klein'].includes(family) ? [] : ['sector', 'arc', 'semicircle'])];
         if (host && proj && !projDisk && conics.get(host.id)?.every(isAtInfinity)) { status = 'A point of the line at infinity is the direction of a line: use Point at infinity of a line'; return; }
         if (host && !unheld.includes(host.kind.type)) {
           selectedId = engine.add_point_on(host.id, position.world.x, position.world.y);
@@ -4977,7 +4981,7 @@
       // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
       const reach = rect.width / (WORLD_SCALE * .5);
       for (const { id, hidden, kind } of snapshot.objects) {
-        const run = !hidden && (kind.type === 'gasket' || kind.type === 'steiner_chain') ? hcCache?.runs.get(id) : undefined;
+        const run = !hidden && (kind.type === 'gasket' || kind.type === 'steiner_chain' || kind.type === 'limit_set') ? hcCache?.runs.get(id) : undefined;
         if (!run?.length || run.some((v) => Math.abs(v) > reach)) continue;
         const low = { x: Infinity, y: Infinity }, high = { x: -Infinity, y: -Infinity };
         for (let i = 0; i < run.length; i += 2) {
@@ -6115,7 +6119,7 @@
 
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
     <div class="finish-chip glass" style:bottom={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} transition:glide={{ y: 0, duration: 200 }}>
-      {#if tool === 'polygon' && picked.length >= 3}<button onclick={finishMulti}>Done</button>{/if}
+      {#if enough}<button onclick={finishMulti}>Done</button>{/if}
       <button onclick={cancelPicks}>Cancel</button>
     </div>
   {/if}

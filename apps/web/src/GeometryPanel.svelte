@@ -498,9 +498,10 @@
   ];
   $: motion = snapshot.geometry?.motion;
   $: flowKind = motion?.kind ?? 'spiral';
-  $: ringed = snapshot.objects.find((o) => o.id === selectedId && (o.kind.type === 'steiner_chain' || o.kind.type === 'gasket'));
+  $: ringed = snapshot.objects.find((o) => o.id === selectedId && (o.kind.type === 'steiner_chain' || o.kind.type === 'gasket' || o.kind.type === 'limit_set'));
   $: chain = ringed?.kind.type === 'steiner_chain' ? ringed.kind.data : null;
   $: gasket = ringed?.kind.type === 'gasket' ? ringed.kind.data : null;
+  $: limit = ringed?.kind.type === 'limit_set' ? ringed.kind.data : null;
 
   // --- The sheet of paper ---
   $: paper = snapshot.geometry?.paper ?? null;
@@ -577,7 +578,7 @@
     engine?.begin_action();
   }
   function setCount(count: number): void {
-    if (!ringed || !engine || count === (chain?.count ?? gasket?.depth)) return;
+    if (!ringed || !engine || count === (chain?.count ?? (gasket ?? limit)?.depth)) return;
     crossfade();
     engine.set_circle_count(ringed.id, count, chain?.turn ?? 0);
     refresh(true);
@@ -1073,7 +1074,7 @@
         { at: 0, text: '0', name: 'as drawn', pick: asDrawn },
         { at: 1, text: '+1', name: 'on', pick: () => flowTo(1, 420) },
       ]} />
-      {#if chain || gasket}
+      {#if chain || gasket || limit}
         <div class="time-row" transition:slide={{ duration: 320 }}>
           <div class="order-row">
             {#if chain}
@@ -1081,6 +1082,8 @@
               <label>Start {Math.round(goals.start ?? chain.turn)}°<Slider min={-180} max={180} from={0} value={goals.start ?? chain.turn} label="Where the chain starts" begin={beginCount} put={startAt} /></label>
             {:else if gasket}
               <label>{gasket.depth} deep<Slider min={0} max={9} value={gasket.depth} label="How deep the packing goes" begin={beginCount} put={setCount} /></label>
+            {:else if limit}
+              <label>{limit.depth} {limit.depth === 1 ? 'step' : 'steps'}<Slider min={0} max={24} value={limit.depth} label="How many steps of mirrors are drawn" begin={beginCount} put={setCount} /></label>
             {/if}
           </div>
         </div>

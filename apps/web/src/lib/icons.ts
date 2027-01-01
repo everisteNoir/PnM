@@ -23,6 +23,7 @@ export const ICONS: Record<string, string> = {
   orthogonal: '<circle cx="9" cy="13" r="6.500"/><path d="M8.500 3.500a10 10 0 0 0 13 9.500" /><path d="M12.300 7.400l1.900-1 1 1.900" opacity=".6"/>',
   apollonius: '<circle cx="6.500" cy="8" r="3.500" opacity=".55"/><circle cx="17.800" cy="7.500" r="3" opacity=".55"/><circle cx="12.500" cy="19" r="2.600" opacity=".55"/><circle cx="12.300" cy="11.600" r="3.700"/>',
   steiner: '<circle cx="12" cy="12" r="9.500" opacity=".55"/><circle cx="12" cy="12" r="3" opacity=".55"/><circle cx="12" cy="5.750" r="3.200"/><circle cx="17.400" cy="15.100" r="3.200"/><circle cx="6.600" cy="15.100" r="3.200"/><circle cx="17.400" cy="8.900" r="3.200"/><circle cx="12" cy="18.250" r="3.200"/><circle cx="6.600" cy="8.900" r="3.200"/>',
+  limit_set: '<circle cx="12" cy="12" r="9.500" stroke-dasharray="1 2.600"/><circle cx="12" cy="6.200" r="2.900"/><circle cx="7" cy="14.900" r="2.900"/><circle cx="17" cy="14.900" r="2.900"/><circle cx="12" cy="12" r=".9"/>',
   gasket: '<circle cx="12" cy="12" r="9.500"/><circle cx="12" cy="6.900" r="4.400"/><circle cx="7.600" cy="14.500" r="4.400"/><circle cx="16.400" cy="14.500" r="4.400"/><circle cx="12" cy="12" r=".7"/>',
   cross_ratio: `<circle cx="12" cy="12" r="8.500" opacity=".5"/>${dot(6, 6, 2)}${dot(18, 6, 2)}${dot(18, 18, 2)}${dot(6, 18, 2)}`,
   invert: '<circle cx="10" cy="13" r="7"/><path d="M6.500 12a4 4 0 0 1 7 0" opacity=".6"/><path d="M14 3.500a11 11 0 0 1 7 9"/><path d="M14 9l4-3.500" stroke-dasharray="2 2" opacity=".55"/>',

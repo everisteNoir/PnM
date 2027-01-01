@@ -563,7 +563,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   limiting_parallel: ['hyperbolic', 'cayley_klein'], common_perpendicular: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'],
   light_cone: ['minkowski'], boost: ['minkowski'],
   hole: ['riemannian'], string: ['riemannian'], beam: ['riemannian'],
-  infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],
+  infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], limit_set: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
   measure_quadrance: ['finite'],
