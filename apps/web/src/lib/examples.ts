@@ -463,6 +463,59 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'through_the_wall',
+    title: 'Two holes, one octagon',
+    blurb: 'Opposite sides of the octagon are one: the short way from A to B goes out on the right and comes in on the left. Slide Flat to 1, and all the curvature gathers in the corner.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('double_torus');
+      const [a, b, c, d] = [[3.4, 0.4], [-3.3, 0.6], [-1, -1.5], [0.5, -1.5]].map(([x, y]) => engine.add_point(x, y));
+      [a, b].forEach((point, i) => engine.set_label(point, 'AB'[i]));
+      const way = engine.add_segment(a, b);
+      const circle = engine.add_circle(c, d);
+      engine.set_style([way], JSON.stringify({ color: '#f2b25e' }));
+      engine.add_measure('distance', [a, b]);
+      steps(engine, [
+        { action: 'draw', targets: [way], duration_ms: 2400, caption: 'Out over one side, in over the opposite one' },
+        { action: 'draw', targets: [circle], duration_ms: 2000, caption: 'Near a point it looks like any plane' },
+      ]);
+    },
+  },
+  {
+    id: 'tropical_lines',
+    title: 'A line is a Y',
+    blurb: 'Where a sum is the larger number, a line is three rays from one point. Two points still have one line, two lines meet exactly once, and five points have one conic. Drag any point.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('tropical');
+      const five = [[-3, 1], [2, 2.5], [0, -2], [3, -1], [-1, 3]].map(([x, y]) => engine.add_point(x, y));
+      const conic = engine.add_conic_five(five);
+      const line = engine.add_line(five[0], five[1]);
+      const other = engine.add_line(five[2], five[3]);
+      engine.add_intersection(line, other, 0);
+      engine.set_style([conic], JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style([line, other], JSON.stringify({ color: '#f2b25e' }));
+      steps(engine, [
+        { action: 'draw', targets: [line, other], duration_ms: 2400, caption: 'Two lines and the one point where they meet' },
+        { action: 'draw', targets: [conic], duration_ms: 2800, caption: 'The conic through five points' },
+      ]);
+    },
+  },
+  {
+    id: 'padic_triangle',
+    title: 'Every triangle has two equal sides',
+    blurb: 'Two numbers are close here when their last digits agree, so a distance is the size of the smallest square that has both points. The two longest sides of a triangle always come out equal. Drag a corner, or choose another prime.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('padic');
+      // A point is given by its place in the picture: the last digit chooses the square, the one before it the square in that.
+      const corners = [[0, 0], [0.9, 0], [3.4, 1]].map(([x, y]) => { const [px, py] = engine.ask_plane('place', new Float64Array([x, y, 52])); return engine.add_point(px, py); });
+      corners.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      engine.add_built(JSON.stringify([{ type: 'built', data: { what: 'padic_triangle', of: corners, numbers: [] } }]));
+      [[0, 1], [1, 2], [2, 0]].forEach(([from, to]) => engine.add_measure('distance', [corners[from], corners[to]]));
+    },
+  },
+  {
     id: 'steiner',
     title: 'A chain that always closes',
     blurb: 'Eight circles between two others, each touching the next. Drag the point inside, choose the chain and move its Start: it stays closed. Slide Flow, or press 3D and turn the ball, and it still does.',
