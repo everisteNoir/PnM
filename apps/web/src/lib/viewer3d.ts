@@ -494,6 +494,7 @@ export class Viewer3D {
   setData(data: SpaceData, animate = true, still = false): void {
     const before = this.data;
     this.data = data;
+    this.dense = data.items.reduce((runs, { kind }) => runs + (kind.type === 'polyline' ? kind.data.runs.length : 0), 0) > 48;
     this.cone = data.items.some((item) => item.body === 'cone');
     this.turned = data.items.some((item) => item.body === 'turned');
     this.onPaper = data.items.some((item) => item.paper);
@@ -1954,7 +1955,7 @@ export class Viewer3D {
     if (occlude) list = this.dimBehindFaces(list);
     if (this.turned && !manim && (bundle || !animated)) list = roundFaces(list);
     if (bundle && !manim && !this.panes) list = this.mergedFigures(list);
-    if (bundle && (this.veil || this.sheet || this.onPaper)) list = this.bundled(list);
+    if (bundle && (this.veil || this.sheet || this.onPaper || this.dense)) list = this.bundled(list);
     list.forEach(visit);
   }
 
@@ -2202,6 +2203,8 @@ export class Viewer3D {
   /** Where the lines of an endless surface are drawn: they are long, and the graphics card strokes them many times faster
    *  than the 2D canvas. Made when first needed; null where there is no WebGL 2 (then the 2D canvas draws them). */
   private curveLayer: CurveLayer | null | undefined;
+  /** Whether the scene has so many lines that drawing each by itself would hold it up. */
+  private dense = false;
 
   /** The grid of a surface that goes on forever, under the figure on it. */
   private drawNet(ctx: CanvasRenderingContext2D, layer: CurveLayer | null): void {
@@ -2274,7 +2277,7 @@ export class Viewer3D {
     this.gridP = Math.max(0, Math.min(1, floor));
     if (floor > 0 && floor < 1) moving = true;
     this.axesP = ease(this.axesP, this.axes);
-    const layered = this.veil || this.sheet || this.copies.length || this.onPaper;
+    const layered = this.veil || this.sheet || this.copies.length || this.onPaper || this.dense;
     if (layered) this.makeCurveLayer();
     const layer = layered && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
     layer?.begin(width, height, dpr);

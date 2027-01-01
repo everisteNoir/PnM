@@ -324,13 +324,26 @@ const amid = (page, x, y, size = null) => page.evaluate(`(() => {
 })()`);
 /** The creases that are folds. */
 const creases = (page) => page.evaluate(`eng.snapshot().objects.filter((o) => o.kind.type === 'fold').map((o) => ({ id: o.id, how: o.kind.data.conditions.map((c) => c.type).join(' '), crease: [...eng.crease(o.id)] }))`);
+/** Unfolds the examples in the menu, which is open, and the folder that this one is in, and brings it into view. */
+const findExample = async (page, title) => {
+  const row = `[...document.querySelectorAll('#menu-examples [role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)}))`;
+  const still = () => page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && !list.getAnimations({ subtree: true }).length; })()`, 'the examples to unfold');
+  await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('Examples')).scrollIntoView({ block: 'center' })`);
+  await page.press('[role="menuitem"]', 'Examples');
+  await still();
+  for (const folder of await page.evaluate(`[...document.querySelectorAll('#menu-examples .geo-head b')].map((name) => name.textContent)`)) {
+    if (await page.evaluate(`!!${row}`)) break;
+    await page.evaluate(`[...document.querySelectorAll('#menu-examples .geo-head')].find((head) => head.textContent.includes(${JSON.stringify(folder)})).scrollIntoView({ block: 'center' })`);
+    await page.press('#menu-examples .geo-head', folder);
+    await still();
+  }
+  await page.evaluate(`${row}.scrollIntoView({ block: 'center' })`);
+};
 /** Opens an example from the menu, one of folding unless told otherwise. */
 const example = async (page, title, view, paper = true) => {
   await start(page);
   await page.press('button[aria-label="Menu"]');
-  await page.press('[role="menuitem"]', 'Examples');
-  await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
-  await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)})).scrollIntoView({ block: 'center' })`);
+  await findExample(page, title);
   await page.press('[role="menuitem"]', title);
   await page.until(`!!document.querySelector('.paper-pick') === ${paper} && !!document.querySelector('button[aria-label="Switch to ${view === '2D' ? '3D' : '2D'}"]')`, `${title} in ${view}`);
 };
@@ -3888,15 +3901,14 @@ const TESTS = [
       expect(await page.evaluate(`!document.querySelector('#menu-examples') && document.querySelector('.menu').textContent.includes('Examples')`), 'the examples are not folded away');
       expect(await page.evaluate(`![...document.querySelectorAll('.menu [aria-expanded]')].some((row) => row.querySelector('i'))`), 'a row that unfolds looks like a switch');
       await page.evaluate(`(() => { window.heights = []; const see = () => { heights.push(document.querySelector('#menu-examples')?.getBoundingClientRect().height ?? 0); if (heights.length < 400) requestAnimationFrame(see); }; see(); })()`);
-      await page.press('[role="menuitem"]', 'Examples');
-      await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
+      await findExample(page, title);
       expect(await page.evaluate(`heights.some((h) => h > 0 && h < heights.at(-1) * .9)`), 'the examples were there at once');
-      // The menu is taller than the screen: the example is brought into view first.
-      await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)}))?.scrollIntoView({ block: 'center' })`);
       await page.press('[role="menuitem"]', title);
       await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === ${JSON.stringify(family)}`, title);
       const objects = await page.objects();
       expect(objects.length === count, `${title} has ${objects.length} objects, not ${count}`);
+      // It opens with what there is to see and to do in it.
+      expect((await page.evaluate(`document.querySelector('.hint').textContent.trim().length`)) > 60, `${title} does not say what it shows`);
     }
     expect((await page.draft()).geometry.gauge.q === 1, 'the normed example is not the taxicab plane');
     await page.until(`document.querySelector('.hint')?.textContent.includes('Fitted to construction')`, 'the camera to frame the circles by their points');
@@ -6708,11 +6720,8 @@ const TESTS = [
         await check(`the sphere ${at}`);
         // The examples are far down in the menu: none of it may push the page up.
         await page.press('button[aria-label="Menu"]');
-        await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.includes('Examples')).scrollIntoView({ block: 'center' })`);
-        await page.press('[role="menuitem"]', 'Examples');
-        await page.until(`!!document.querySelector('#menu-examples')`, `the examples ${at}`);
+        await findExample(page, 'Waves');
         await rest();
-        await page.evaluate(`[...document.querySelectorAll('#menu-examples button')].find((e) => e.textContent.includes('Waves')).scrollIntoView({ block: 'center' })`);
         await page.press('#menu-examples button', 'Waves');
         await page.until(`!!document.querySelector('.params')`, 'the slider of the example');
         await check(`a slider ${at}`);

@@ -1,3 +1,4 @@
+import { FOLDERS, geometryOf, type EntryId, type GeometryId } from './geometries';
 import type { InversiveObject, PnmEngine } from './types';
 import crane from './crane.fold?raw';
 
@@ -5,8 +6,11 @@ import crane from './crane.fold?raw';
 export interface Example {
   id: string;
   title: string;
+  /** The geometry it shows, whose folder in the menu it is in. */
+  of: GeometryId | EntryId;
+  /** What there is to see and to do, said when it opens. */
   blurb: string;
-  /** Which view it opens in, shown on its card. */
+  /** Which view it opens in. */
   kind: '2D' | '3D';
   /** Where its 3D view is seen from at first, when that is not where every other one is: around, and from how high, in radians, and how near. */
   seen?: [yaw: number, pitch: number, zoom: number];
@@ -43,6 +47,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'waves',
     title: 'Waves',
+    of: 'euclidean',
     blurb: 'Two graphs driven by one slider. Press the presentation button and play.',
     kind: '2D',
     build: (engine) => {
@@ -58,6 +63,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'circumcircle',
     title: 'Triangle and its circle',
+    of: 'euclidean',
     blurb: 'The circle through all three corners follows them when you drag.',
     kind: '2D',
     build: (engine) => {
@@ -76,6 +82,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'ellipse',
     title: 'Stretching an ellipse',
+    of: 'euclidean',
     blurb: 'An equation in x and y with two sliders, animated.',
     kind: '2D',
     build: (engine) => {
@@ -91,6 +98,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'twins',
     title: 'The twin paradox',
+    of: 'minkowski',
     blurb: 'Minkowski spacetime: the twin who travels and comes back has aged less. Each worldline measures its own proper time.',
     kind: '2D',
     build: (engine) => {
@@ -114,6 +122,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'nine-planes',
     title: 'One triangle, nine planes',
+    of: 'cayley_klein',
     blurb: 'A Cayley–Klein triangle with its sides measured. Drag the K and Time sliders: it keeps its side lengths in every plane that has room for them.',
     kind: '2D',
     build: (engine) => {
@@ -134,6 +143,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'de-sitter',
     title: 'Light in de Sitter space',
+    of: 'cayley_klein',
     blurb: 'De Sitter spacetime in its chart: choose the event to see its light cone; the circle about it is a hyperbola that the absolute cuts off.',
     kind: '2D',
     build: (engine) => {
@@ -157,6 +167,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'unit-circles',
     title: 'Circles of a normed plane',
+    of: 'lp',
     blurb: 'Three circles in the taxicab plane are diamonds. Move the p slider from 1 to ∞ and watch them round off, then square up.',
     kind: '2D',
     build: (engine) => {
@@ -174,6 +185,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'wind',
     title: 'There and back in a wind',
+    of: 'lp',
     blurb: 'The way against the wind takes longer than the way with it, and the places reached in the same time make circles that are carried off. Drag the middle of the marked circle to turn the wind.',
     kind: '2D',
     build: (engine) => {
@@ -193,6 +205,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'lensing',
     title: 'Light past a black hole',
+    of: 'holes',
     blurb: 'A fan of light meets a hole: some rays are swallowed, some go round it, the rest are bent. Drag the hole, or make it heavier with the mass slider.',
     kind: '2D',
     build: (engine) => {
@@ -208,6 +221,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'round-a-hole',
     title: 'A triangle round a black hole',
+    of: 'holes',
     blurb: 'Its sides are rays of light and its angles add up to far less than 180°. Drag a corner past the hole and a side goes over to the other way round.',
     kind: '2D',
     build: (engine) => {
@@ -226,6 +240,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'string-light',
     title: 'Seen twice: a cosmic string',
+    of: 'strings',
     blurb: 'The plane is flat, but 60° are missing round the string. Light that goes by on both sides crosses behind it, so whoever stands there sees every star twice. Drag the string through the light.',
     kind: '2D',
     build: (engine) => {
@@ -242,6 +257,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'nearest-regions',
     title: 'The region nearest to each point',
+    of: 'euclidean',
     blurb: 'Every colour is what is nearer to its own point than to any other, and the fine lines join the points whose regions touch. Drag a point, or go to another geometry: the regions are of its own distance.',
     kind: '2D',
     build: (engine) => {
@@ -258,6 +274,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'carried-arrow',
     title: 'An arrow comes home turned',
+    of: 'spherical',
     blurb: 'It is carried round an eighth of a sphere and never turned on the way, yet it comes back at a right angle to how it left. Pick it to send it round again, and drag a corner: the turn is the area.',
     kind: '2D',
     build: (engine) => {
@@ -275,6 +292,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'string-triangle',
     title: 'A triangle round a cosmic string',
+    of: 'strings',
     blurb: 'All its sides are straight and nothing inside is curved, but its angles add up to 180° and what is missing round the string. Drag a corner until the string is outside.',
     kind: '2D',
     build: (engine) => {
@@ -294,6 +312,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'hill',
     title: 'On the potter’s wheel: a hill is a lens',
+    of: 'wheel',
     blurb: 'Light that starts side by side comes together again behind the round hill, without being bent anywhere: every ray goes straight on. Drag the dots on the outline and watch, then press 3D.',
     kind: '2D',
     build: (engine) => {
@@ -310,6 +329,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'wormhole',
     title: 'Light at a wormhole',
+    of: 'wormhole',
     blurb: 'Two planes are joined at the bright ring. Some of the light goes through to the other plane, the rest swings round and comes back. Press 3D and twist it open.',
     kind: '2D',
     build: (engine) => {
@@ -327,6 +347,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'ring',
     title: 'Two triangles on a torus',
+    of: 'torus',
     blurb: 'On the outside of a round torus the angles add up to more than 180°, on the inside to less. Press 3D to see why.',
     kind: '2D',
     build: (engine) => {
@@ -349,6 +370,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'spider',
     title: 'The spider and the fly',
+    of: 'polyhedral',
     blurb: 'A riddle of Dudeney’s: a room is 30 feet long, 12 wide and 12 high. The spider sits on one end wall, a foot below the ceiling, the fly on the other, a foot above the floor. The shortest way is not 42 feet but 40, over five of the six sides. Press 3D to fold the room, and drag the fly.',
     kind: '2D',
     build: (engine) => {
@@ -365,6 +387,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'corner',
     title: 'Three right angles at a corner',
+    of: 'polyhedral',
     blurb: 'All sides are the straightest there are, and yet this triangle has three right angles: the corner of the box inside it has a quarter of the full turn too little. Drag a point until the corner is outside, and it is 180° again.',
     kind: '2D',
     build: (engine) => {
@@ -382,6 +405,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'dual',
     title: 'Points and lines change places',
+    of: 'projective',
     blurb: 'Every point has a rose line, and every line a rose point. Three points on one line give three lines through one point, and five points of a conic five lines that touch another. Drag the points, then press 3D.',
     kind: '2D',
     dual: true,
@@ -399,6 +423,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'parallels',
     title: 'Seven lines, every point once',
+    of: 'finite',
     blurb: 'A plane of only 49 points. The seven lines are parallel, one color each: no two share a point, and together they have them all. Drag the point marked “way” to turn them, slide p for another plane, or press 3D.',
     kind: '2D',
     build: (engine) => {
@@ -420,6 +445,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'heights',
     title: 'Three heights among 121 points',
+    of: 'finite',
     blurb: 'There are no lengths and no angles in this plane, and yet the three heights of a triangle meet in one point, H. The proof only adds and multiplies, and that can be done mod 11 as well. Drag a corner, or slide p.',
     kind: '2D',
     build: (engine) => {
@@ -441,6 +467,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'slant',
     title: 'One ellipse for every triangle',
+    of: 'affine',
     blurb: 'The ellipse touches the sides at their midpoints, and its centre is the centroid. Drag an arrow of the frame: the triangle becomes any other, and all of this stays true. That is what affine geometry is about.',
     kind: '2D',
     build: (engine) => {
@@ -468,6 +495,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'desargues',
     title: 'Desargues fails',
+    of: 'moulton',
     blurb: 'Two triangles are seen from O one behind the other. In the plane of Euclid their sides meet on one line, whatever they look like. Here the third point is off it, because lines bend at the axis. Slide Bend down to 1 and it falls into place.',
     kind: '2D',
     build: (engine) => {
@@ -498,6 +526,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'through_the_wall',
     title: 'Two holes, one octagon',
+    of: 'double_torus',
     blurb: 'Opposite sides of the octagon are one: the short way from A to B goes out on the right and comes in on the left. Slide Flat to 1, and all the curvature gathers in the corner.',
     kind: '2D',
     build: (engine) => {
@@ -517,6 +546,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'tropical_lines',
     title: 'A line is a Y',
+    of: 'tropical',
     blurb: 'Where a sum is the larger number, a line is three rays from one point. Two points still have one line, two lines meet exactly once, and five points have one conic. Drag any point.',
     kind: '2D',
     build: (engine) => {
@@ -539,6 +569,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'redshift',
     title: 'Light that grows with space',
+    of: 'universe',
     blurb: 'Time goes up. The galaxies stay where they are and yet drift apart, for space grows under them. A sends a signal every half unit of time, and B gets them more and more slowly: this is the redshift. Shape the curve of the growth, or pull a signal.',
     kind: '2D',
     build: (engine) => {
@@ -561,6 +592,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'falling',
     title: 'Light that never comes out',
+    of: 'horizon',
     blurb: 'Time goes up, and space flows into the black hole in the middle. A falls in and sends a signal every half unit of its time to B, who hovers outside. They arrive more and more slowly, and what A sends from inside the dashed horizon ends in the middle. On the left two light cones show why: inside, both sides lean inwards. Change the mass, or look at the diagram of Penrose.',
     kind: '2D',
     seen: [0.9, 0.5, 1],
@@ -586,6 +618,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'belt',
     title: 'What touches goes on touching',
+    of: 'laguerre',
     blurb: 'Circles and lines go in a direction here, like wheels and the belt round them. The green circle is the only one that goes along the belt and the line across it. Slide Grow: every radius gets larger by the same number, the wheels, the belt and the points too, and everything that touches goes on touching.',
     kind: '2D',
     build: (engine) => {
@@ -611,6 +644,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'parking',
     title: 'You cannot park sideways',
+    of: 'car',
     blurb: 'A car goes forwards and turns, but never sideways. So from A to B, right beside it, it has to drive a whole loop. The shaded region is where A can be after a drive of 3: the two bays beside it are out of reach. Give the cars a reverse gear below, pull the front of a car to turn it, or make the turning circle smaller.',
     kind: '2D',
     build: (engine) => {
@@ -634,6 +668,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'padic_triangle',
     title: 'Every triangle has two equal sides',
+    of: 'padic',
     blurb: 'Two numbers are close here when their last digits agree, so a distance is the size of the smallest square that has both points. The two longest sides of a triangle always come out equal. Drag a corner, or choose another prime.',
     kind: '2D',
     build: (engine) => {
@@ -650,6 +685,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'steiner',
     title: 'A chain that always closes',
+    of: 'inversive',
     blurb: 'Eight circles between two others, each touching the next. Drag the point inside, choose the chain and move its Start: it stays closed. Slide Flow, or press 3D and turn the ball, and it still does.',
     kind: '2D',
     build: (engine) => {
@@ -667,6 +703,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'limit_set',
     title: 'Mirrors that see each other',
+    of: 'inversive',
     blurb: 'Four circles are mirrors, and every image is mirrored again. The images get smaller and smaller, and where they pile up is the limit set. While the mirrors touch it hangs together; drag one of them off, and it falls to dust.',
     kind: '2D',
     build: (engine) => {
@@ -687,6 +724,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'gasket',
     title: 'Circles all the way down',
+    of: 'inversive',
     blurb: 'Three circles that touch, and in every gap one more that touches its neighbours, again and again. The circle through the three points where they touch crosses them at right angles. Slide Flow to turn it inside out.',
     kind: '2D',
     build: (engine) => {
@@ -704,6 +742,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'circle-limit',
     title: 'A circle of mirrors',
+    of: 'hyperbolic',
     blurb: 'One small figure, repeated without end in the hyperbolic plane. Drag any copy, or change p and q.',
     kind: '2D',
     build: (engine) => {
@@ -721,6 +760,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'mirror-ball',
     title: 'A ball of 120 copies',
+    of: 'spherical',
     blurb: 'The mirrors of the dodecahedron repeat a figure 120 times. Press 3D and turn the ball.',
     kind: '2D',
     build: (engine) => {
@@ -738,6 +778,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'three-sphere',
     title: 'Four corners, all of them right',
+    of: 'spherical',
     blurb: 'A tetrahedron of spherical space with edges a quarter of the way round. All the angles of its faces are right ones, and so are those between them. Sixteen of these fill the whole space, 2π². Move Turn to see it from the far side.',
     kind: '3D',
     build: (engine) => {
@@ -756,6 +797,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'orbit',
     title: 'A point around a sphere',
+    of: 'euclidean',
     blurb: 'A 3D point on a formula circles a sphere, then the camera turns around it.',
     kind: '3D',
     build: (engine) => {
@@ -773,6 +815,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'three-folds',
     title: 'Three folds that solve a cubic',
+    of: 'origami',
     blurb: 'Two points are folded onto two lines at once. The creases touch both parabolas, and their slopes are the roots of t³ + at² + bt + c. Move the sliders.',
     kind: '2D',
     build: (engine) => {
@@ -797,6 +840,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'angle-in-three',
     title: 'An angle cut in three',
+    of: 'origami',
     blurb: 'Impossible with ruler and compass, one fold with paper (Abe, 1980). Drag Q to change the angle.',
     kind: '2D',
     build: (engine) => {
@@ -824,6 +868,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'haga',
     title: 'Thirds from one fold',
+    of: 'origami',
     blurb: 'Fold a corner onto the middle of the opposite side, and another side is cut in the ratio 2 : 1 (Haga). Drag M along the side for other fractions.',
     kind: '2D',
     build: (engine) => {
@@ -850,6 +895,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'flat-round-a-point',
     title: 'Folded flat round a point',
+    of: 'origami',
     blurb: 'Four creases meet: every other angle adds up to 180° (Kawasaki), and mountains and valleys differ by two (Maekawa). Drag a point, then move Fold.',
     kind: '2D',
     build: (engine) => {
@@ -874,6 +920,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'miura',
     title: 'Miura-ori',
+    of: 'origami',
     blurb: 'The fold of maps and solar panels: one cell of eight creases, repeated over the paper, opens and closes in one movement. Move Fold, or drag the points of the cell in 2D.',
     kind: '3D',
     build: (engine) => {
@@ -893,6 +940,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'crane',
     title: 'Crane',
+    of: 'origami',
     blurb: 'The whole pattern of a crane, 99 creases, folded by one slider. Its neck and tail turn up when the body has closed, and then it spreads its wings.',
     kind: '3D',
     seen: [.2, .5, 1],
@@ -909,6 +957,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'lonely-crane',
     title: 'Lonely crane',
+    of: 'origami',
     blurb: 'A crane that sits and hugs its knees. Its eight limbs come out of a star, which is a square folded in half four times and cut once, and every crease stops at an angle of its own.',
     kind: '3D',
     seen: [.35, .45, 1.15],
@@ -953,3 +1002,12 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
 ];
+
+const entries = FOLDERS.map(({ id, name, parts }) => ({ id, name, of: parts.flatMap((part) => part.rows) }));
+const entryNamed = (id: string) => entries.flatMap((folder) => folder.of).find((row) => row.id === id);
+/** The folder of a geometry in the menu of examples. The nine planes have one together, which comes first. */
+export const exampleFolder = (id: string | undefined): string => entries.find((folder) => folder.of.some((row) => row.id === id))?.id ?? 'nine';
+/** The examples in the same folders as the geometries, each with the name and icon of its own. */
+export const EXAMPLE_FOLDERS = [{ id: 'nine', name: 'Cayley–Klein' }, ...entries].map(({ id, name }) => ({
+  id, name, rows: EXAMPLES.filter((example) => exampleFolder(example.of) === id).map((example) => ({ example, geometry: entryNamed(example.of) ?? geometryOf(example.of) })),
+}));

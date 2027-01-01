@@ -37,7 +37,8 @@
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
   import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setNearest, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, drawEdges, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCarried, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, ROUND_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
-  import { EXAMPLES, type Example } from './lib/examples';
+  import { PLACES } from './lib/kin';
+  import { EXAMPLE_FOLDERS, EXAMPLES, exampleFolder, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
   import { ICONS, ICONS3D } from './lib/icons';
   import { runBenchmark } from './lib/bench';
@@ -294,6 +295,8 @@
   let menuOpen = false;
   /** Folded again each time the menu opens. */
   let examplesOpen = false;
+  /** The folder of examples that is unfolded, at first that of the geometry one is in. */
+  let exampleShelf: string | null = null;
   const toolMeta = (id: DockItem) => TOOL_META.find((item) => item.id === id)!;
   /** The dock for the current view: 3D hides what has no 3D behaviour, 2D hides the solids. */
   $: family = (snapshot.geometry?.family ?? 'euclidean') as string;
@@ -5683,11 +5686,14 @@
       if (example.dual && !showDual) toggleDual();
       importReport = null;
       filename = `${example.id}.pnm.json`;
-      status = `Opened the example “${example.title}”`;
       finishOpen();
+      status = example.blurb;
       if (example.kind === '3D' && mode !== '3d') setMode('3d');
       const { seen, kind } = example;
-      if (kind === '3D') void tick().then(() => (seen ? space3d?.setOrbit(...seen) : space3d?.fit()));
+      void tick().then(() => {
+        if (kind === '3D') { if (seen) space3d?.setOrbit(...seen); else space3d?.fit(); }
+        space3d?.announce(example.blurb);
+      });
     } catch (error) {
       status = `Could not build the example: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -5793,6 +5799,7 @@
   // --- Duplicate, the context menu, layers and the command palette ---
   let contextMenu: { x: number; y: number; title: string; items: MenuItem[] } | null = null;
   let paletteOpen = false;
+  let geometryPanel: GeometryPanel | undefined;
 
   $: hiddenLayers = snapshot.hidden_layers ?? 0;
   $: lockedLayers = snapshot.locked_layers ?? 0;
@@ -6008,6 +6015,8 @@
       ...(traits.paper ? [] : [action('formulas', 'Functions and equations', openReference, undefined, 'Help')]),
       ...(['svg', 'pdf', 'tikz', 'png'] as const).map((format) => action(`export-${format}`, `Export ${format === 'tikz' ? 'TikZ' : format.toUpperCase()}`, () => void exportAs(format), undefined, 'Export')),
       ...tools,
+      ...PLACES.map(({ id, name }) => action(`geometry-${id}`, name, () => void geometryPanel?.pickOnMap(id), undefined, 'Geometry')),
+      ...EXAMPLES.map((example) => action(`example-${example.id}`, example.title, () => openExample(example), undefined, 'Example')),
     ];
   }
 
@@ -6085,7 +6094,7 @@
     {/if}
   </main>
 
-  <GeometryPanel bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} {showArrows} {toggleArrows} creased={folds.size > 0} creasesOn={creasesShown[folded ? 'folded' : 'flat']} {toggleCreases} {marked} lone={lone && (marked || presenting || lone.id !== loners[loners.length - 1]?.id || lone.id === selectedId ? 'chosen' : 'last')} short={lone ? turnOf(lone) < 1 : !!pattern?.short} {explains} pattern={lone ? null : pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
+  <GeometryPanel bind:this={geometryPanel} bind:blocked bind:elliptic bind:flatView bind:planeOpen bind:bendFrame bind:bendGoal bind:bendNamed bind:bendHeight bind:geometryButton bind:showAbsolute {showDual} {toggleDual} {showWhy} {toggleWhy} {twoColours} {toggleTwo} {showArrows} {toggleArrows} creased={folds.size > 0} creasesOn={creasesShown[folded ? 'folded' : 'flat']} {toggleCreases} {marked} lone={lone && (marked || presenting || lone.id !== loners[loners.length - 1]?.id || lone.id === selectedId ? 'chosen' : 'last')} short={lone ? turnOf(lone) < 1 : !!pattern?.short} {explains} pattern={lone ? null : pattern} kept={kept?.folds.length ?? 0} share={paperGoal?.to ?? paperShare} moving={paperShare} {foldPaper} bind:tinted bind:status
     {engine} {canvas} {snapshot} {selectedId} {family} {model} {closeHalfPlane} {proj} {normed} {hilbert} {riemann} {inversive} {surfaceKind} {mode} {twist} {fold} {setFold} {setBox} {enterSolid} {enterPaper} setPaper={setPaperTo} {closed} {spaceTurn} {turnSpace} {showSphere} {settleMotion} {toFlat} away={!bendHere} {enterInversive} {enterRiemann} {firstHole} {enterSurface} {growMasses} {growSurface} {settleGrowing} {turnOutline} {sizeSurface} {setTwist} {documentK} {documentT} {bendShown} {bendable} {view} {viewTarget} {nowCell} {nowName}
     {refresh} {redraw} {kick} {glideTo} {crossfade} {bend} {steer} {crossTime} {switchPlane} {chooseGeometry} {planeName} {stopBend} {settleBend} {clearBlocked} {toggleBend} {clearing} />
 
@@ -6116,12 +6125,19 @@
             <button role="menuitem" onclick={() => { menuOpen = false; toolbarOpen = true; }}><svg viewBox="0 0 24 24">{@html ICONS.panel}</svg>Customize toolbar…</button>
             <button role="menuitem" onclick={cyclePreset}><svg viewBox="0 0 24 24">{@html ICONS.check}</svg>Preset: {PRESETS[exportPreset].label}</button>
             <hr />
-            <button role="menuitem" aria-expanded={examplesOpen} aria-controls="menu-examples" onclick={() => (examplesOpen = !examplesOpen)}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Examples<small>{EXAMPLES.length}</small></button>
+            <button role="menuitem" aria-expanded={examplesOpen} aria-controls="menu-examples" onclick={() => { examplesOpen = !examplesOpen; exampleShelf = exampleFolder(entry?.id); }}><svg viewBox="0 0 24 24">{@html ICONS.docs}</svg>Examples<small>{EXAMPLES.length}</small></button>
             {#if examplesOpen}
               <!-- The menu may be as tall as the screen already: what unfolds is brought into view. -->
               <div id="menu-examples" role="group" aria-label="Examples" transition:slide={{ duration: 260 }} onintroend={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}>
-                {#each EXAMPLES as example}
-                  <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html ICONS.file}</svg>{example.title}<small>{example.kind}</small></button>
+                {#each EXAMPLE_FOLDERS as folder (folder.id)}
+                  <button role="menuitem" class="geo-head" aria-expanded={exampleShelf === folder.id} onclick={() => (exampleShelf = exampleShelf === folder.id ? null : folder.id)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.500 7.500 6 4 9.500" /></svg><b>{folder.name}</b><small>{folder.rows.length}</small></button>
+                  {#if exampleShelf === folder.id}
+                    <div class="geo-rows" transition:slide={{ duration: 260 }} onintroend={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}>
+                      {#each folder.rows as { example, geometry } (example.id)}
+                        <button role="menuitem" onclick={() => { menuOpen = false; openExample(example); }} disabled={!ready}><svg viewBox="0 0 24 24">{@html geometry.icon}</svg>{example.title}<small><MathText text={geometry.name} /></small></button>
+                      {/each}
+                    </div>
+                  {/if}
                 {/each}
               </div>
             {/if}

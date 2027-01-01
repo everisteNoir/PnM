@@ -301,6 +301,9 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **Examples** are in the same folders as the geometries, each with the icon and the name of its own; the folder of the geometry you are in is open. An example
+  says what it shows and what to drag when it opens.
+- The command palette (`Ctrl K`) finds every geometry and every example by name.
 - **The list of geometries is in new folders:** Riemann goes from place to place and Finsler from direction to direction, then come those
   without lengths, those of other numbers, and the constructions. In each folder they go from the nearest to Euclid outwards. What was called
   Hexagonal is now **Shaped norm**. Old drawings open as before.
@@ -377,6 +380,9 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- Scenes in space with very many lines are drawn on the graphics card, in one stroke for all lines that look alike: the limit set, the packing of circles, and
+  the finite and the p-adic planes.
+- A limit set whose mirrors overlap is worked out faster, and what falls on the same pixel is drawn once.
 - **Folding paper is lighter.** What of the figure lies on which part of the paper is found once and kept until the drawing changes, and creases that
   are hidden are not worked out. The engine takes about a quarter of the time for each frame of a fold, and the picture is the same.
 - **Dragging K and choosing a geometry are smoother in Firefox.** Every grid is drawn by the graphics card now, with the wave it comes and goes

@@ -14,6 +14,11 @@ export type MapId = NineId | EntryId | PlannedId;
 
 export const cellNamed = (id: NineId): CkCell => CK_CELLS[NINE.indexOf(id)];
 export const nineOf = (cell: CkCell | null): NineId | null => (cell ? NINE[CK_CELLS.indexOf(cell)] : null);
+/** Every geometry that there is, by the name it has in plain letters. */
+export const PLACES: { id: MapId; name: string }[] = [
+  ...NINE.map((id) => ({ id, name: cellNamed(id).name })),
+  ...FOLDERS.flatMap(({ parts }) => parts.flatMap(({ rows }) => rows.map(({ id, name }) => ({ id, name: id === 'lp' ? 'ℓp' : name })))),
+];
 
 /** What is not open yet. `later` are those that nobody works on so far. */
 export interface Planned { id: PlannedId; name: string; says: string; icon: string; later?: true }

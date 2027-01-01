@@ -696,7 +696,7 @@
     node.classList.add('leaving');
     return { duration: 180, css: (t: number) => `position:absolute;left:50%;bottom:0;translate:-50% 0;width:${was.width}px;height:${was.height}px;opacity:${t};pointer-events:none;` };
   }
-  function pickOnMap(id: MapId): void {
+  export function pickOnMap(id: MapId): void {
     const nine = NINE.find((n) => n === id);
     if (!nine) { void choose(id as EntryId); return; }
     planeOpen = null;
