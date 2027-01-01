@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -348,6 +348,36 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No order, so no segments, rays, polygons, angles or areas. GeoGebra export is not offered.',
     code: 'crates/pnm-core: planes/padic.rs. Every number in it is a whole one mod a power of p.',
+  },
+  {
+    id: 'universe',
+    name: 'Expanding universe',
+    model: '$ds^2 = -dt^2 + a(t)^2\\,dx^2$: one direction of space, and time going up',
+    tools: 'Points, galaxies, light cones, lines, segments, rays, midpoints and intersections. Signals with their redshift, both horizons, distances and lengths.',
+    summary: 'A galaxy stays at its $x$, and is at rest. What grows is space: two galaxies that are $x$ apart in the picture are $a(t) \\cdot x$ apart at the time $t$. The curve of $a$ is yours to shape in the panel. Time begins at the foot, where space had no size.',
+    ideas: [
+      { title: 'Light', body: 'Light goes one unit of length in one unit of time, so in the picture it gets ever steeper as space grows. That is why the two sides of a light cone are bent.' },
+      { title: 'Redshift', body: 'Two signals are sent one after the other. While they are on their way space grows, and with it what is between them. They arrive $1 + z$ times as far apart as they were sent, and that is just how many times larger space has become: $1 + z = a(t_2)/a(t_1)$. Light waves are stretched the same way.' },
+      { title: 'Two horizons', body: 'Light has had only so much time. What is beyond the particle horizon has not been seen yet: with matter it is $3t$ away, with radiation $2t$, and not $1t$, for the way behind the light has grown too. If growth speeds up there is another one, the event horizon: what happens beyond it will never be seen.' },
+      { title: 'What falls freely', body: 'A line is the way of something that is left to itself. Thrown through space, it slows down against the galaxies and in the end is at rest among them. A distance is written $\\tau$ when it is a time, and $\\sigma$ when it is a length.' },
+    ],
+    missing: 'One direction of space only, and no angles, circles or areas. No point is earlier than $0.01$. Two events that are far apart may have no line that joins them. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/universe.rs, and planes/lorentz.rs for every spacetime of this kind.',
+  },
+  {
+    id: 'horizon',
+    name: 'Event horizon',
+    model: '$ds^2 = -dT^2 + (dr + \\beta\\,dT)^2$ with $\\beta = \\sqrt{2M/r}$: a line through the middle of a black hole, and time going up',
+    tools: 'Points, falling bodies, hovering clocks, light cones, lines, segments, rays, midpoints and intersections. Signals with their redshift, distances and lengths.',
+    summary: 'The hole is in the middle, where $r = 0$, and space flows into it with the speed $\\beta$. Light goes through space with the speed 1, as always. So near the hole its cones lean inwards, and at $r = 2M$, the dashed line, light that is sent outwards only just stays where it is. Farther in everything goes to the middle, whatever it does. $T$ is the time on the clocks of those who fall from rest far away.',
+    ideas: [
+      { title: 'Falling in', body: 'One who falls notices nothing at the horizon. From there to the middle it takes $4M/3$ of his own time, and no rocket makes it longer than $\\pi M$.' },
+      { title: 'What others see', body: 'One who hovers outside sees the signals of one who falls come more and more slowly, and redder. The last ones, sent just before the horizon, take for ever, and those from inside never arrive. Between two who hover at $r_1$ and $r_2$ light is stretched too: $1 + z = \\sqrt{(1 - 2M/r_2)/(1 - 2M/r_1)}$.' },
+      { title: 'The diagram of Penrose', body: 'The other view shows all of space and time at once, with light at 45° everywhere. Outside is a square on its corner, and inside is the triangle above it. Its upper side is the middle of the hole: no longer a place but a moment, which comes for everyone in there.' },
+      { title: 'Without a mass', body: 'At $M = 0$ there is no hole, and this is exactly the plane of Minkowski.' },
+    ],
+    missing: 'One direction of space only, and no angles, circles or areas. The white hole and the other universe of the full solution are left out, for a star that falls together makes neither. No point is nearer to the middle than $0.01$, and nothing joins the two sides of the hole. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/horizon.rs, and planes/lorentz.rs for every spacetime of this kind.',
   },
   {
     id: 'origami',

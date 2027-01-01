@@ -537,6 +537,53 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'redshift',
+    title: 'Light that grows with space',
+    blurb: 'Time goes up. The galaxies stay where they are and yet drift apart, for space grows under them. A sends a signal every half unit of time, and B gets them more and more slowly: this is the redshift. Shape the curve of the growth, or pull a signal.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('universe');
+      const built = (what: string, of: number[], numbers: number[] = []) => engine.add_built(JSON.stringify([{ type: 'built', data: { what, of, numbers } }]))[0];
+      const events = [-5, -3, -1, 0.5, 3, 5].map((x) => engine.add_point(x, 1)), galaxies = events.map((event) => built('galaxy', [event]));
+      engine.set_label(events[2], 'A');
+      engine.set_label(events[3], 'B');
+      for (const i of [0, 1, 4, 5]) engine.set_hidden(events[i], true);
+      const light = built('signals', [galaxies[2], galaxies[3]], [0.5, 5]);
+      engine.add_measure('redshift', [light]);
+      engine.set_style(galaxies, JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style([light], JSON.stringify({ color: '#f2b25e' }));
+      steps(engine, [
+        { action: 'draw', targets: galaxies, duration_ms: 2200, caption: 'Galaxies at rest, while space grows' },
+        { action: 'draw', targets: [light], duration_ms: 3000, caption: 'Five signals: sent evenly, and received more and more slowly' },
+      ]);
+    },
+  },
+  {
+    id: 'falling',
+    title: 'Light that never comes out',
+    blurb: 'Time goes up, and space flows into the black hole in the middle. A falls in and sends a signal every half unit of its time to B, who hovers outside. They arrive more and more slowly, and what A sends from inside the dashed horizon ends in the middle. On the left two light cones show why: inside, both sides lean inwards. Change the mass, or look at the diagram of Penrose.',
+    kind: '2D',
+    seen: [0.9, 0.5, 1],
+    build: (engine) => {
+      engine.new_document('horizon');
+      const built = (what: string, of: number[], numbers: number[] = []) => engine.add_built(JSON.stringify([{ type: 'built', data: { what, of, numbers } }]))[0];
+      const a = engine.add_point(3.6, -2.2), b = engine.add_point(5.5, -2.2), falls = built('faller', [a]), clock = built('hovering', [b]);
+      engine.set_label(a, 'A');
+      engine.set_label(b, 'B');
+      const light = built('signals', [falls, clock], [0.5, 7]);
+      engine.add_measure('redshift', [light]);
+      const cones = [[-3.4, -1], [-1.1, 2.2]].map(([x, t], i) => { const event = engine.add_point(x, t); engine.set_label(event, 'CD'[i]); return [engine.add_null_line(event, 0), engine.add_null_line(event, 1)]; });
+      engine.set_style([falls, clock], JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style([light], JSON.stringify({ color: '#f2b25e' }));
+      engine.set_style(cones.flat(), JSON.stringify({ color: '#8ad6b4' }));
+      steps(engine, [
+        { action: 'draw', targets: [falls, clock], duration_ms: 2200, caption: 'A falls from rest far away, and B hovers' },
+        { action: 'draw', targets: [light], duration_ms: 3000, caption: 'A signal every half unit: the last ones never arrive' },
+        { action: 'draw', targets: cones.flat(), duration_ms: 2200, caption: 'Outside light can still get away, inside it cannot' },
+      ]);
+    },
+  },
+  {
     id: 'padic_triangle',
     title: 'Every triangle has two equal sides',
     blurb: 'Two numbers are close here when their last digits agree, so a distance is the size of the smallest square that has both points. The two longest sides of a triangle always come out equal. Drag a corner, or choose another prime.',

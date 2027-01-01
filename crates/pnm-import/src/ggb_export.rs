@@ -409,6 +409,10 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                         skipped.push(format!("{tag}: GeoGebra counts an affine ratio otherwise"));
                         continue;
                     }
+                    Quantity::Redshift => {
+                        skipped.push(format!("{tag}: GeoGebra has no spacetimes"));
+                        continue;
+                    }
                     Quantity::Quadrance => {
                         skipped.push(format!("{tag}: GeoGebra has no quadrance"));
                         continue;

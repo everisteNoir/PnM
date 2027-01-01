@@ -243,7 +243,8 @@ export interface DualFigure { points: PointPositions; straights: StraightGeometr
 let dual: DualFigure | null = null;
 let dualProgress = 1;
 export function setDual(figure: DualFigure | null, progress = 1): void { dual = figure; dualProgress = progress; }
-/** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute. */
+/** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute; 0 where it does not run
+ *  alike everywhere, and is not drawn. */
 let lightSlope = 1;
 export function setSpacetime(angles: Map<number, AngleShape> | null, slope = 1): void { spacetime = angles; lightSlope = slope; }
 
@@ -1092,7 +1093,7 @@ export function drawConstruction(
     if (axesP > 0.002 && share < 1) {
       const there = Math.min(1, axesP * 1.6) * (1 - share), far = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
       // Light runs at `lightSlope`: as time becomes absolute it lies down flat.
-      const rise = far * Math.min(1, lightSlope), run = far * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
+      const rise = far * Math.min(1, lightSlope), run = lightSlope && far * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
       context.beginPath();
       context.setLineDash([3, 7]);
       context.moveTo(cx - run, cy + rise);
@@ -1545,6 +1546,26 @@ export function drawSides(context: CanvasRenderingContext2D, runs: ArrayLike<num
       context.lineTo(x, y);
       context.lineTo(x - dx * 8 + dy * 5, y - dy * 8 - dx * 5);
     }
+    context.stroke();
+  }
+  context.restore();
+}
+
+/**
+ * Where a picture of spacetime ends or changes (see `edges` of `planes::horizon`): a horizon, the middle of a hole and the
+ * border of a diagram, each after a mark with its kind, and how strongly it is seen.
+ */
+export function drawEdges(context: CanvasRenderingContext2D, runs: ArrayLike<number>, screen: (at: Vec2) => Vec2): void {
+  const looks = [{ ink: inkRgb(), alpha: .6, width: 1.5, dash: [7, 6] }, { ink: legible(isManim() ? '210,75,46' : '240,122,140'), alpha: .9, width: 2.6, dash: [] }, { ink: inkRgb(), alpha: .34, width: 1.2, dash: [] }];
+  context.save();
+  context.lineCap = context.lineJoin = 'round';
+  for (let i = 0; i + 3 < runs.length;) {
+    const { ink, alpha, width, dash } = looks[runs[i + 1]], strength = runs[i + 2];
+    context.beginPath();
+    for (i += 4; i + 1 < runs.length && Number.isFinite(runs[i]); i += 2) { const at = screen({ x: runs[i], y: runs[i + 1] }); context.lineTo(at.x, at.y); }
+    context.setLineDash(dash);
+    context.lineWidth = width;
+    context.strokeStyle = `rgba(${ink},${alpha * strength})`;
     context.stroke();
   }
   context.restore();

@@ -6,7 +6,7 @@
   import { EDGE } from './lib/edgeFade';
   import { arrowColor, fixedPoints, toneOf } from './lib/palette';
   import { Pins } from './lib/pins';
-  import { isOwn, OWN_TOOLS, ownSettings } from './lib/planes';
+  import { isOwn, isSpacetime, OWN_TOOLS, ownSettings } from './lib/planes';
   import { drawFrame, ShapeHandles } from './lib/shapeHandles';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import CommandPalette, { type Command } from './CommandPalette.svelte';
@@ -31,11 +31,11 @@
   import type { GlobeHit } from './lib/viewer3d';
   import { EXCHANGE, risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
   import { TRAITS, DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
-  import { readCarried, readMeasurements, readNearest, setMeasurePrime, type MeasureValue } from './lib/measure';
-  import type { BendReport, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
+  import { measureNumber, readCarried, readMeasurements, readNearest, setMeasurePrime, type MeasureValue, type Quantity } from './lib/measure';
+  import type { BendReport, BuiltKind, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView, SpaceGround } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setNearest, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCarried, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, ROUND_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setNearest, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, drawEdges, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCarried, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, ROUND_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -165,6 +165,12 @@
     { id: 'measure_dot', label: 'Dot product of two vectors', shortcut: '' },
     { id: 'boost', label: 'Boost about a point', shortcut: '' },
     { id: 'light_cone', label: 'Light cone of a point', shortcut: '' },
+    { id: 'galaxy', label: 'Galaxy through an event', shortcut: '' },
+    { id: 'faller', label: 'Falling body through an event', shortcut: '' },
+    { id: 'hovering', label: 'Hovering clock at a distance', shortcut: '' },
+    { id: 'signals', label: 'Signals from one clock to another', shortcut: '' },
+    { id: 'particle_horizon', label: 'Particle horizon: how far one sees', shortcut: '' },
+    { id: 'event_horizon', label: 'Cosmic event horizon: what one will ever see', shortcut: '' },
     { id: 'angle', label: 'Angle (point, vertex, point)', shortcut: '' },
     { id: 'angle_lines', label: 'Angle between two lines', shortcut: '' },
     { id: 'measure_distance', label: 'Distance between two points', shortcut: '' },
@@ -245,7 +251,7 @@
     { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'intersection', 'conic_pole', 'centroid', 'circumcentre', 'incentre', 'orthocentre', 'antipode', 'pole', 'infinity_point', 'infinity', 'harmonic', 'lands'] },
     { id: 'fold', label: 'Fold', tools: ['fold', 'fold_2', 'fold_3', 'fold_4', 'fold_5', 'fold_6', 'fold_7'] },
     { id: 'pattern', label: 'Crease pattern', tools: ['mark', 'vertex_check', 'repeat', 'cut'] },
-    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'light_cone'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'galaxy', 'faller', 'hovering', 'light_cone'] },
     { id: 'vectors', label: 'Vectors', tools: ['vector', 'vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'limiting_parallel', 'common_perpendicular', 'polar'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set'] },
@@ -255,7 +261,7 @@
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'inversion', 'boost', 'invert', 'mobius_map', 'flow', 'centre_on', 'affine_map', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'functions', label: 'Function', tools: ['function', 'graph_area', 'region_corners'] },
-    { id: 'light', label: 'Light', tools: ['hole', 'string', 'beam'] },
+    { id: 'light', label: 'Light', tools: ['hole', 'string', 'beam', 'signals', 'particle_horizon', 'event_horizon'] },
   ];
   /** The families in space, by what a tool makes there: a bisector of a segment is a plane, a circle by its centre a sphere. */
   const GROUPS_3D: typeof TOOL_GROUPS = [
@@ -1089,6 +1095,21 @@
     vector_multiple: { picks: ['vector', 'point'], prompts: ['Choose the vector', 'choose where the result starts'], noun: 'vector', param: 'factor', build: (e, i) => e.add_vector_multiple(i[0], i[1], dilationFactor) },
     vector_projection: { picks: ['vector', 'vector'], prompts: ['Choose the vector to project', 'choose the vector to project it onto'], noun: 'projection', build: (e, i) => e.add_vector_projection(i[0], i[1]) },
     padic_triangle: { picks: ['point', 'point', 'point'], prompts: ['Choose the first corner', 'choose the second corner', 'choose the third corner'], noun: 'triangle', build: (e, i) => e.add_built(JSON.stringify([{ type: 'built', data: { what: 'padic_triangle', of: i, numbers: [] } }]))[0] },
+    faller: { picks: ['point'], prompts: ['Choose an event on its way'], noun: 'falling body', done: ([event]) => fallsFor(event), build: (e, i) => addOwn(e, 'faller', i) },
+    hovering: { picks: ['point'], prompts: ['Choose an event at the distance it keeps'], noun: 'clock', done: () => 'It stays there, and needs a rocket for that', build: (e, i) => {
+      const at = positions.get(i[0]);
+      if (at && distanceInside(e, at)) throw new Error('Nothing stays where it is there: even light goes inwards · choose an event outside the horizon');
+      return addOwn(e, 'hovering', i);
+    } },
+    galaxy: { picks: ['point'], prompts: ['Choose an event in the galaxy'], noun: 'galaxy', build: (e, i) => addOwn(e, 'galaxy', i) },
+    // Each of them comes with what it is there to show.
+    signals: { picks: ['curve', 'curve'], prompts: ['Choose the clock or line that sends', 'choose the one that receives'], noun: 'signals', done: () => (family === 'horizon' ? 'How much longer the time between two signals is when they arrive · what is sent from inside the horizon ends in the middle · pull one to send them more often' : 'Five signals, and how much longer the time between two is when they arrive · pull one to send them more often'), build: (e, i) => withMeasure(e, 'redshift', addOwn(e, 'signals', i, [1, 5])) },
+    particle_horizon: { picks: ['point'], prompts: ['Choose an event to look back from'], noun: 'horizon', done: () => 'What is farther than this has not been seen yet: no light has had the time to come', build: (e, i) => withMeasure(e, 'radius', addOwn(e, 'particle_horizon', i)) },
+    event_horizon: { picks: ['point'], prompts: ['Choose an event to look out from'], noun: 'horizon', done: () => 'What happens farther away than this will never be seen: space grows faster than light comes nearer', build: (e, i) => {
+      const at = positions.get(i[0]);
+      if (at && Number.isNaN(e.ask_plane('horizons', new Float64Array([at.x, at.y]))[1])) throw new Error('There is no such horizon while growth slows down: all light arrives some day · choose Faster below');
+      return withMeasure(e, 'radius', addOwn(e, 'event_horizon', i));
+    } },
     measure_ratio: { picks: ['point', 'point', 'point'], prompts: ['Choose two points', 'the second of the two', 'choose a point on their line'], noun: 'measurement', build: (e, i) => e.add_measure('ratio', i) },
     measure_compare: { picks: ['curve', 'curve'], prompts: ['Choose a segment or a polygon', 'choose a parallel segment, or another polygon'], noun: 'measurement', build: (e, i) => e.add_measure('ratio', i) },
     affine_map: { picks: ['any', 'point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the point or figure to map', 'first of three points', 'second', 'third (not on one line)', 'where the first goes', 'where the second goes', 'where the third goes'], noun: 'image', build: (e, i) => carryOver(e, i[0], (p) => e.add_built(JSON.stringify([{ type: 'built', data: { what: 'affine_image', of: [p, ...i.slice(1)] } }]))[0]) },
@@ -1616,6 +1637,19 @@
     } catch (error) { status = error instanceof Error ? error.message : String(error); }
   }
 
+  const addOwn = (e: PnmEngine, what: BuiltKind, of: number[], numbers: number[] = []): number => e.add_built(JSON.stringify([{ type: 'built', data: { what, of, numbers } }]))[0];
+  /** Whether an event is on the horizon of a black hole or inside. */
+  const distanceInside = (e: PnmEngine, at: Vec2): boolean => e.ask_plane('left', new Float64Array([at.x, at.y]))[2] === 1;
+  /** What is said of a body that falls through an event: how much time it still has. */
+  function fallsFor(event: number): string {
+    const at = positions.get(event), [, time, inside] = at ? engine!.ask_plane('left', new Float64Array([at.x, at.y])) : [];
+    if (!Number.isFinite(time)) return 'Without a hole it stays where it is';
+    return `It was at rest far away · from here it reaches the middle in ${measureNumber(time)} of its own time${inside ? '' : `, and from the horizon in 4M/3 = ${measureNumber(4 * hole!.mass / 3)}`}`;
+  }
+  function withMeasure(e: PnmEngine, quantity: Quantity, id: number): number {
+    createdByTool.push(e.add_measure(quantity, [id]));
+    return id;
+  }
   /** Adds a curve of the tropical plane by the numbers of its terms. */
   function addTropical(numbers: number[]): void {
     if (!engine) return;
@@ -2168,6 +2202,13 @@
     if (sidesCache?.key !== key) sidesCache = { key, runs: engine!.ask_plane('sides', new Float64Array()) };
     return sidesCache.runs;
   }
+  let edgesCache: { key: string; runs: Float64Array } | null = null;
+  /** The horizon of a black hole, its middle and the border of its diagram. */
+  function edgesNow(): Float64Array {
+    const key = JSON.stringify(snapshot.geometry?.plane);
+    if (edgesCache?.key !== key) edgesCache = { key, runs: engine!.ask_plane('edges', new Float64Array()) };
+    return edgesCache.runs;
+  }
   let ownGridCache: { key: string; grid: Float64Array } | null = null;
   /** The grid that a geometry with a module of its own has. */
   function ownGridNow(): Float64Array {
@@ -2219,8 +2260,13 @@
     }
     shapes.draw(context, screenAt, accent(), finger.matches, shapeRing);
   }
-  /** A tropical curve taken hold of by an edge or a vertex, and where. */
+  /** A tropical curve taken hold of by an edge or a vertex, or one of some signals, and where. */
   let curveGrab: { id: number; from: Vec2 } | null = null;
+  /** What can be pulled, and what that does. */
+  const PULLED: Partial<Record<BuiltKind, string>> = {
+    tropical_curve: 'Pull an edge or a vertex: the terms that are equal there change together',
+    signals: 'Pull a signal where it is sent: they all leave more often, or less',
+  };
   function pullCurve(at: Place): void {
     if (!engine || !curveGrab) return;
     const { id, from } = curveGrab;
@@ -2610,6 +2656,10 @@
   }
   $: extent = prime || JSON.stringify(snapshot.geometry?.polyhedron ?? { ...snapshot.geometry?.paper, colours: null });
   $: if (extent) followPanel(true);
+  /** Which of the two pictures of a black hole there is, and whether there is a hole: each has a size of its own. */
+  $: hole = snapshot.geometry?.plane?.horizon as { mass: number; penrose: number } | undefined;
+  $: picture = hole && `${hole.penrose > .5} ${hole.penrose > .5 && hole.mass === 0}`;
+  $: if (picture) followPanel();
   /** How far down the tools at the top reach. */
   const dockFoot = () => { const tools = document.querySelector<HTMLElement>('.dock'); return tools && tools.offsetTop < window.innerHeight / 2 ? tools.offsetTop + tools.offsetHeight : embedded ? 16 : 72; };
   /** The part of the canvas that the tools and the panel leave free, from the left edge to `right`. */
@@ -3636,7 +3686,8 @@
     const ckTime = family === 'cayley_klein' && documentT <= 0;
     if (curved && !ckTime) angleCache = null;
     else if (angleCache?.snapshot !== snapshot || angleCache.positions !== positions) angleCache = { snapshot, positions, angles: readHyperbolicAngles(snapshot.objects.some((o) => o.kind.type === 'angle' || o.kind.type === 'line_angle') ? engine.hyperbolic_angles() : []) };
-    if (family !== 'minkowski' && !ckTime) setSpacetime(null);
+    if (isSpacetime(family)) setSpacetime(new Map(), 0);
+    else if (family !== 'minkowski' && !ckTime) setSpacetime(null);
     else {
       setSpacetime(angleCache!.angles, ckTime ? Math.sqrt(-documentT) : 1);
       // A circle of spacetime is a hyperbola: the rubber band comes from the engine.
@@ -3739,6 +3790,7 @@
     drawConstruction(canvas, snapshot, shown, folded ? new Map() : straights, selectedId, { showGrid: gridP > 0 && !noGrid, showAxes: axesP > 0, bare: low, gridProgress: gridP, axesProgress: axesP, gridOf: `${family} ${place}`, ground: groundP > 0 && ground ? { share: eased(groundP), ...ground } : null }, view, new Set([...marqueeIds, ...timelineHighlight]), { hoverId, preview, pulses, reveals, sweeps, rounds, fades, ghosts: folded && paperShare ? [] : ghosts, pins: pins.draw(performance.now()), shadows: shadows3d, timeline: timelineAlpha ?? undefined, draw: timelineDraw ?? undefined, indicate: timelineIndicate ?? undefined, levels: litLevels(performance.now()), now: performance.now(), over: (context) => {
       const at = ring.id === null ? undefined : shown.get(ring.id);
       if (family === 'double_torus') drawSides(context, sidesNow(), screenAt);
+      if (family === 'horizon') drawEdges(context, edgesNow(), screenAt);
       drawShape(context);
       foldTool?.draw(context, screenAt, accent(), isManim());
       drawArrows(context);
@@ -4346,11 +4398,11 @@
       }
       const hit = first ?? hitTestCurve(snapshot, positions, straights, position.x, position.y, canvas.clientWidth, canvas.clientHeight, finger ? 16 : 8, view) ?? hitTestArea(snapshot, position.x, position.y, canvas.clientWidth, canvas.clientHeight, view);
       const hitObject = hit === null ? null : snapshot.objects.find((object) => object.id === hit) ?? null;
-      if (hitObject?.kind.type === 'built' && hitObject.kind.data.what === 'tropical_curve' && !layerBit(lockedLayers, hitObject.layer)) {
+      if (hitObject?.kind.type === 'built' && PULLED[hitObject.kind.data.what] && !layerBit(lockedLayers, hitObject.layer)) {
         engine.begin_action();
         selectedId = hitObject.id;
         curveGrab = { id: hitObject.id, from: position.world };
-        status = 'Pull an edge or a vertex: the terms that are equal there change together';
+        status = PULLED[hitObject.kind.data.what]!;
         canvas.setPointerCapture(event.pointerId);
         kick();
         return;

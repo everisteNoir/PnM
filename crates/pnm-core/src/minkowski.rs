@@ -311,7 +311,9 @@ impl Construction {
         through: ObjectId,
         index: u8,
     ) -> Result<ObjectId, GeometryError> {
-        if !self.is_minkowski() {
+        let kind = ObjectKind::NullLine { through, index };
+        let other = self.own_plane().is_some_and(|plane| plane.supports(&kind));
+        if !self.is_minkowski() && !other {
             return Err(GeometryError::InvalidProject(
                 "light lines belong to spacetime".into(),
             ));
@@ -320,7 +322,7 @@ impl Construction {
         if index > 1 {
             return Err(GeometryError::InvalidIntersectionIndex);
         }
-        self.push_object(ObjectKind::NullLine { through, index })
+        self.push_object(kind)
     }
 
     /// `point` boosted about `center` by `rapidity`.

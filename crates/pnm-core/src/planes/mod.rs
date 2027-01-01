@@ -7,12 +7,15 @@
 
 pub mod affine;
 pub mod double_torus;
+pub mod horizon;
 mod laid;
+mod lorentz;
 pub mod moulton;
 pub mod padic;
 pub(crate) mod raised;
 mod shared;
 pub mod tropical;
+pub mod universe;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -22,7 +25,9 @@ use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// The settings of a geometry that has a module here, in the file under its name.
+/// The settings of a geometry that has a module here, in the file under its name. They are copied about with the document, so
+/// the corners of a curve are kept in place too.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
@@ -31,6 +36,8 @@ pub enum PlaneConfig {
     DoubleTorus(double_torus::DoubleTorus),
     Padic(padic::Padic),
     Tropical(tropical::Tropical),
+    Universe(universe::Universe),
+    Horizon(horizon::Horizon),
 }
 
 impl PlaneConfig {
@@ -42,6 +49,8 @@ impl PlaneConfig {
             GeometryFamily::DoubleTorus => Self::DoubleTorus(Default::default()),
             GeometryFamily::Padic => Self::Padic(Default::default()),
             GeometryFamily::Tropical => Self::Tropical(Default::default()),
+            GeometryFamily::Universe => Self::Universe(Default::default()),
+            GeometryFamily::Horizon => Self::Horizon(Default::default()),
             _ => return None,
         })
     }
@@ -61,6 +70,8 @@ impl PlaneConfig {
             Self::DoubleTorus(_) => GeometryFamily::DoubleTorus,
             Self::Padic(_) => GeometryFamily::Padic,
             Self::Tropical(_) => GeometryFamily::Tropical,
+            Self::Universe(_) => GeometryFamily::Universe,
+            Self::Horizon(_) => GeometryFamily::Horizon,
         }
     }
 
@@ -71,6 +82,8 @@ impl PlaneConfig {
             Self::DoubleTorus(plane) => plane,
             Self::Padic(plane) => plane,
             Self::Tropical(plane) => plane,
+            Self::Universe(plane) => plane,
+            Self::Horizon(plane) => plane,
         }
     }
 }
@@ -85,6 +98,18 @@ pub enum Built {
     TropicalCurve,
     /// A p-adic triangle by its three corners.
     PadicTriangle,
+    /// What stays where it is in an expanding universe, by one event of it.
+    Galaxy,
+    /// What can be seen from an event: the light that has come since the beginning, and the farthest galaxies it is from.
+    ParticleHorizon,
+    /// The last light that reaches the galaxy of an event, however long one waits.
+    EventHorizon,
+    /// Light that one clock sends at equal times to another: the two, the time between and how many.
+    Signals,
+    /// What falls freely into a black hole from rest far away, by one event of it.
+    Faller,
+    /// What stays at its distance from a black hole, by one event of it.
+    Hovering,
 }
 
 /// What an object can be used as.
@@ -100,8 +125,10 @@ impl Built {
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
-            Self::TropicalCurve => Role::Curve,
-            Self::PadicTriangle => Role::Picture,
+            Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering => Role::Curve,
+            Self::PadicTriangle | Self::ParticleHorizon | Self::EventHorizon | Self::Signals => {
+                Role::Picture
+            }
         }
     }
 }
@@ -205,6 +232,11 @@ pub(crate) trait Plane {
     /// The place under a ray in the 3D view.
     fn under(&self, _c: &Construction, _origin: Vec3, _direction: Vec3) -> Option<Vec2> {
         None
+    }
+
+    /// Whether lengths come in kinds here, written as a proper distance `σ` or a proper time `τ`.
+    fn is_spacetime(&self) -> bool {
+        false
     }
 
     /// How the flat picture lies in space (see `Construction::flat_in_space`).

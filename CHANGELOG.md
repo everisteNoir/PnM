@@ -33,6 +33,13 @@ All notable changes to PnM are documented here.
   `docs/planes/padic.md`.
 - **Carry an arrow round.** In the hyperbolic plane, on the sphere and in every curved Riemann space the group Measure has a tool that carries an arrow
   round a polygon without ever turning it. It comes back turned all the same, by just the curvature inside, and the picture shows it on its way.
+- **Expanding universe.** A new folder, **Lorentz**, for geometries of space and time. Galaxies stand still and yet drift apart, for space grows under them,
+  and you shape by hand how fast. Light cones, signals between two galaxies with their redshift, and both horizons: how far one sees, and what will never
+  be seen. In 3D the universe is rolled up and as wide as it is at each time. See `docs/planes/universe.md`.
+- **Event horizon.** A black hole stands in the middle and space flows into it, so that light cones lean inwards and past the horizon nothing comes out. A
+  body falls in, a clock hovers outside, and the signals between them come ever more slowly until they stop. The slider **Mass** goes down to 0, which is
+  Minkowski's plane, and **Penrose** turns the picture into the diagram in which light goes at 45° everywhere. In 3D the cones stand round the hole. See
+  `docs/planes/horizon.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. **Add a map** puts a
   Möbius map among the mirrors, or takes maps alone. See `docs/planes/limit_set.md`.
