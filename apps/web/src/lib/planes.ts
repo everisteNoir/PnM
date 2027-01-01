@@ -6,7 +6,7 @@ import type { GeometryId } from './geometries';
 import { measureNumber } from './measure';
 import type { BuiltKind, Vec2 } from './types';
 
-export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon'>;
+export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'car'>;
 export type OwnSettings = Record<string, number>;
 
 export interface OwnSlider {
@@ -70,6 +70,14 @@ export const OWN: Record<OwnId, OwnPlane> = {
     }],
     says: ({ mass }) => (mass === 0 ? 'No mass and no hole: the plane of Minkowski' : `The horizon is at $r = 2M = ${Number((2 * mass).toFixed(2))}$`),
   },
+  // Whether it can reverse is a switch of its own.
+  car: {
+    sliders: [{
+      key: 'circle', name: 'Turning circle', label: 'Turning circle: the radius of the sharpest turn', min: 0, max: 3, step: .1,
+      marks: [{ at: 0, text: '0', name: 'Euclid' }, { at: 1, text: '1', name: 'usual' }, { at: 3, text: '3', name: 'wide' }],
+    }],
+    says: ({ circle, reverse }) => (circle === 0 ? 'It turns where it stands: every way is straight' : reverse ? 'The ways of Reeds and Shepp: with at most two changes of gear' : 'The ways of Dubins: at most three stretches'),
+  },
   moulton: {
     sliders: [{
       key: 'bend', name: 'Bend', label: 'Bend: how much a falling line changes its slope at the axis', min: 1, max: 3, step: .01,
@@ -98,5 +106,8 @@ export const BUILT: Record<BuiltKind, { name: string; /** The sign in front of i
   signals: { name: 'Signals', sign: '⇝', says: ([from, to], [every, count]) => `${count} from ${from.replace('P', '#')} to ${to.replace('P', '#')}, one in ${measureNumber(every)}` },
   faller: { name: 'Falling body', sign: '↯', says: ([event]) => `From rest far away, through ${event}` },
   hovering: { name: 'Hovering clock', sign: '⌷', says: ([event]) => `Stays at the distance of ${event}` },
+  car: { name: 'Car', sign: '▸', says: ([at], [heading]) => `On ${at}, looking to ${Math.round((heading * 180) / Math.PI + 360) % 360}°` },
+  drive: { name: 'Shortest way', sign: '↝', says: ([from, to]) => `From car ${from.replace('P', '#')} to car ${to.replace('P', '#')}` },
+  in_reach: { name: 'In reach', sign: '◖', says: ([car], [length]) => `Of car ${car.replace('P', '#')} with a drive of at most ${measureNumber(length)}` },
   affine_image: { name: 'Image', sign: '◦', says: ([point, a, b, c, d, e, f]) => `Image of ${point} under ${a} ${b} ${c} → ${d} ${e} ${f}` },
 };
