@@ -1,4 +1,4 @@
-import type { GeometryObject } from './types';
+import { likeKind, type GeometryObject } from './types';
 
 /** How the Objects list is organised. */
 export type GroupMode = 'type' | 'order' | 'dependency' | 'layer' | 'visibility';
@@ -53,7 +53,7 @@ export function groupObjects(objects: readonly GeometryObject[], mode: GroupMode
     case 'type': {
       const known = new Set<GeometryObject>();
       for (const category of CATEGORIES) {
-        const list = objects.filter((o) => category.kinds.includes(o.kind.type));
+        const list = objects.filter((o) => category.kinds.includes(likeKind(o)));
         list.forEach((o) => known.add(o));
         add(category.title, category.title, rowsOf(list));
       }

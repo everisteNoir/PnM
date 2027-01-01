@@ -584,6 +584,31 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'belt',
+    title: 'What touches goes on touching',
+    blurb: 'Circles and lines go in a direction here, like wheels and the belt round them. The green circle is the only one that goes along the belt and the line across it. Slide Grow: every radius gets larger by the same number, the wheels, the belt and the points too, and everything that touches goes on touching.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('laguerre');
+      const built = (what: string, of: number[], numbers: number[] = []) => engine.add_built(JSON.stringify([{ type: 'built', data: { what, of, numbers } }]))[0];
+      const [a, onA, b, onB, low, high] = [[-3.6, 0.3], [-5.2, 0.3], [3.4, -0.5], [4.3, -0.5], [1.5, -2.6], [1.9, 2.4]].map(([x, y]) => engine.add_point(x, y));
+      engine.set_label(a, 'A');
+      engine.set_label(b, 'B');
+      for (const point of [onB, low, high]) engine.set_hidden(point, true);
+      const wheels = [engine.add_circle(a, onA), engine.add_circle(b, onB)];
+      const belt = [0, 1].map((way) => built('common_tangent', wheels, [way])), across = engine.add_line(low, high);
+      const between = built('touching_circle', [belt[0], across, belt[1]]);
+      engine.set_style(wheels, JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style(belt, JSON.stringify({ color: '#f2b25e' }));
+      engine.set_style([between], JSON.stringify({ color: '#8ad6b4' }));
+      steps(engine, [
+        { action: 'draw', targets: wheels, duration_ms: 1800, caption: 'Two wheels that turn the same way' },
+        { action: 'draw', targets: belt, duration_ms: 2000, caption: 'The belt: one line there and one back' },
+        { action: 'draw', targets: [across, between], duration_ms: 2400, caption: 'Three lines with a direction have exactly one circle' },
+      ]);
+    },
+  },
+  {
     id: 'padic_triangle',
     title: 'Every triangle has two equal sides',
     blurb: 'Two numbers are close here when their last digits agree, so a distance is the size of the smallest square that has both points. The two longest sides of a triangle always come out equal. Drag a corner, or choose another prime.',

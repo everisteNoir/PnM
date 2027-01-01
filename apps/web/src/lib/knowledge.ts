@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -305,6 +305,20 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No midpoints, circles, lengths or angles, and no 3D view: the plane is not part of any space. GeoGebra export is not offered.',
     code: 'crates/pnm-core: planes/moulton.rs. Falling lines are straight once the right half is stretched, and that is how they are computed.',
+  },
+  {
+    id: 'laguerre',
+    name: 'Laguerre',
+    model: 'The flat plane, where a circle is its centre and a radius $r$ with a sign, and a point has $r = 0$',
+    tools: 'Points, lines, parallels, circles, centres and intersections. Besides them one that turns a direction round, the circle touching three lines, and the common tangents of two circles.',
+    summary: 'Every circle and every line goes in a direction. A circle that goes round anticlockwise has $r > 0$, one that goes clockwise $r < 0$. A circle and a line touch when they go the same way where they meet, and two circles when $d = |r_1 - r_2|$, with $d$ between their centres. A point is a circle like any other. So all radii can grow by the same number, and whatever touches goes on touching. Edmond Laguerre described this geometry of direction in 1880.',
+    ideas: [
+      { title: 'Grow', body: 'The slider adds a number to every radius, and each line goes as far to its right. A circle that goes clockwise shrinks to a point first, and comes out of it anticlockwise. The dots stay where they are, each inside the thin circle it has grown to. A point that was on a circle now touches it.' },
+      { title: 'Three lines, one circle', body: 'Four circles touch the three sides of a triangle, one inside and three outside. When the sides have a direction only one of them goes along all three. Turn a side round, and it is another of the four.' },
+      { title: 'Common tangents', body: 'Two circles have two at most: one goes from the first to the second and one back. Between the places of touch they are $\\sqrt{d^2 - (r_1 - r_2)^2}$ long, and that stays when both grow.' },
+    ],
+    missing: 'No segments or polygons, and nothing is measured. No circle that touches three others. Intersections are those at Grow 0; with larger radii they are circles that touch both curves. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/laguerre.rs. The figure is worked out once, with points of radius 0, and growing only changes how it is drawn.',
   },
   {
     id: 'double_torus',

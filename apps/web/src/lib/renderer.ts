@@ -534,7 +534,7 @@ export function hitTestCurve(
       if (lengthSquared === 0) continue;
       const t = Math.min(straight.max, Math.max(straight.min, ((x - pa.x) * dx + (y - pa.y) * dy) / lengthSquared));
       distance = Math.hypot(x - (pa.x + dx * t), y - (pa.y + dy * t));
-    } else if (hyperbolicShapes?.has(object.id) || object.kind.type === 'repeat') {
+    } else if ((hyperbolicShapes?.has(object.id) && !isPointObject(object)) || object.kind.type === 'repeat') {
       const run = hyperbolicShapes?.get(object.id) ?? joined((paper?.creases.get(object.id) ?? []).map((part) => part.run));
       // A polygon's outline closes on itself.
       // A glued polygon comes as rings that each end where they began.
@@ -1336,6 +1336,7 @@ export function drawConstruction(
     drawArrowhead(pen, maps, object, width, height, view, Math.min(1, alpha), progress);
   }
   if (extras.preview) drawPreview(pen, extras.preview, width, height, view);
+  for (const object of construction.objects) drawGrown(pen, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   const context = front;
   const dots: [Dot, GeometryObject, number][] = [];
   const light = glow();
@@ -2856,6 +2857,14 @@ function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: n
   }
 }
 
+/** A point of a Laguerre plane is a circle of radius 0: when all radii grow it is this thin circle, and the dot its centre. */
+function drawGrown(pen: Pen, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, on: boolean, alpha: number): void {
+  if (!isPointObject(object) || !hyperbolicShapes?.has(object.id) || alpha <= .003) return;
+  pen.beginPath();
+  traceCurve(pen, maps, object, width, height, view, progress, null);
+  pen.stroke(strokeOf(on, { ...toned(object, on), width: isManim() ? 2 : 1.1 }), Math.min(1, alpha) * .6);
+}
+
 /** Fades out the objects that were just deleted. */
 function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView, margin: number): void {
   const now = curveShapes();
@@ -2873,6 +2882,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         // Points exhale a ring as they go.
         const position = ghost.positions.get(object.id);
         if (!position) continue;
+        drawGrown(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
         for (const dot of dotsOf(ghost.positions, object, width, height, false, view, margin, alpha)) { drawDot(context, dot); setNameInk(context); drawPointName(context, dot, object, 1); context.globalAlpha = 1; }
         if (manim) continue;
         const p = screenPoint(position, width, height, view);
