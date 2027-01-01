@@ -664,6 +664,8 @@
   let mapped = false;
   if (!embedded) try { mapped = window.localStorage.getItem('pnm-geometry-view') === 'map'; } catch { /* Storage may be unavailable. */ }
   let picker: HTMLDivElement;
+  /** Puts the picker where there is room for it as it is now. */
+  let stand = (): void => {};
   /** The row of the table that belongs to the folder pointed at, by its kind of time. */
   let framed: 1 | -1 | null = null;
   /** How large the picker was before it changed: what leaves it keeps that size. */
@@ -679,6 +681,7 @@
     mapped = map;
     if (!embedded) try { window.localStorage.setItem('pnm-geometry-view', map ? 'map' : 'list'); } catch { /* Storage may be unavailable. */ }
     await tick();
+    stand();
     const now = picker.getBoundingClientRect(), timing = { duration: 460, easing: 'cubic-bezier(.22, 1, .36, 1)' };
     picker.animate({ inset: [`${box.top - now.top - 1}px ${now.right - box.right - 1}px ${now.bottom - box.bottom - 1}px ${box.left - now.left - 1}px`, '-1px'] }, { ...timing, pseudoElement: '::before' });
     for (const [id, to] of places()) {
@@ -702,7 +705,7 @@
 
   /** Lets the picker be as high as there is room for between the button and the toolbar, over which it only goes where that is little, and
    * keeps both its sides on the screen. */
-  function rises(node: HTMLElement, _shown: boolean) {
+  function rises(node: HTMLElement) {
     const measure = (): void => {
       // On a phone it stands in the panel, elsewhere in its button.
       const { top, left, width } = node.offsetParent!.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, wished = node.classList.contains('mapped') ? window.innerWidth / 2 : middle, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
@@ -714,7 +717,8 @@
     sizes.observe(node.closest('.bend-panel')!);
     sizes.observe(document.documentElement);
     measure();
-    return { update: measure, destroy: () => sizes.disconnect() };
+    stand = measure;
+    return { destroy: () => sizes.disconnect() };
   }
 
   /** Gives a Hilbert geometry another domain, or Funk's distance; the figure stays where it is. */
@@ -938,7 +942,7 @@
         {#if !embedded}<div class="plane-wrap">
           <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span><MathText text={nowName} /></span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
           {#if planeOpen === 'geometry'}
-            <div bind:this={picker} id="ck-table" use:rises={mapped} class="menu plane-menu ck-menu" class:mapped role="dialog" aria-label="Geometries" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 200 }}>
+            <div bind:this={picker} id="ck-table" use:rises class="menu plane-menu ck-menu" class:mapped role="dialog" aria-label="Geometries" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 200 }}>
               <div class="ck-view" role="radiogroup" aria-label="Show the geometries as">{#each [false, true] as on (on)}<button role="radio" aria-checked={mapped === on} class:on={mapped === on} tabindex={mapped === on ? 0 : -1} onclick={() => void showAs(on)} onkeydown={(event) => { if (event.key.startsWith('Arrow')) { event.preventDefault(); event.stopPropagation(); void showAs(!mapped); } }}>{on ? 'Map' : 'List'}</button>{/each}</div>
               {#if mapped}<div class="ck-page" out:stays><GeometryMap current={nineOf(nowCell) ?? entry} choose={pickOnMap} /></div>
               {:else}<div class="ck-page ck-listed" out:stays>

@@ -6187,7 +6187,9 @@ const TESTS = [
     const at = (id) => page.evaluate(`(() => { const t = document.querySelector('.map-tile[data-geometry="${id}"]'); t.scrollIntoView({ block: 'center' }); const r = t.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the map to come to rest');
     await rest();
-    let [x, y] = await at('hilbert');
+    const [left, right] = await page.evaluate(`(() => { const r = document.getElementById('ck-table').getBoundingClientRect(); return [r.left, innerWidth - r.right]; })()`);
+    expect(Math.abs(left - right) < 2, `the map has ${left} px on its left and ${right} px on its right`);
+    const [x, y] = await at('hilbert');
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await page.until(`document.querySelector('.map-words b')?.textContent.includes('Hilbert') && document.querySelectorAll('.map-tile.lit').length > 1 && !!document.querySelector('.map-link')`, 'what Hilbert is related to');
     await page.press(`.map-tile[data-geometry="${planned[0]}"]`);
