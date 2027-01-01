@@ -6,6 +6,9 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Always true**, in the panel of the objects: the figure is tried in 24 other positions, and what held in all of them is listed, such as three heights through
+  one point, three centres on one line or six points on one circle. What is so by how the figure is made is left out. Pick one to see it. It is a trial and not a
+  proof, in the Euclidean and the hyperbolic plane and on the sphere.
 - **Regions nearest to each point** (Voronoi) and **Triangles between neighbours** (Delaunay), under Polygon: choose any number of points and press Enter, or select
   them first and take the tool. They go by the distance of the geometry in use: the Euclidean and the hyperbolic plane, the sphere, planes between them, the normed
   planes, also in a wind, and the Hilbert geometries. They are in the globe and in exports too.

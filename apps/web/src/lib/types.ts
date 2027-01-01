@@ -369,6 +369,9 @@ export interface PnmEngine {
   add_line_angle(first: number, second: number): number;
   add_measure(quantity: string, targets: number[] | Uint32Array): number;
   /** Flat list, see `readMeasurements` in measure.ts; the value is NaN while undefined. */
+  /** Whether a figure of this geometry can be tried in other positions, and what held in all of them: `[{ relation, objects }]`. */
+  can_try(): boolean;
+  always_true(): string;
   add_nearest(points: number[] | Uint32Array, links: boolean): number;
   /** Per diagram of nearest places: `id, cells, [point, x, y, n, [x, y] * n] * cells, runs, [n, [x, y] * n] * runs`. */
   nearest_regions(): Float64Array;

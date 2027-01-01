@@ -156,7 +156,11 @@ impl Construction {
                 _ => self.spherical_curves(100.0, 0.25),
             };
             let two = |flat: &[f64]| {
-                let runs = flat.chunks_exact(2).map(|p| Vec2::new(p[0], p[1]));
+                let runs = flat
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|p| Vec2::new(p[0], p[1]));
                 let run: Vec<Vec2> = runs.filter(|p| p.is_finite()).collect();
                 let other = if run.len() > 3 {
                     run.len() / 3

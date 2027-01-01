@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
+  import Always from './Always.svelte';
   import MathText from './lib/MathText.svelte';
   import { creaseAngle, foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
   import { glide } from './lib/motion';
@@ -276,6 +277,8 @@
       {/if}
     </section>
   {/if}
+
+  <Always {engine} {snapshot} bind:selectedId bind:marqueeIds {redraw} />
 
   <section class="inspector-section properties-section">
     <div class="panel-heading"><strong>Properties</strong></div>

@@ -2480,6 +2480,18 @@ impl PnmEngine {
         self.construction.measure_name(oid(id))
     }
 
+    /// Whether a figure of this geometry can be tried in other positions.
+    pub fn can_try(&self) -> bool {
+        self.construction.can_try()
+    }
+
+    /// What held in many positions of the figure and not by how it is made: `[{ relation, objects }]`, with `line`, `point` or
+    /// `circle` for what the objects have in common.
+    pub fn always_true(&self) -> Result<String, JsValue> {
+        let found = self.construction.always_true().unwrap_or_default();
+        serde_json::to_string(&found).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     /// The regions of places nearest to some points, or with `links` lines between those whose regions touch.
     pub fn add_nearest(&mut self, points: Vec<u32>, links: bool) -> Result<u32, JsValue> {
         let ids: Vec<_> = points.into_iter().map(oid).collect();

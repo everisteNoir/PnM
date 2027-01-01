@@ -6363,6 +6363,23 @@ const TESTS = [
     await page.key('Delete');
     await page.untilDraft((list) => kinds(list) === 'point,point,point,nearest', 'the triangle to go');
   }],
+  ['tries a figure in other positions and lists what always holds', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), two = (id, type, data) => ({ id, kind: { type, data } });
+    const triangle = [point(1, -2, -1), point(2, 2, -1), point(3, -.5, 2), two(4, 'line', { start: 2, end: 3 }), two(5, 'line', { start: 3, end: 1 }), two(6, 'line', { start: 1, end: 2 })];
+    await openDraft(page, { family: 'euclidean', model: 'cartesian' }, [...triangle, ...[1, 2, 3].map((n) => two(6 + n, 'perpendicular', { through: n, reference: n + 3 }))]);
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    const button = `[...document.querySelectorAll('.inspector button')].find((b) => /^Try (the figure|again)/.test(b.textContent))`;
+    await page.until(`(() => { const b = ${button}; b?.scrollIntoView({ block: 'center' }); return !!b; })()`, 'the section');
+    await page.evaluate(`${button}.click()`);
+    await page.until(`[...document.querySelectorAll('.always-row')].map((e) => e.textContent).join('|').endsWith('through one point')`, 'the three heights through one point');
+    await page.evaluate(`document.querySelector('.always-row').click()`);
+    await page.until(`document.querySelector('button[aria-label="Delete selection"]')`, 'the heights to be picked');
+    // A plane without angles has no such trial.
+    await openDraft(page, { family: 'projective', model: 'projective_homogeneous' }, [point(1, -2, -1), point(2, 2, -1), point(3, -.5, 2)]);
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`document.querySelectorAll('.inspector .object-row').length >= 3`, 'the list of objects');
+    expect(!await page.evaluate(`!!${button}`), 'the projective plane offers it');
+  }],
   ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
     // Shown as on a desktop, where the system's bars take room.
     await page.send('Emulation.setScrollbarsHidden', { hidden: false });
