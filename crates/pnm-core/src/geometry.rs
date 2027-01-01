@@ -66,6 +66,8 @@ pub enum GeometryFamily {
     Universe,
     /// Space and time about a black hole (see `planes::horizon`).
     Horizon,
+    /// The plane of a car that has a turning circle (see `planes::car`).
+    Car,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

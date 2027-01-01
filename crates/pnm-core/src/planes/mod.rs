@@ -6,6 +6,7 @@
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
 pub mod affine;
+pub mod car;
 pub mod double_torus;
 pub mod horizon;
 mod laid;
@@ -38,6 +39,7 @@ pub enum PlaneConfig {
     Tropical(tropical::Tropical),
     Universe(universe::Universe),
     Horizon(horizon::Horizon),
+    Car(car::Car),
 }
 
 impl PlaneConfig {
@@ -51,6 +53,7 @@ impl PlaneConfig {
             GeometryFamily::Tropical => Self::Tropical(Default::default()),
             GeometryFamily::Universe => Self::Universe(Default::default()),
             GeometryFamily::Horizon => Self::Horizon(Default::default()),
+            GeometryFamily::Car => Self::Car(Default::default()),
             _ => return None,
         })
     }
@@ -72,6 +75,7 @@ impl PlaneConfig {
             Self::Tropical(_) => GeometryFamily::Tropical,
             Self::Universe(_) => GeometryFamily::Universe,
             Self::Horizon(_) => GeometryFamily::Horizon,
+            Self::Car(_) => GeometryFamily::Car,
         }
     }
 
@@ -84,6 +88,7 @@ impl PlaneConfig {
             Self::Tropical(plane) => plane,
             Self::Universe(plane) => plane,
             Self::Horizon(plane) => plane,
+            Self::Car(plane) => plane,
         }
     }
 }
@@ -110,6 +115,12 @@ pub enum Built {
     Faller,
     /// What stays at its distance from a black hole, by one event of it.
     Hovering,
+    /// A car by the place in the middle of its rear axle and the direction it looks in.
+    Car,
+    /// The shortest way from one car to another.
+    Drive,
+    /// Where a car can be after a drive of at most some length.
+    InReach,
 }
 
 /// What an object can be used as.
@@ -125,10 +136,15 @@ impl Built {
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
-            Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering => Role::Curve,
-            Self::PadicTriangle | Self::ParticleHorizon | Self::EventHorizon | Self::Signals => {
-                Role::Picture
+            Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering | Self::Drive => {
+                Role::Curve
             }
+            Self::PadicTriangle
+            | Self::ParticleHorizon
+            | Self::EventHorizon
+            | Self::Signals
+            | Self::Car
+            | Self::InReach => Role::Picture,
         }
     }
 }
