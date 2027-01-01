@@ -1399,6 +1399,8 @@ impl Construction {
                     };
                     let most = if self.is_polyhedral() {
                         self.polyhedron_meetings(first, second).len() as u8
+                    } else if let Some(plane) = self.own_plane() {
+                        plane.meetings(self, first, second).len() as u8
                     } else {
                         2
                     };

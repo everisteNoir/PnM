@@ -8,7 +8,10 @@
 pub mod affine;
 pub mod double_torus;
 pub mod moulton;
+pub mod padic;
+pub(crate) mod raised;
 mod shared;
+pub mod tropical;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -25,6 +28,8 @@ pub enum PlaneConfig {
     Affine(affine::Affine),
     Moulton(moulton::Moulton),
     DoubleTorus(double_torus::DoubleTorus),
+    Padic(padic::Padic),
+    Tropical(tropical::Tropical),
 }
 
 impl PlaneConfig {
@@ -34,6 +39,8 @@ impl PlaneConfig {
             GeometryFamily::Affine => Self::Affine(Default::default()),
             GeometryFamily::Moulton => Self::Moulton(Default::default()),
             GeometryFamily::DoubleTorus => Self::DoubleTorus(Default::default()),
+            GeometryFamily::Padic => Self::Padic(Default::default()),
+            GeometryFamily::Tropical => Self::Tropical(Default::default()),
             _ => return None,
         })
     }
@@ -51,6 +58,8 @@ impl PlaneConfig {
             Self::Affine(_) => GeometryFamily::Affine,
             Self::Moulton(_) => GeometryFamily::Moulton,
             Self::DoubleTorus(_) => GeometryFamily::DoubleTorus,
+            Self::Padic(_) => GeometryFamily::Padic,
+            Self::Tropical(_) => GeometryFamily::Tropical,
         }
     }
 
@@ -59,6 +68,8 @@ impl PlaneConfig {
             Self::Affine(plane) => plane,
             Self::Moulton(plane) => plane,
             Self::DoubleTorus(plane) => plane,
+            Self::Padic(plane) => plane,
+            Self::Tropical(plane) => plane,
         }
     }
 }
@@ -69,6 +80,10 @@ impl PlaneConfig {
 pub enum Built {
     /// Where a point goes by the affine map that takes three points to three others: the point, the three, the others.
     AffineImage,
+    /// A tropical curve by the numbers of its terms 1, x, y, x², xy, y², and for degree 3 also x³, x²y, xy², y³.
+    TropicalCurve,
+    /// A p-adic triangle by its three corners.
+    PadicTriangle,
 }
 
 /// What an object can be used as.
@@ -84,6 +99,8 @@ impl Built {
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
+            Self::TropicalCurve => Role::Curve,
+            Self::PadicTriangle => Role::Picture,
         }
     }
 }
@@ -134,6 +151,11 @@ pub(crate) trait Plane {
     /// The same for any object.
     fn object_defined(&self, c: &Construction, id: ObjectId) -> bool;
 
+    /// The most often that two curves meet.
+    fn most_meetings(&self) -> usize {
+        4
+    }
+
     /// Where two curves meet, in the order that the number of an intersection counts.
     fn meetings(&self, c: &Construction, first: ObjectId, second: ObjectId) -> Vec<Vec2>;
 
@@ -181,6 +203,19 @@ pub(crate) trait Plane {
 
     /// The figure of `c` when these settings take the place of its own. The places of its points stay unless this says otherwise.
     fn changed(&self, _c: &mut Construction) {}
+
+    /// The numbers of a built object after it has been taken hold of within `reach` of `from` and pulled to `to`; `None` for
+    /// one that is not moved so.
+    fn pulled(
+        &self,
+        _c: &Construction,
+        _id: ObjectId,
+        _from: Vec2,
+        _to: Vec2,
+        _reach: f64,
+    ) -> Option<Vec<f64>> {
+        None
+    }
 
     /// What the app wants to know of this geometry alone.
     fn ask(&self, _c: &Construction, _what: &str, _with: &[f64]) -> Vec<f64> {
@@ -268,6 +303,53 @@ impl Construction {
             return Err(error);
         }
         Ok(id)
+    }
+
+    fn numbers_of(&mut self, id: ObjectId) -> Option<&mut Vec<f64>> {
+        match &mut self.objects.iter_mut().find(|o| o.id == id)?.kind {
+            ObjectKind::Built { numbers, .. } => Some(numbers),
+            _ => None,
+        }
+    }
+
+    /// Gives an object that only this geometry can build other numbers, as many as it has.
+    pub fn set_numbers(&mut self, id: ObjectId, to: Vec<f64>) -> Result<(), GeometryError> {
+        let fits = |now: &Vec<f64>| now.len() == to.len() && to.iter().all(|n| n.is_finite());
+        if !self.numbers_of(id).is_some_and(|now| fits(now)) {
+            return Err(GeometryError::InvalidProject(
+                "this object does not have such numbers".into(),
+            ));
+        }
+        let was = self.numbers_of(id).map(|now| std::mem::replace(now, to));
+        let fits = self.validate_plane();
+        if let (true, Some(now), Some(was)) = (fits.is_err(), self.numbers_of(id), was) {
+            *now = was;
+        }
+        fits
+    }
+
+    /// Pulls such an object by the place `from` on it, or within `reach` of it, to `to`. What it `began` with are the numbers
+    /// it had when it was taken hold of.
+    pub(crate) fn pull_built(
+        &mut self,
+        id: ObjectId,
+        began: Option<Vec<f64>>,
+        [from, to]: [Vec2; 2],
+        reach: f64,
+    ) -> Result<(), GeometryError> {
+        let mut start = self.clone();
+        if let (Some(now), Some(began)) = (start.numbers_of(id), began) {
+            *now = began;
+        }
+        let pulled = start
+            .own_plane()
+            .and_then(|plane| plane.pulled(&start, id, from, to, reach));
+        match pulled {
+            Some(numbers) if to.is_valid() => self.set_numbers(id, numbers),
+            _ => Err(GeometryError::Refused(
+                "this cannot be taken hold of here".into(),
+            )),
+        }
     }
 
     /// Whether the geometry of this document has a module here that computes its figures.
