@@ -74,6 +74,12 @@ fn exponent(term: usize) -> Vec2 {
     Vec2::new(f64::from(i), f64::from(j))
 }
 
+/// Whether two terms that are equal do not have the edge there because of one on their line, which is `over` them: it is
+/// larger, or as large and not between the two.
+fn hides((i, j): (usize, usize), k: usize, over: f64, slack: f64) -> bool {
+    over > slack || over >= -slack && !(i < k && k < j)
+}
+
 /// Twice the area of the smallest convex polygon round some points.
 fn doubled_area(mut points: Vec<(i32, i32)>) -> i32 {
     points.sort_unstable();
@@ -254,7 +260,7 @@ impl Poly {
                 max = max.min(-rise / slope);
             } else if slope < 0.0 {
                 min = min.max(-rise / slope);
-            } else if rise > slack || rise >= -slack && !(terms.0 < k && k < terms.1) {
+            } else if hides(terms, k, rise, slack) {
                 return None;
             }
         }
@@ -307,19 +313,33 @@ impl Poly {
     /// When the edge is not there, the place is where these two terms are closest to being the largest. An edge goes away by
     /// becoming a point, and from there on another pair has one that grows through that point, so the place follows without
     /// a jump.
+    ///
+    /// Of terms on one line, as 1, x, x² and x³ are, every two that follow each other are equal along one of as many parallel
+    /// lines, some of which may be one, and those move without a jump. The place is at the line of the first two from the
+    /// first term of its pair on, whichever pair has that line now.
     pub fn place(&self, parameter: f64) -> Option<Vec2> {
         let mut pair = self.pairs().nth(parameter.floor() as usize)?;
-        let share = parameter - parameter.floor();
+        let (first, share) = (pair.0, parameter - parameter.floor());
         for _ in 0..MOST_TERMS {
             if let Some(edge) = self.edge(pair) {
                 return Some(edge.place(edge.reading(share)));
             }
             let (at, along, _) = self.tie(pair);
             let leads = self.leads(pair, at, along);
-            let level = leads
+            let slack = self.slack(at);
+            // One on the line of the two that is larger, or as large and outside of them, has this edge instead of one of them.
+            let beside = leads
                 .iter()
-                .filter(|(_, _, slope)| *slope == 0.0)
+                .filter(|(k, over, slope)| *slope == 0.0 && hides(pair, *k, *over, slack))
                 .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((k, ..)) = beside {
+                pair = if *k <= first {
+                    (*k, pair.1)
+                } else {
+                    (pair.0, *k)
+                };
+                continue;
+            }
             // Where a term that grows and one that falls are equal, as high above the two as they ever are.
             let rising = leads.iter().filter(|(_, _, slope)| *slope > 0.0);
             let crossing = rising
@@ -331,18 +351,7 @@ impl Poly {
                     })
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0));
-            match (level, crossing) {
-                (Some((k, over, _)), crossing) if crossing.is_none_or(|(c, _)| *over >= c) => {
-                    // The three are on one line: the edge of this one and an outer one runs beside.
-                    pair = if *k < pair.0 {
-                        (*k, pair.1)
-                    } else {
-                        (pair.0, *k)
-                    };
-                }
-                (_, Some((_, s))) => return Some(at + along * s),
-                _ => return None,
-            }
+            return crossing.map(|(_, s)| at + along * s);
         }
         None
     }

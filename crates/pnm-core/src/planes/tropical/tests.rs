@@ -217,6 +217,56 @@ fn a_held_place_passes_from_one_edge_to_another_without_a_jump() {
 }
 
 #[test]
+fn a_held_place_does_not_jump_when_terms_on_one_line_overtake_each_other() {
+    // x² and x³ are equal on x = 0, where 1 and x are both 1 larger, and one of these a little more than the other. Of the
+    // three lines x = c - 1, 1/2, 1/2 on which the largest of the four changes, the third belongs to x² and x³.
+    for c in [1.0 - 1e-6, 1.0, 1.0 + 1e-6] {
+        let curve = Poly::new(&[c, 1.0, -9.0, 0.0, -9.0, -9.0, 0.0, -9.0, -9.0, -9.0]).unwrap();
+        // The pairs with 1, x and y are 9 + 8 + 7, and then x² with xy, y², x³.
+        let p = curve.place(26.5).unwrap();
+        assert!((p.x - 0.5).abs() < 1e-5, "{c} {p:?}");
+    }
+    // y and x²y are equal on x = 0, xy is 1 larger there, and 1 and y² are equal at y = 0 and c larger.
+    let low = -9.0;
+    for c in [1.0 - 1e-6, 1.0, 1.0 + 1e-6] {
+        let curve = Poly::new(&[c, low, 0.0, low, 1.0, c, low, 0.0, low, low]).unwrap();
+        // The pairs with 1 and x are 9 + 8, and then y with x², xy, y², x³, x²y.
+        let p = curve.place(21.5).unwrap();
+        assert!(p.distance(v(-1.0, 0.0)) < 1e-5, "{c} {p:?}");
+    }
+}
+
+#[test]
+fn a_held_place_never_jumps_while_a_curve_changes() {
+    let (mut dice, steps) = (Dice(11), 800);
+    for grid in GRIDS {
+        for degree in [2, 3, 3] {
+            let [from, to] = [0, 1].map(|_| dice.curve(degree, grid));
+            let at = |step: usize| {
+                let share = step as f64 / steps as f64;
+                let numbers = from.numbers().iter().zip(to.numbers());
+                let between: Vec<f64> = numbers.map(|(a, b)| a + (b - a) * share).collect();
+                Poly::new(&between).unwrap()
+            };
+            let change = from.numbers().iter().zip(to.numbers());
+            let change = change.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max) / steps as f64;
+            for k in 0..from.range() as usize {
+                let places = (0..=steps).map(|s| at(s).place(k as f64 + 0.3).unwrap());
+                let places: Vec<Vec2> = places.collect();
+                for (step, pair) in places.windows(2).enumerate() {
+                    // No place goes more than some tens of times as far as the numbers do.
+                    let far = pair[0].distance(pair[1]);
+                    assert!(
+                        far < 60.0 * change,
+                        "{grid} {from:?} {to:?} {k} {step} {far}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_picture_of_a_line_is_an_ordinary_one_on_logarithmic_axes() {
     // At the base e the line with the vertex (1, -1) is the image of ±x/e ±e y = 1.
     let sides = amoeba::sides(&Poly::line(v(1.0, -1.0)), 1.0, 0.005);
