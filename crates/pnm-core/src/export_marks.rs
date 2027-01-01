@@ -307,8 +307,11 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
         let value = measured.value.unwrap_or(f64::NAN);
         // In spacetime a length is written by its kind: a proper distance, a proper time, or none.
         let spacetime = (construction.geometry.family == GeometryFamily::Minkowski
-            || construction.ck_spacetime())
-            && quantity != Some(Quantity::Area);
+            || construction.ck_spacetime()
+            || construction
+                .plane_rules()
+                .is_some_and(|plane| plane.is_spacetime()))
+            && !matches!(quantity, Some(Quantity::Area | Quantity::Redshift));
         // A number at infinity, or where the model shows nothing (NaN), is not written.
         if !measured.anchor.x.is_finite()
             || measured.anchor.x.abs().max(measured.anchor.y.abs()) > FAR

@@ -236,7 +236,8 @@ export interface DualFigure { points: PointPositions; straights: StraightGeometr
 let dual: DualFigure | null = null;
 let dualProgress = 1;
 export function setDual(figure: DualFigure | null, progress = 1): void { dual = figure; dualProgress = progress; }
-/** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute. */
+/** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute; 0 where it does not run
+ *  alike everywhere, and is not drawn. */
 let lightSlope = 1;
 export function setSpacetime(angles: Map<number, AngleShape> | null, slope = 1): void { spacetime = angles; lightSlope = slope; }
 
@@ -1074,7 +1075,7 @@ export function drawConstruction(
     if (axesP > 0.002 && share < 1) {
       const there = Math.min(1, axesP * 1.6) * (1 - share), far = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
       // Light runs at `lightSlope`: as time becomes absolute it lies down flat.
-      const rise = far * Math.min(1, lightSlope), run = far * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
+      const rise = far * Math.min(1, lightSlope), run = lightSlope && far * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
       context.beginPath();
       context.setLineDash([3, 7]);
       context.moveTo(cx - run, cy + rise);

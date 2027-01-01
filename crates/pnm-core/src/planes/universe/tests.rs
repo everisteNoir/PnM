@@ -411,14 +411,17 @@ fn it_is_entered_from_the_flat_plane_and_left_again() {
     c.add_line(a, b).unwrap();
     c.add_circle(a, b).unwrap();
     let before = point(&mut c, 1.0, -1.0);
-    // The circle means nothing here, and the last point is from before the beginning.
+    // The circle means nothing here, and the last point, which is from before the beginning, comes to it.
     let blocked = c.switched(GeometryFamily::Universe, false).unwrap();
-    assert_eq!(blocked.unwrap_err().objects.len(), 2);
+    assert_eq!(blocked.unwrap_err().objects.len(), 1);
     let inside = c.switched(GeometryFamily::Universe, true).unwrap().unwrap();
-    assert_eq!(inside.objects().len(), 3);
-    assert!(inside.get(before).is_none());
+    assert_eq!(inside.objects().len(), 4);
+    assert_eq!(
+        inside.own_plane().unwrap().positions(&inside)[&before],
+        Vec2::new(1.0, EARLIEST)
+    );
     let flat = inside.switched(GeometryFamily::Euclidean, false).unwrap();
-    assert_eq!(flat.unwrap().objects().len(), 3);
+    assert_eq!(flat.unwrap().objects().len(), 4);
     // A point that is pulled below the beginning stays at it.
     let plane = Universe::default();
     assert_eq!(
@@ -459,5 +462,32 @@ fn in_space_the_universe_goes_round_once_and_is_as_wide_as_it_is_large() {
     c.add_built(Built::Galaxy, vec![p], Vec::new()).unwrap();
     for rise in [0.0, 0.4, 1.0] {
         assert_eq!(c.plane_items(rise).len(), 3);
+    }
+}
+
+/// A time is written as `τ` and a length as `σ`, flat and in space, and the redshift as what it is.
+#[test]
+fn intervals_are_written_by_their_kind() {
+    let mut c = universe("matter");
+    let (a, b) = (point(&mut c, 0.0, 1.0), point(&mut c, 0.0, 4.0));
+    c.add_measure(Quantity::Distance, vec![a, b]).unwrap();
+    let horizon = c
+        .add_built(Built::ParticleHorizon, vec![b], Vec::new())
+        .unwrap();
+    c.add_measure(Quantity::Radius, vec![horizon]).unwrap();
+    let galaxies = [-1.0, 0.5].map(|x| {
+        let event = point(&mut c, x, 1.0);
+        c.add_built(Built::Galaxy, vec![event], Vec::new()).unwrap()
+    });
+    let light = c
+        .add_built(Built::Signals, galaxies.to_vec(), vec![1.0, 2.0])
+        .unwrap();
+    c.add_measure(Quantity::Redshift, vec![light]).unwrap();
+    let svg = crate::export::to_svg(&c, &crate::export::ExportOptions::default()).unwrap();
+    let items = c.own_plane().unwrap().items(&c, 1.0);
+    let words: Vec<&str> = items.iter().filter_map(|i| i.label.as_deref()).collect();
+    for text in ["τ = 3", "σ = 12", "1+z = 2.25"] {
+        assert!(svg.contains(text), "{text} is not in the picture");
+        assert!(words.contains(&text), "{text} is not among {words:?}");
     }
 }

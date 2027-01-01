@@ -6120,25 +6120,25 @@ const TESTS = [
     const list = async () => { if (!(await page.evaluate(`!!document.querySelector('.geo-list')`))) await page.press('button[aria-label="Geometry"]'); await page.until(`!!document.querySelector('.geo-list')`, 'the list of geometries'); };
     const folders = () => page.evaluate(`[...document.querySelectorAll('.geo-list .geo-head')].map((head) => head.querySelector('b').textContent + ': ' + [...(document.getElementById(head.getAttribute('aria-controls'))?.querySelectorAll('.geo-row') ?? [])].map((row) => row.dataset.geometry).join(' ')).join(' | ')`);
     await list();
-    const all = 'Riemann: torus mobius klein_bottle double_torus strings polyhedral holes wormhole wheel | Finsler: lp hexagonal hilbert | Without lengths: affine projective moulton inversive | Other numbers: finite tropical padic | Constructions: origami';
+    const all = 'Riemann: torus mobius klein_bottle double_torus strings polyhedral holes wormhole wheel | Finsler: lp hexagonal hilbert | Lorentz: universe | Without lengths: affine projective moulton inversive | Other numbers: finite tropical padic | Constructions: origami';
     const reopen = async () => {
       await page.key('Escape');
       await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
       await list();
     };
     // All of them are closed at first, and one that is opened stays so on this device.
-    expect((await folders()) === 'Riemann:  | Finsler:  | Without lengths:  | Other numbers:  | Constructions: ', `at first the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler:  | Lorentz:  | Without lengths:  | Other numbers:  | Constructions: ', `at first the list is ${await folders()}`);
     const fold = () => page.press('.geo-head[aria-controls="geo-finsler"]');
     await fold();
     await page.until(`document.querySelectorAll('#geo-finsler .geo-row').length === 3 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.id === 'geo-finsler')`, 'the folder to open');
     await reopen();
-    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Without lengths:  | Other numbers:  | Constructions: ', `with one folder open the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Lorentz:  | Without lengths:  | Other numbers:  | Constructions: ', `with one folder open the list is ${await folders()}`);
     await fold();
     await page.until(`!document.querySelector('#geo-finsler')`, 'the folder to close');
     await openFolders(page);
     expect((await folders()) === all, `the list is ${await folders()}`);
     const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
-    const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, double_torus: `family === 'double_torus'`, affine: `family === 'affine'`, moulton: `family === 'moulton'`, tropical: `family === 'tropical'`, padic: `family === 'padic'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, origami: `family === 'origami'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
+    const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, double_torus: `family === 'double_torus'`, affine: `family === 'affine'`, moulton: `family === 'moulton'`, tropical: `family === 'tropical'`, padic: `family === 'padic'`, universe: `family === 'universe'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, origami: `family === 'origami'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
     // From one to the next; a flow has no place on the finite plane, and the last two begin a new drawing.
     for (const [id, test] of Object.entries(leads)) {
       if (id === 'finite' || id === 'hilbert' || id === 'projective') await start(page);
@@ -6182,7 +6182,7 @@ const TESTS = [
     const tiles = await page.evaluate(`[...document.querySelectorAll('.map-tile')].map((t) => [t.dataset.geometry, t.getAttribute('aria-disabled') === 'true'])`);
     const ready = tiles.filter(([, planned]) => !planned).map(([id]) => id), planned = tiles.filter(([, planned]) => planned).map(([id]) => id);
     expect(new Set(tiles.map(([id]) => id)).size === tiles.length, `a geometry is on the map twice: ${tiles}`);
-    for (const id of ['euclidean', 'torus', 'double_torus', 'hilbert', 'affine', 'moulton', 'tropical', 'padic', 'origami']) expect(ready.includes(id), `${id} is not on the map: ${ready}`);
+    for (const id of ['euclidean', 'torus', 'double_torus', 'hilbert', 'affine', 'moulton', 'tropical', 'padic', 'universe', 'origami']) expect(ready.includes(id), `${id} is not on the map: ${ready}`);
     expect(planned.length > 0, 'nothing planned is on the map');
     const at = (id) => page.evaluate(`(() => { const t = document.querySelector('.map-tile[data-geometry="${id}"]'); t.scrollIntoView({ block: 'center' }); const r = t.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the map to come to rest');
@@ -6201,7 +6201,7 @@ const TESTS = [
     await page.until(`document.querySelector('.map-tile.current')?.dataset.geometry === 'moulton'`, 'the map with the plane in use');
   }],
   ['builds in each of the planes with a module of its own, moves its slider, and keeps both', async (page) => {
-    for (const [name, family, key] of [['Affine', 'affine'], ['Moulton', 'moulton', 'bend'], ['Two-holed torus', 'double_torus', 'flat'], ['Tropical', 'tropical', 'thin'], ['p-adic', 'padic', 'p']]) {
+    for (const [name, family, key] of [['Affine', 'affine'], ['Moulton', 'moulton', 'bend'], ['Two-holed torus', 'double_torus', 'flat'], ['Tropical', 'tropical', 'thin'], ['p-adic', 'padic', 'p'], ['Expanding universe', 'universe', 'Faster']]) {
       await start(page);
       await choose(page, name);
       const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
@@ -6213,8 +6213,13 @@ const TESTS = [
       const built = await page.untilDraft((list) => list.some((o) => o.kind.type === 'line'), `a line in ${name}`);
       if (key) {
         const before = await page.evaluate(`JSON.stringify(${geometry}.plane)`);
-        await page.evaluate(`document.querySelector('.bend-panel input[type="range"]').focus()`);
-        for (let i = 0; i < 3; i++) await page.key(await page.evaluate(`(() => { const r = document.activeElement; return +r.value < +r.max ? 'ArrowRight' : 'ArrowLeft'; })()`));
+        // The growth of a universe is one of three, and the others have a slider.
+        const preset = family === 'universe';
+        if (preset) {
+          await page.press('[aria-label="Growth"] button', key);
+          await page.until(`document.querySelector('[aria-label="Growth"] .current')?.textContent === '${key}'`, `the growth ${key}`);
+        } else await page.evaluate(`document.querySelector('.bend-panel input[type="range"]').focus()`);
+        for (let i = 0; i < 3 && !preset; i++) await page.key(await page.evaluate(`(() => { const r = document.activeElement; return +r.value < +r.max ? 'ArrowRight' : 'ArrowLeft'; })()`));
         await page.until(`JSON.stringify(${geometry}.plane) !== ${JSON.stringify(before)}`, `the slider of ${name}`);
         await bent(page);
       }
@@ -6246,6 +6251,39 @@ const TESTS = [
     expect(pulled.length === 1, `pulling the curve made ${kinds(pulled)}`);
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => numbers(list) === before, 'one undo to bring it back');
+  }],
+  ['shapes the growth of a universe by hand, and has an event horizon only where it speeds up', async (page) => {
+    const geometry = { family: 'universe', model: 'own_plane', plane: { universe: { nodes: [[.5, .63], [1.5, 1.31], [4, 2.52], [8, 4]].map(([x, y]) => ({ x, y })) } } };
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), built = (id, what, of, numbers = []) => ({ id, kind: { type: 'built', data: { what, of, numbers } } });
+    await openDraft(page, geometry, [point(1, -1, 1), point(2, .5, 1), built(3, 'galaxy', [1]), built(4, 'galaxy', [2]), built(5, 'signals', [3, 4], [.5, 5]), { id: 6, kind: { type: 'measure', data: { quantity: 'redshift', targets: [5] } } }]);
+    await bent(page);
+    const nodes = `JSON.stringify(JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.universe.nodes)`, before = await page.evaluate(nodes);
+    // The node of the time 4 is pulled down and to the right.
+    const at = (t, a) => page.evaluate(`(() => { const r = document.querySelector('canvas.outline').getBoundingClientRect(); return [r.x + (16 + 20.6 * ${t}) * r.width / 232, r.y + (140 - 20.6 * ${a}) * r.height / 156]; })()`);
+    await page.drag(await at(4, 2.52), await at(4.6, 1.8));
+    await page.until(`${nodes} !== ${JSON.stringify(before)}`, 'the curve to follow');
+    const [, , third] = JSON.parse(await page.evaluate(nodes));
+    expect(Math.abs(third.x - 4.6) < .15 && Math.abs(third.y - 1.8) < .15, `the node went to ${JSON.stringify(third)}`);
+    await page.key('z', 'ctrl');
+    await page.until(`${nodes} === ${JSON.stringify(before)}`, 'one undo to bring it back');
+    // With matter alone all light arrives some day.
+    const horizon = async () => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Event horizon');
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+      await page.click(860, 360);
+    };
+    await horizon();
+    await page.until(`document.body.innerText.includes('There is no such horizon')`, 'the reason why there is no horizon');
+    expect((await page.objects()).length === 6, `a horizon that is not there left ${kinds(await page.objects())}`);
+    await page.key('Escape');
+    await page.press('[aria-label="Growth"] button', 'Faster');
+    await page.until(`document.querySelector('[aria-label="Growth"] .current')?.textContent === 'Faster'`, 'growth that speeds up');
+    await horizon();
+    const made = await page.untilDraft((list) => list.length === 9, 'the horizon with its event and its size');
+    expect(made.some((o) => o.kind.data.what === 'event_horizon') && made.at(-1).kind.data.quantity === 'radius', `the tool made ${kinds(made)}`);
   }],
   ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
     // Shown as on a desktop, where the system's bars take room.
@@ -6309,7 +6347,7 @@ const TESTS = [
         await check(name);
         await page.press('button[aria-label="Geometry"]');
       }
-      for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive', 'Affine', 'Moulton', 'Two-holed torus', 'Tropical', 'p-adic']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(name); }
+      for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive', 'Affine', 'Moulton', 'Two-holed torus', 'Tropical', 'p-adic', 'Expanding universe']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(name); }
       await page.key('k', 'ctrl');
       await check('the commands');
       await page.key('Escape');

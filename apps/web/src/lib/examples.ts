@@ -502,6 +502,28 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'redshift',
+    title: 'Light that grows with space',
+    blurb: 'Time goes up. The galaxies stay where they are and yet drift apart, for space grows under them. A sends a signal every half unit of time, and B gets them more and more slowly: this is the redshift. Shape the curve of the growth, or pull a signal.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('universe');
+      const built = (what: string, of: number[], numbers: number[] = []) => engine.add_built(JSON.stringify([{ type: 'built', data: { what, of, numbers } }]))[0];
+      const events = [-5, -3, -1, 0.5, 3, 5].map((x) => engine.add_point(x, 1)), galaxies = events.map((event) => built('galaxy', [event]));
+      engine.set_label(events[2], 'A');
+      engine.set_label(events[3], 'B');
+      for (const i of [0, 1, 4, 5]) engine.set_hidden(events[i], true);
+      const light = built('signals', [galaxies[2], galaxies[3]], [0.5, 5]);
+      engine.add_measure('redshift', [light]);
+      engine.set_style(galaxies, JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style([light], JSON.stringify({ color: '#f2b25e' }));
+      steps(engine, [
+        { action: 'draw', targets: galaxies, duration_ms: 2200, caption: 'Galaxies at rest, while space grows' },
+        { action: 'draw', targets: [light], duration_ms: 3000, caption: 'Five signals: sent evenly, and received more and more slowly' },
+      ]);
+    },
+  },
+  {
     id: 'padic_triangle',
     title: 'Every triangle has two equal sides',
     blurb: 'Two numbers are close here when their last digits agree, so a distance is the size of the smallest square that has both points. The two longest sides of a triangle always come out equal. Drag a corner, or choose another prime.',

@@ -91,6 +91,17 @@ impl Universe {
         })
     }
 
+    /// The universe with these nodes, `t, a` of each: the one a change by hand began with. Without any it is this one.
+    fn begun(&self, nodes: &[f64]) -> Option<Self> {
+        if nodes.is_empty() {
+            return Some(*self);
+        }
+        let (pairs, rest) = nodes.as_chunks::<2>();
+        let nodes: Vec<Vec2> = pairs.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        let nodes = Corners::new(&nodes).filter(|_| rest.is_empty())?;
+        Some(Self { nodes }).filter(Plane::is_valid)
+    }
+
     /// The curve with its handle `index` dragged to `to`, and where the handle is then: a node, or a place between two that
     /// becomes one. It stops where `a` would shrink or grow too fast. A node that comes to one of its neighbours is gone.
     fn dragged(&self, index: usize, to: Vec2) -> Option<(Vec<Vec2>, Vec2)> {
@@ -348,6 +359,8 @@ impl World for Cosmos {
         const ALL: f64 = f64::INFINITY;
         const STILL: Vec2 = Vec2::new(0.0, 1.0);
         let beside = |reach: f64| [reach, -reach].map(|x| Vec2::new(e.x + x, e.y));
+        // How far it is: what the size of a horizon measures.
+        let apart = |reach: f64| Path::level(self, e, 0.0, reach);
         match what {
             Built::Galaxy => Path::from(self, e, STILL, -ALL, ALL).map(Made::Path),
             Built::ParticleHorizon => {
@@ -356,15 +369,18 @@ impl World for Cosmos {
                 let light = light.filter_map(|way| Path::from(self, e, way, -ALL, 0.0));
                 let far = beside(reach).into_iter();
                 let far = far.filter_map(|at| Path::from(self, at, STILL, -ALL, ALL));
-                Some(Made::Picture(light.chain(far).collect()))
+                Some(Made::Picture(
+                    light.chain(far).chain(apart(reach)).collect(),
+                ))
             }
             Built::EventHorizon => {
-                let places = beside(self.until_end(e.y)?);
+                let reach = self.until_end(e.y)?;
+                let places = beside(reach);
                 // From the right it goes to the left, and from the left to the right.
                 let ways = [1, 0].map(|i| self.light(e)[i]);
                 let light = places.into_iter().zip(ways);
                 let light = light.filter_map(|(at, way)| Path::from(self, at, way, -ALL, ALL));
-                Some(Made::Picture(light.collect()))
+                Some(Made::Picture(light.chain(apart(reach)).collect()))
             }
             _ => None,
         }
@@ -471,6 +487,10 @@ impl Plane for Universe {
             })
     }
 
+    fn is_spacetime(&self) -> bool {
+        true
+    }
+
     fn supports(&self, kind: &ObjectKind) -> bool {
         supports(
             kind,
@@ -493,10 +513,6 @@ impl Plane for Universe {
     fn admit(&self, at: Vec2) -> Option<Vec2> {
         let at = Vec2::new(at.x, at.y.max(EARLIEST));
         (at.x.abs() <= FAR && at.y <= FAR).then_some(at)
-    }
-
-    fn takes(&self, at: Vec2) -> bool {
-        self.admit(at) == Some(at)
     }
 
     fn positions(&self, c: &Construction) -> HashMap<ObjectId, Vec2> {
@@ -631,23 +647,23 @@ impl Plane for Universe {
                 out.extend(nodes.chain(sides).flat_map(|(at, kind)| [at.x, at.y, kind]));
                 out
             }
-            // Where the handle is then, and the nodes.
-            ("dragged", [handle, t, a]) => {
-                let dragged = self.dragged(*handle as usize, Vec2::new(*t, *a));
+            // Where the handle is then, and the nodes; before the drag they were the last numbers.
+            ("dragged", [handle, t, a, from @ ..]) => {
+                let begun = self.begun(from);
+                let dragged = begun.and_then(|u| u.dragged(*handle as usize, Vec2::new(*t, *a)));
                 dragged.map_or_else(Vec::new, |(nodes, at)| {
                     [vec![at.x, at.y], flat(&nodes)].concat()
                 })
             }
-            // The nodes on the way to a universe with a name, which at the end are its own.
-            ("toward", [which, part]) => {
+            // The nodes on the way to a universe with a name, which at the end are its own; the last numbers are those it
+            // comes from.
+            ("toward", [which, part, from @ ..]) => {
                 let name = NAMES.get(*which as usize).copied();
-                name.and_then(Self::named).map_or_else(Vec::new, |other| {
-                    if *part >= 1.0 {
-                        flat(other.nodes.as_slice())
-                    } else {
-                        flat(&self.toward(&other, *part))
-                    }
-                })
+                match (name.and_then(Self::named), self.begun(from)) {
+                    (Some(other), _) if *part >= 1.0 => flat(other.nodes.as_slice()),
+                    (Some(other), Some(begun)) => flat(&begun.toward(&other, *part)),
+                    _ => Vec::new(),
+                }
             }
             ("name", []) => {
                 let name = NAMES

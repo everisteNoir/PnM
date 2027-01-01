@@ -3,9 +3,10 @@
  * set, and what is said about it. Their settings are kept in `geometry.plane`, as in a file: `{ moulton: { bend: 2 } }`.
  */
 import type { GeometryId } from './geometries';
+import { measureNumber } from './measure';
 import type { BuiltKind, Vec2 } from './types';
 
-export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic'>;
+export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe'>;
 export type OwnSettings = Record<string, number>;
 
 export interface OwnSlider {
@@ -57,6 +58,11 @@ export const OWN: Record<OwnId, OwnPlane> = {
     }],
     says: ({ p }) => `The distance is $1/${p}^k$ when the last $k$ digits agree`,
   },
+  // It is set by its curve.
+  universe: {
+    sliders: [],
+    says: () => '$ds^2 = -dt^2 + a(t)^2\\,dx^2$ · the curve is $a$',
+  },
   moulton: {
     sliders: [{
       key: 'bend', name: 'Bend', label: 'Bend: how much a falling line changes its slope at the axis', min: 1, max: 3, step: .01,
@@ -68,14 +74,20 @@ export const OWN: Record<OwnId, OwnPlane> = {
 
 /** The tools with a picture of what is being drawn, by the number that the engine knows them by. */
 export const OWN_TOOLS = ['segment', 'line', 'ray', 'circle'];
+/** Those that are of space and time. */
+export const isSpacetime = (id: string): boolean => id === 'universe';
 export const isOwn = (id: string): id is OwnId => id in OWN;
 /** The settings of a document in such a geometry. */
-export const ownSettings = (geometry: { family: string; plane?: Record<string, Record<string, number | Vec2>> } | undefined): OwnSettings | null =>
+export const ownSettings = (geometry: { family: string; plane?: Record<string, Record<string, number | Vec2 | Vec2[]>> } | undefined): OwnSettings | null =>
   (geometry && isOwn(geometry.family) ? (geometry.plane?.[geometry.family] as OwnSettings | undefined) ?? null : null);
 
 /** What only these geometries build, in words. `says` is given what it is made of. */
 export const BUILT: Record<BuiltKind, { name: string; /** The sign in front of it in the list. */ sign: string; says: (of: string[], numbers: number[]) => string }> = {
   tropical_curve: { name: 'Curve', sign: '⋎', says: (_, numbers) => (numbers.length === 6 ? 'A conic by its six numbers' : 'A cubic by its ten numbers') },
   padic_triangle: { name: 'Triangle', sign: '△', says: (corners) => `Triangle ${corners.join(' ')}` },
+  galaxy: { name: 'Galaxy', sign: '✦', says: ([event]) => `At rest, through ${event}` },
+  particle_horizon: { name: 'Particle horizon', sign: '⌄', says: ([event]) => `The farthest whose light has come to ${event}` },
+  event_horizon: { name: 'Event horizon', sign: '⌃', says: ([event]) => `The farthest whose light will still come to ${event}` },
+  signals: { name: 'Signals', sign: '⇝', says: ([from, to], [every, count]) => `${count} from ${from.replace('P', '#')} to ${to.replace('P', '#')}, one in ${measureNumber(every)}` },
   affine_image: { name: 'Image', sign: '◦', says: ([point, a, b, c, d, e, f]) => `Image of ${point} under ${a} ${b} ${c} → ${d} ${e} ${f}` },
 };

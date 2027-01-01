@@ -20,7 +20,6 @@ export interface Planned { id: PlannedId; name: string; says: string; icon: stri
 export const PLANNED: Planned[] = [
   { id: 'closed', name: 'Closed spaces', says: 'See yourself from behind, in space', icon: '<path d="M4 8.500 12 4l8 4.500v7L12 20l-8-4.500Z" /><path d="M8.500 11 12 9l3.500 2v3L12 16l-3.500-2Z" /><path d="M4 8.500 8.500 11M20 8.500 15.500 11M12 20v-4" />' },
   { id: 'refraction', name: 'Refraction', says: 'Light bends at water and glass', icon: '<path d="M3 12h18" opacity=".6" /><path d="M5 3.500 12 12l3.500 8.500" /><path d="M12 5v14" stroke-dasharray="1.500 2.200" opacity=".6" />' },
-  { id: 'universe', name: 'Expanding universe', says: 'Galaxies at rest drift apart', icon: '<path d="M9.500 20.500c0-6-1-11-6-17M14.500 20.500c0-6 1-11 6-17M12 20.500v-17" /><ellipse cx="12" cy="20.500" rx="2.500" ry=".8" /><path d="M3.500 3.500c0 1.600 17 1.600 17 0" />' },
   { id: 'horizon', name: 'Event horizon', says: 'Light cones tip over as you fall in', icon: '<path d="M9 3.500v17" stroke-dasharray="2 2" /><path d="M14 16l3-6.500 3 6.500M9 16l1-6.500 4 5M3.500 15l2-6 2 2" />' },
   { id: 'rotating', name: 'Rotating black hole', says: 'Quicker with the spin than against it', icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><path d="M12 4.500a7.500 7.500 0 1 1-6.500 3.700M12 4.500 9.500 3M12 4.500 9.800 6.500" />' },
   { id: 'car', name: 'Car', says: 'You cannot park sideways', icon: '<rect x="6" y="9" width="12" height="6" rx="2" transform="rotate(-20 12 12)" /><path d="M4 20.500c4 0 4-4 8-4.500" stroke-dasharray="2 2" />' },
@@ -40,7 +39,7 @@ export const FRAMES: Frame[] = [
   { id: 'riemann', ...folder('riemann'), of: RIEMANN },
   { id: 'finsler', ...folder('finsler'), of: [...RIEMANN, 'lp', 'hexagonal', 'hilbert', 'rotating'] },
   { id: 'galilei', name: '', says: 'one time for everybody', of: ['co_minkowski', 'galilean', 'co_euclidean'], bare: true },
-  { id: 'lorentz', name: 'Lorentz', says: 'space and time, for each place', of: ['universe', 'horizon', 'de_sitter', 'minkowski', 'anti_de_sitter'] },
+  { id: 'lorentz', ...folder('lorentz'), of: ['universe', 'horizon', 'de_sitter', 'minkowski', 'anti_de_sitter'] },
   { id: 'subriemann', name: 'Sub-Riemannian', says: 'only some ways to go', of: ['car', 'heisenberg'] },
   { id: 'unmeasured', ...folder('unmeasured'), of: ['affine', 'projective', 'moulton', 'inversive', 'laguerre'] },
   { id: 'numbers', ...folder('numbers'), of: ['finite', 'tropical', 'padic'] },

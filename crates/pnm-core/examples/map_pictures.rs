@@ -207,6 +207,19 @@ fn digits(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), Geometry
     tag(c, triangle, CIRCLE)
 }
 
+/// In a universe: two galaxies, and a signal that goes from one to the other and back.
+fn galaxies(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let start = 0.5 + 0.6 * (1.0 - (turn * TAU).cos());
+    for side in [-1.0, 1.0] {
+        let event = c.add_point(Vec2::new(side * plate.radius, start))?;
+        let galaxy = c.add_built(Built::Galaxy, vec![event], Vec::new())?;
+        let light = c.add_null_line(event, u8::from(side > 0.0))?;
+        tag(c, galaxy, CIRCLE)?;
+        tag(c, light, TRIANGLE)?;
+    }
+    Ok(())
+}
+
 /// What a geometry with a module of its own answers, as runs; what begins them is told by `skip` numbers.
 fn asked(c: &Construction, what: &str, with: &[f64], skip: usize) -> Vec<Vec<Vec2>> {
     let all = c.ask_plane(what, with);
@@ -597,6 +610,18 @@ fn plates() -> Vec<Plate> {
                 10.0 * (1.0 - 0.85 / 3.0) / 2.0,
                 0.0,
                 (zero, 5.2),
+            )
+        },
+        Plate {
+            build: galaxies,
+            ground: |c| asked(c, "grid", &[-3.2, 0.0, 3.2, 6.4, 1.0], 1),
+            ..plate(
+                "universe",
+                || Construction::new_plane(PlaneConfig::Universe(Default::default())),
+                at(0.0, 2.2),
+                1.0,
+                0.0,
+                (at(0.0, 3.2), 3.2),
             )
         },
         Plate {

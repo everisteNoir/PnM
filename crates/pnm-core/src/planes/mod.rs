@@ -220,6 +220,11 @@ pub(crate) trait Plane {
         None
     }
 
+    /// Whether lengths come in kinds here, written as a proper distance `σ` or a proper time `τ`.
+    fn is_spacetime(&self) -> bool {
+        false
+    }
+
     /// How the flat picture lies in space (see `Construction::flat_in_space`).
     fn lies(&self, _c: &Construction) -> Option<(f64, u8, Vec2)> {
         None

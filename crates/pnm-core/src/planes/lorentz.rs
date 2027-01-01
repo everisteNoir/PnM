@@ -321,7 +321,6 @@ impl Path {
     }
 
     /// All events with the same `s`: those of one moment, or those of one place.
-    #[allow(dead_code)] // for a clock that stays at its distance from a hole
     pub fn level<W: World + ?Sized>(world: &W, at: Vec2, lo: f64, hi: f64) -> Option<Self> {
         Self::followed(world, at, Vec2::new(1.0, 0.0), [lo, hi], false)
     }
@@ -830,7 +829,8 @@ impl<W: World> Figure<W> {
             let first = c.get(targets[0]).map(|o| &o.kind);
             let measured = match (quantity, first) {
                 (Quantity::Redshift, _) => self.pictures.get(&targets[0]).and_then(|picture| {
-                    let light = picture.paths.first()?;
+                    // Beside the last of them: where the first one starts are the clocks and their names.
+                    let light = picture.paths.last()?;
                     let half = light.at(world, light.range().1 / 2.0).at;
                     Some((picture.stretch?, world.lay(half)))
                 }),

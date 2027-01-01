@@ -1066,7 +1066,7 @@
       <Slider min={0} max={PRIMES.length - 1} value={PRIMES.indexOf(prime)} label="p: the prime that the plane counts by" said={String(prime)} begin={() => engine?.begin_action()} put={(to) => setPrime(PRIMES[to])} marks={PRIMES.map((p, at) => ({ at, text: String(p), pick: () => { engine?.begin_action(); setPrime(p); } }))} />
       <p class="bend-note"><MathText text={finiteSays(prime)} /></p>
     {:else if own && engine && isOwn(family)}
-      <OwnPlanePanel {engine} id={family} settings={own} {refresh} say={(words) => (status = words)} />
+      <OwnPlanePanel {engine} {snapshot} id={family} settings={own} {refresh} say={(words) => (status = words)} />
     {:else if inversive}
       <div class="domain-row" role="radiogroup" aria-label="Kind of flow">
         {#each FLOWS as entry (entry.kind)}

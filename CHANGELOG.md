@@ -22,6 +22,9 @@ All notable changes to PnM are documented here.
   3D the curve is the edge of a roof. See `docs/planes/tropical.md`.
 - **p-adic.** Two numbers are close when their last digits agree. Every triangle has two equal sides, every point of a circle is its centre, and two
   lines can miss each other though they are not parallel. For p = 2, 3, 5 or 7, and in 3D the tree of digits. See `docs/planes/padic.md`.
+- **Expanding universe.** A new folder, **Lorentz**, for geometries of space and time. Galaxies stand still and yet drift apart, for space grows under them,
+  and you shape by hand how fast. Light cones, signals between two galaxies with their redshift, and both horizons: how far one sees, and what will never
+  be seen. In 3D the universe is rolled up and as wide as it is at each time. See `docs/planes/universe.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. See `docs/planes/limit_set.md`.
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool
