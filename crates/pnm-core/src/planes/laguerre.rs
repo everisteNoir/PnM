@@ -11,7 +11,7 @@
 use super::raised::{dressed, figure as laid, ground};
 use super::shared::{angle, cross, dot, heading, left, packed, unit, Kept};
 use super::{Built, Drawn, Plane};
-use crate::space::{Item, ItemKind, Vec3};
+use crate::space::{Item, Vec3};
 use crate::{
     intersect_curves, Construction, Curve, GeometryError, GeometryObject, ObjectId, ObjectKind,
     Vec2, RELATIVE_TOLERANCE,
@@ -33,10 +33,12 @@ const CORNERS: std::ops::RangeInclusive<f64> = 24.0..=2000.0;
 /// The square that the 3D view shows: how far it reaches, and that by how far the figure does.
 const WINDOW: std::ops::RangeInclusive<f64> = 5.0..=40.0;
 const ROOM: f64 = 1.25;
-/// How strong the planes of the lines and the lines of a cone are, and how many a cone has.
-const FACES: f64 = 0.16;
+/// How strong the planes of the lines, the lines of a cone and the circles of points are, and how many lines a plane and a
+/// cone are made of.
+const RULED: f64 = 0.28;
 const CONE: f64 = 0.35;
-const CONE_LINES: usize = 24;
+const RING: f64 = 0.6;
+const LINES: usize = 24;
 /// How far up and down the plane of a line is shown at least.
 const LEAST_RISE: f64 = 1.5;
 
@@ -492,7 +494,7 @@ impl Plane for Laguerre {
     }
 
     /// The flat picture on the ground. Over the middle of each circle stands its place in space, as high as its radius, at the
-    /// top of a cone; the plane of a line goes through the line.
+    /// top of a cone; the plane of a line goes through the line. It is ruled and not a face, so that it hides nothing.
     fn items(&self, c: &Construction, rise: f64) -> Vec<Item> {
         let figure = figure_of(c);
         let room = self.room(&figure);
@@ -522,15 +524,19 @@ impl Plane for Laguerre {
                 let laid = run.iter().copied().map(flat);
                 laid.collect()
             });
-            out.push(dressed(object, Item::polyline(None, runs.collect())));
+            let ring = Item {
+                opacity: RING,
+                ..Item::polyline(None, runs.collect())
+            };
+            out.push(dressed(object, ring));
         }
         let mut cones = Vec::new();
         for object in c.objects.iter().filter(|o| !o.hidden) {
             if let Some(cycle) = figure.cycles.get(&object.id) {
                 let cycle = cycle.grown(self.grow);
                 let top = Vec3::new(cycle.at.x, cycle.at.y, rise * cycle.radius);
-                let sides = (0..CONE_LINES).map(|i| {
-                    let way = heading(TAU * i as f64 / CONE_LINES as f64);
+                let sides = (0..LINES).map(|i| {
+                    let way = heading(TAU * i as f64 / LINES as f64);
                     vec![top, flat(cycle.at + way * cycle.radius.abs())]
                 });
                 let cone = Item {
@@ -553,17 +559,17 @@ impl Plane for Laguerre {
                 };
                 let high = rise * room.high;
                 let at = |p: Vec2, z: f64| Vec3::new(p.x, p.y, z);
-                let ring = vec![
-                    at(a - side, -high),
-                    at(b - side, -high),
-                    at(b + side, high),
-                    at(a + side, high),
-                ];
-                let face = Item {
-                    kind: ItemKind::Polygon { ring },
-                    ..Item::point(None, flat(Vec2::ZERO))
-                };
-                out.push(ground(face, FACES * rise));
+                let rules = (0..=LINES).map(|i| {
+                    let foot = a + (b - a) * (i as f64 / LINES as f64);
+                    vec![at(foot - side, -high), at(foot + side, high)]
+                });
+                let rims = [(side * -1.0, -high), (side, high)]
+                    .map(|(aside, z)| vec![at(a + aside, z), at(b + aside, z)]);
+                let plane = Item::polyline(None, rules.chain(rims).collect());
+                let color = object.style.as_ref().and_then(|s| s.color.clone());
+                let mut plane = ground(plane, RULED * rise);
+                plane.color = color.or(plane.color);
+                out.push(plane);
             }
         }
         out.extend(cones);

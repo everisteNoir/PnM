@@ -363,9 +363,9 @@ export const TRAITS: Record<GeometryId, Traits> = {
     framed: () => 'The whole figure', inSpace: '',
   },
   laguerre: {
-    curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    curved: () => true, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
     welcome: 'The Laguerre plane — circles and lines go in a direction, and a point is a circle of radius 0: let all radii grow together, and what touches goes on touching',
-    framed: () => 'The whole figure', inSpace: '',
+    framed: () => 'The whole figure', inSpace: 'Every circle is a point over its middle, as high as its radius · a line is a plane at 45°, and what touches it lies in it · drag to orbit · pick a tool to build, or drag a point',
   },
   origami: {
     curved: () => false, grid: null, axes: false, globe: false, paper: true, sheet: true, edge: () => null, step: null,

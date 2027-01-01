@@ -1,6 +1,7 @@
 use super::super::PlaneConfig;
 use super::*;
 use crate::geometry::GeometryFamily;
+use crate::space::ItemKind;
 
 const NEAR: f64 = 1e-9;
 
@@ -324,16 +325,18 @@ fn in_space_a_circle_stands_as_high_as_its_radius_in_the_planes_of_its_lines() {
         });
         let top = top.unwrap();
         assert!(top.sub(Vec3::new(1.0, 1.0, 1.0 + grow)).length() < NEAR);
-        let faces = items.iter().filter_map(|item| match &item.kind {
-            ItemKind::Polygon { ring } => Some(ring),
+        // After the rim of the ground, which is one run.
+        let planes = items.iter().filter_map(|item| match &item.kind {
+            ItemKind::Polyline { runs } if item.id.is_none() && runs.len() > 1 => Some(runs),
             _ => None,
         });
-        let faces: Vec<_> = faces.collect();
-        assert_eq!(faces.len(), sides.len());
-        for ring in faces {
-            let normal = ring[1].sub(ring[0]).cross(ring[3].sub(ring[0]));
+        let planes: Vec<_> = planes.collect();
+        assert_eq!(planes.len(), sides.len());
+        for rules in planes {
+            let (first, second) = (&rules[0], &rules[1]);
+            let normal = first[1].sub(first[0]).cross(second[0].sub(first[0]));
             let normal = normal.scale(1.0 / normal.length());
-            assert!(normal.dot(top.sub(ring[0])).abs() < 1e-6);
+            assert!(normal.dot(top.sub(first[0])).abs() < 1e-6);
             // At 45° to the ground.
             assert!((normal.z.abs() - 0.5_f64.sqrt()).abs() < NEAR);
         }
@@ -347,8 +350,7 @@ fn in_space_a_circle_stands_as_high_as_its_radius_in_the_planes_of_its_lines() {
         assert!(flat.iter().all(|item| match &item.kind {
             ItemKind::Point { position } | ItemKind::Label { position } => on_ground(position),
             ItemKind::Polyline { runs } => runs.iter().flatten().all(on_ground),
-            ItemKind::Polygon { ring } => ring.iter().all(on_ground) && item.opacity == 0.0,
-            ItemKind::Cone { .. } => false,
+            ItemKind::Polygon { .. } | ItemKind::Cone { .. } => false,
         }));
     }
 }

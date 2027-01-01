@@ -42,7 +42,7 @@ All notable changes to PnM are documented here.
   `docs/planes/horizon.md`.
 - **Laguerre.** Circles and lines go in a direction, and a point is a circle of radius 0. The slider **Grow** lets all radii grow together, and what touches
   goes on touching. Three lines have exactly one circle that goes along all of them, two circles have at most two common tangents, and a tool turns a
-  direction round. See `docs/planes/laguerre.md`.
+  direction round. In 3D a circle is a point as high as its radius. See `docs/planes/laguerre.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. **Add a map** puts a
   Möbius map among the mirrors, or takes maps alone. See `docs/planes/limit_set.md`.

@@ -21,10 +21,14 @@ Points, lines, parallels, circles by centre and point, centres, intersections, a
 
 There are no segments or measurements, and no circle that touches three others. On leaving for another geometry the directions are dropped.
 
+## In 3D
+
+A circle is a point over its middle, as high as its radius, at the top of a cone at 45° whose foot is the circle. Those that go clockwise are below the ground. A line is a plane at 45° through it, and what touches the line lies in that plane. Grow lifts all of it.
+
 ## What the app can ask
 
 `ask_plane("preview", [kind, x0, y0, x1, y1])`: the curve before it is built, `kind` 1 line, 3 circle about the first place.
 
 ## In the engine
 
-`crates/pnm-core/src/planes/laguerre.rs`. The figure is solved once, at Grow 0. Objects of its own are `built` with `what`: `turned_line` (two points), `turned_circle` (centre, point), `touching_circle` (three lines), `common_tangent` (two circles or points, and 0 or 1).
+`crates/pnm-core/src/planes/laguerre.rs`. The example is **What touches goes on touching**, two wheels with their belt. The figure is solved once, at Grow 0. Objects of its own are `built` with `what`: `turned_line` (two points), `turned_circle` (centre, point), `touching_circle` (three lines), `common_tangent` (two circles or points, and 0 or 1).
