@@ -341,8 +341,14 @@ fn what_is_asked_of_a_curve() {
     let terms = c.ask_plane("terms", &[id, -9.0, -9.0, 9.0, 9.0]);
     assert_eq!(terms.len(), 6 * 5);
     assert!(terms.iter().all(|n| n.is_finite()));
-    let line = c.ask_plane("line", &[0.0, 0.0, 2.0, 1.0]);
+    let line = c.ask_plane("preview", &[1.0, 0.0, 0.0, 2.0, 1.0]);
     assert_eq!(line.len(), 16);
+    // Right to the vertex (1, 0), and up the slope.
+    let segment = c.ask_plane("preview", &[0.0, 0.0, 0.0, 2.0, 1.0]);
+    assert_eq!(segment, [0.0, 0.0, 1.0, 0.0, 2.0, 1.0]);
+    assert!(c
+        .ask_plane("preview", &[3.0, 0.0, 0.0, 2.0, 1.0])
+        .is_empty());
     assert!(c.ask_plane("something", &[id]).is_empty());
 }
 

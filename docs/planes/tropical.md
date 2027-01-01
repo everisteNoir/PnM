@@ -56,7 +56,7 @@ Over every place stands the largest of the terms of one curve there. That is a c
 
 | What | With | Answer |
 |---|---|---|
-| `line`, `segment` | `x0, y0, x1, y1` | The line or segment through two places that are not in the figure yet, as runs |
+| `preview` | `kind, x0, y0, x1, y1` | The segment (`kind` 0) or line (1) through two places that are not in the figure yet, as runs |
 | `edges` | `id` of a line, segment or curve | For each edge `i0, j0, i1, j1, weight, length, x0, y0, x1, y1`: the exponents of its two terms, how many steps there are between them, its lattice length (infinite for a ray) and its ends as drawn |
 | `vertices` | `id` | `x, y, multiplicity` of each vertex |
 | `terms` | `id, x0, y0, x1, y1` | For each term `i, j, number, x, y`: its exponents, its number, and the middle of its region in that window, where it can be written; NaN when the region is not there |

@@ -57,14 +57,14 @@ The height is the count of digits. Every square has a node over its middle, tied
 
 ## What the app can ask
 
-`ask_plane(what, with)`. A square is `x, y, half, level`: its middle, half its side, and how deep it is.
+`ask_plane(what, with)`.
 
 | What | With | Answer |
 |---|---|---|
-| `grid` | `pixels per unit, x0, y0, x1, y1` | The squares of the plane in that window, of every level whose squares have at least 8 pixels, the largest first. Its lines are best drawn fainter the deeper they are, and faded in from 8 pixels on |
-| `squares` | `id, pixels per unit, x0, y0, x1, y1` | The squares of a line in that window, as small as 3 pixels; of a circle its square; of a triangle its one or two, the larger first. `curves` has the same for the whole plane as outlines, with no more than 800 of a line, so for what is zoomed in ask here |
+| `grid` | `x0, y0, x1, y1, step` | The outlines of the squares of the plane in that window, the largest first, of every level whose squares are no smaller than a quarter of `step`. Each begins with NaN and then 1 for a square of the deepest of these levels, which fades in, else 0 |
+| `squares` | `id, pixels per unit, x0, y0, x1, y1` | The squares of a line in that window, as small as 3 pixels, as `x, y, half, level`: the middle, half the side, and how deep it is; of a circle its square; of a triangle its one or two, the larger first. `curves` has the same for the whole plane as outlines, with no more than 800 of a line, so for what is zoomed in ask here |
 | `place` | `x, y, pixels per unit` | The point that a place of the picture means: the digits that can be seen there, and then 0. Ask this before a point is added or dragged, so that it has simple numbers |
-| `line`, `circle` | `x0, y0, x1, y1, pixels per unit` | What goes through two places that are not in the figure yet, as outlines with NaN, NaN between them |
+| `preview` | `kind, x0, y0, x1, y1` | The line (`kind` 1) through two places that are not in the figure yet, or the circle (3), as outlines with NaN, NaN between them |
 | `number` | `id` of a point | How many digits are known, and then `x, y` for each of them, the last one first |
 | `sides` | `id` of a triangle | The `k` of the sides `1/pᵏ`, from the first corner to the second, the second to the third, the third to the first |
 
