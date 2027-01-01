@@ -527,6 +527,10 @@ impl Construction {
                         | ObjectKind::PaperEdge { .. }
                         | ObjectKind::Arc { .. }
                         | ObjectKind::Semicircle { .. }
+                        | ObjectKind::Built {
+                            what: Built::Drive | Built::InReach,
+                            ..
+                        }
                 ) || first.is_circle()
             }
             Quantity::Perimeter | Quantity::Turn => matches!(first, ObjectKind::Polygon { .. }),

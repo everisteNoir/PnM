@@ -6,6 +6,7 @@
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
 pub mod affine;
+pub mod car;
 pub mod double_torus;
 pub mod horizon;
 pub mod laguerre;
@@ -40,6 +41,7 @@ pub enum PlaneConfig {
     Universe(universe::Universe),
     Horizon(horizon::Horizon),
     Laguerre(laguerre::Laguerre),
+    Car(car::Car),
 }
 
 impl PlaneConfig {
@@ -54,6 +56,7 @@ impl PlaneConfig {
             GeometryFamily::Universe => Self::Universe(Default::default()),
             GeometryFamily::Horizon => Self::Horizon(Default::default()),
             GeometryFamily::Laguerre => Self::Laguerre(Default::default()),
+            GeometryFamily::Car => Self::Car(Default::default()),
             _ => return None,
         })
     }
@@ -76,6 +79,7 @@ impl PlaneConfig {
             Self::Universe(_) => GeometryFamily::Universe,
             Self::Horizon(_) => GeometryFamily::Horizon,
             Self::Laguerre(_) => GeometryFamily::Laguerre,
+            Self::Car(_) => GeometryFamily::Car,
         }
     }
 
@@ -89,6 +93,7 @@ impl PlaneConfig {
             Self::Universe(plane) => plane,
             Self::Horizon(plane) => plane,
             Self::Laguerre(plane) => plane,
+            Self::Car(plane) => plane,
         }
     }
 }
@@ -123,6 +128,12 @@ pub enum Built {
     TouchingCircle,
     /// A line that touches two circles, either of which can be a point: from the first to the second (0) or back (1).
     CommonTangent,
+    /// A car by the place in the middle of its rear axle and the direction it looks in.
+    Car,
+    /// The shortest way from one car to another.
+    Drive,
+    /// Where a car can be after a drive of at most some length.
+    InReach,
 }
 
 /// What an object can be used as.
@@ -146,12 +157,17 @@ impl Built {
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
-            Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering => Role::Curve,
+            Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering | Self::Drive => {
+                Role::Curve
+            }
             Self::TurnedLine | Self::TurnedCircle => Role::Curve,
             Self::TouchingCircle | Self::CommonTangent => Role::Curve,
-            Self::PadicTriangle | Self::ParticleHorizon | Self::EventHorizon | Self::Signals => {
-                Role::Picture
-            }
+            Self::PadicTriangle
+            | Self::ParticleHorizon
+            | Self::EventHorizon
+            | Self::Signals
+            | Self::Car
+            | Self::InReach => Role::Picture,
         }
     }
 }
@@ -255,6 +271,17 @@ pub(crate) trait Plane {
     /// The place under a ray in the 3D view.
     fn under(&self, _c: &Construction, _origin: Vec3, _direction: Vec3) -> Option<Vec2> {
         None
+    }
+
+    /// The same while something is held that is at `held`: where places have heights of their own it stays at its height.
+    fn under_held(
+        &self,
+        c: &Construction,
+        origin: Vec3,
+        direction: Vec3,
+        _held: Vec2,
+    ) -> Option<Vec2> {
+        self.under(c, origin, direction)
     }
 
     /// Whether lengths come in kinds here, written as a proper distance `σ` or a proper time `τ`.
@@ -446,6 +473,11 @@ impl Construction {
     /// The place of such a geometry under a ray in its 3D view.
     pub fn plane_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
         self.own_plane()?.under(self, origin, direction)
+    }
+
+    /// The same while something is held that is at `held`.
+    pub fn plane_under_held(&self, origin: Vec3, direction: Vec3, held: Vec2) -> Option<Vec2> {
+        self.own_plane()?.under_held(self, origin, direction, held)
     }
 
     /// What the app asks of this geometry alone; nothing in the others.

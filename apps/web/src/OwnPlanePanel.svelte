@@ -109,6 +109,20 @@
     frame = requestAnimationFrame(step);
     say(VIEWS[which].says);
   }
+  /** Whether a car can go backwards too. */
+  const GEARS = [
+    { name: 'Forwards only', says: 'Forwards only, as Dubins found: back to where one came from is a long way' },
+    { name: 'With reverse', says: 'Backwards too, as Reeds and Shepp found: it is never longer, and back is as far as there' },
+  ];
+  const gear = $derived(id === 'car' && settings.reverse ? 1 : 0);
+  function shift(which: number): void {
+    if (gear === which) return;
+    const circle = goals.circle ?? settings.circle;
+    begin();
+    engine.set_plane(JSON.stringify({ car: { circle, reverse: which === 1 } }));
+    refresh();
+    say(GEARS[which].says);
+  }
   const begin = (): void => { stop(); engine.begin_action(); };
   onDestroy(stop);
 
@@ -131,6 +145,13 @@
   <div transition:slide={{ duration: 240 }} class="views" role="radiogroup" aria-label="View">
     {#each VIEWS as { name }, which (name)}
       <button role="radio" aria-checked={view === which} class:current={view === which} disabled={turning !== undefined} onclick={() => show(which)}>{name}</button>
+    {/each}
+  </div>
+{/if}
+{#if id === 'car'}
+  <div class="views" role="radiogroup" aria-label="Gears">
+    {#each GEARS as { name }, which (name)}
+      <button role="radio" aria-checked={gear === which} class:current={gear === which} onclick={() => shift(which)}>{name}</button>
     {/each}
   </div>
 {/if}

@@ -8,7 +8,7 @@
 //! (`d`) and those that count (`e`), which are others in every frame. The window goes from -100 to 100 each way, y upwards;
 //! `box` is how far a rectangle goes that does not fill it.
 
-use pnm_core::export::build_scene;
+use pnm_core::export::{build_scene, ScenePath};
 use pnm_core::geometry::{
     DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, GeometryModel,
     PolyhedronConfig, PolyhedronKind, SurfaceConfig, SurfaceKind,
@@ -240,6 +240,27 @@ fn fallers(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), Geometr
             let light = c.add_null_line(event, index)?;
             tag(c, light, TRIANGLE)?;
         }
+    }
+    Ok(())
+}
+
+/// What is in reach of a car that turns to and fro, and its ways to two others.
+fn driven(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let mut car = |at: Vec2, heading: f64| {
+        let point = c.add_point(at)?;
+        c.add_built(Built::Car, vec![point], vec![heading])
+    };
+    let heading = TAU / 4.0 + 0.5 * (turn * TAU).sin();
+    let middle = car(plate.middle, heading)?;
+    let others = [
+        car(Vec2::new(-2.2, 1.4), TAU / 2.0)?,
+        car(Vec2::new(2.2, 1.4), 0.0)?,
+    ];
+    let region = c.add_built(Built::InReach, vec![middle], vec![plate.radius])?;
+    tag(c, region, CIRCLE)?;
+    for other in others {
+        let way = c.add_built(Built::Drive, vec![middle, other], Vec::new())?;
+        tag(c, way, TRIANGLE)?;
     }
     Ok(())
 }
@@ -683,6 +704,17 @@ fn plates() -> Vec<Plate> {
             )
         },
         Plate {
+            build: driven,
+            ..plate(
+                "car",
+                || Construction::new_plane(PlaneConfig::Car(Default::default())),
+                at(0.0, -1.6),
+                2.6,
+                0.0,
+                (zero, 2.6),
+            )
+        },
+        Plate {
             build: creased,
             ground: paper,
             ..plate(
@@ -743,7 +775,9 @@ fn strokes(c: &Construction, plate: &Plate) -> Vec<Stroke> {
         _ => 'g',
     };
     let mut runs: Vec<Stroke> = Vec::new();
-    for path in &scene.paths {
+    // The regions of a car have their borders among the others.
+    let twice = |path: &&ScenePath| path.filled && plate.id == "car";
+    for path in scene.paths.iter().filter(|path| !twice(path)) {
         let mut whole: Vec<Vec<Vec2>> = Vec::new();
         for run in &path.runs {
             match whole.last_mut() {

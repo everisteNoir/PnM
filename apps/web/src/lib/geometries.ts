@@ -7,7 +7,7 @@
  */
 import type { DomainKind, PaperKind, PolyhedronKind } from './types';
 
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -51,6 +51,7 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'universe', name: 'Expanding universe', model: 'Space grows with time', curvature: { kind: 'none' }, available: true, icon: '<path d="M9.500 20.500c0-6-1-11-6-17M14.500 20.500c0-6 1-11 6-17M12 20.500v-17" /><ellipse cx="12" cy="20.500" rx="2.500" ry=".8" /><path d="M3.500 3.500c0 1.600 17 1.600 17 0" />' },
   { id: 'horizon', name: 'Event horizon', model: 'Space flows into a black hole', curvature: { kind: 'none' }, available: true, icon: '<path d="M9 3.500v17" stroke-dasharray="2 2" /><path d="M14 16l3-6.500 3 6.500M9 16l1-6.500 4 5M3.500 15l2-6 2 2" />' },
   { id: 'laguerre', name: 'Laguerre', model: 'Circles and lines with a direction', curvature: { kind: 'none' }, available: true, icon: '<circle cx="8.500" cy="13" r="5" /><circle cx="17.500" cy="9" r="3" /><path d="M8.500 8 6.800 6.600M8.500 8 6.900 9.400" /><path d="M3 19.500 21 15" opacity=".6" />' },
+  { id: 'car', name: 'Car', model: 'No way goes sideways', curvature: { kind: 'none' }, available: true, icon: '<rect x="6" y="9" width="12" height="6" rx="2" transform="rotate(-20 12 12)" /><path d="M4 20.500c4 0 4-4 8-4.500" stroke-dasharray="2 2" />' },
   { id: 'origami', name: 'Origami', model: 'A sheet of paper', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 4h16v9.500L13.500 20H4Z" /><path d="M20 13.500h-6.500V20" /><path d="M4 12.500 12.500 4" stroke-dasharray="2 2.200" />' },
 ];
 
@@ -61,12 +62,12 @@ export const bends = (id: string): boolean => id === 'euclidean' || id === 'hype
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
 /** The nine Cayley–Klein planes, however they are kept: the K and Time sliders lead from each to every other. */
 export const ofNine = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein';
-export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral' || id === 'finite' || id === 'origami' || id === 'affine' || id === 'moulton' || id === 'double_torus' || id === 'tropical' || id === 'padic' || id === 'universe' || id === 'horizon' || id === 'laguerre';
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral' || id === 'finite' || id === 'origami' || id === 'affine' || id === 'moulton' || id === 'double_torus' || id === 'tropical' || id === 'padic' || id === 'universe' || id === 'horizon' || id === 'laguerre' || id === 'car';
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
-export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre';
+export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: { x: number; y: number } }
 /** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`, `$\ell_2$ · wind`. */
@@ -127,10 +128,10 @@ export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c
  * torus is both: flat, or round as it stands in space. */
 export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'polyhedral' | 'torus' | 'mobius' | 'klein_bottle';
 /** The geometries that are listed beside the table of the nine. */
-export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre';
+export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car';
 export interface Entry { id: EntryId; name: string; says: string; icon: string }
 /** They stand in folders, each for the larger geometry that they are cases of: the measure changes from place to place
- * (Riemann) or from one direction to another too (Finsler), it is one of space and time (Lorentz), there is none, or the coordinates are numbers of another kind. In the
+ * (Riemann) or from one direction to another too (Finsler), it is one of space and time (Lorentz), only some directions are open (Sub-Riemannian), there is none, or the coordinates are numbers of another kind. In the
  * last folder it is the plane of Euclid, but something else draws the lines. In each part the ones nearest to Euclid come first. */
 export const FOLDERS: { id: string; name: string; says: string; parts: { name: string; rows: Entry[] }[] }[] = [
   { id: 'riemann', name: 'Riemann', says: 'a ruler for each place', parts: [
@@ -164,6 +165,11 @@ export const FOLDERS: { id: string; name: string; says: string; parts: { name: s
     { name: 'Spacetimes', rows: [
       { id: 'universe', name: 'Expanding universe', says: 'Galaxies at rest drift apart', icon: geometryOf('universe').icon },
       { id: 'horizon', name: 'Event horizon', says: 'Light cones tip over as you fall in', icon: geometryOf('horizon').icon },
+    ] },
+  ] },
+  { id: 'subriemann', name: 'Sub-Riemannian', says: 'only some ways to go', parts: [
+    { name: 'With a direction', rows: [
+      { id: 'car', name: 'Car', says: 'You cannot park sideways', icon: geometryOf('car').icon },
     ] },
   ] },
   { id: 'unmeasured', name: 'Without lengths', says: 'what meets what', parts: [
@@ -367,6 +373,11 @@ export const TRAITS: Record<GeometryId, Traits> = {
     welcome: 'The Laguerre plane — circles and lines go in a direction, and a point is a circle of radius 0: let all radii grow together, and what touches goes on touching',
     framed: () => 'The whole figure', inSpace: 'Every circle is a point over its middle, as high as its radius · a line is a plane at 45°, and what touches it lies in it · drag to orbit · pick a tool to build, or drag a point',
   },
+  car: {
+    curved: () => true, grid: 'square', axes: true, globe: false, sheet: true, edge: () => null, step: null,
+    welcome: 'The plane of a car — every place has a direction too, and a car turns no more sharply than on its turning circle: so the shortest way to the place beside it is a long one',
+    framed: () => 'The whole figure', inSpace: 'The direction is the height · a turn climbs or falls, and straight on is level · the top is the floor again · drag to orbit, or drag a car',
+  },
   origami: {
     curved: () => false, grid: null, axes: false, globe: false, paper: true, sheet: true, edge: () => null, step: null,
     welcome: 'A sheet of paper — draw a crease across it, or bring a point or a side to where it is to land: every fold is a construction',
@@ -527,6 +538,8 @@ const HAS = {
   padic: new Set(['select', 'point', 'point_on', 'intersection', 'midpoint', 'foot', 'line', 'parallel', 'perpendicular', 'circle', 'measure_distance', 'measure_radius', 'text']),
   // One direction of space and time: what falls freely, light, and what two clocks see of each other.
   universe: new Set(['select', 'point', 'point_on', 'intersection', 'midpoint', 'line', 'segment', 'ray', 'measure_distance', 'measure_length', 'text']),
+  // Places with a direction, and the ways between them.
+  car: new Set(['select', 'point', 'point_on', 'measure_length', 'text']),
   horizon: new Set(['select', 'point', 'point_on', 'intersection', 'midpoint', 'line', 'segment', 'ray', 'measure_distance', 'measure_length', 'text']),
   // Which points are on which lines, which lines are parallel, and what lies between two points.
   moulton: new Set(['select', 'point', 'point_on', 'intersection', 'line', 'segment', 'ray', 'parallel', 'polygon', 'text']),
@@ -596,6 +609,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   measure_turn: ['hyperbolic', 'spherical', 'riemannian'],
   nearest_regions: NEAREST, neighbours: NEAREST,
   light_cone: ['minkowski', 'universe', 'horizon'], boost: ['minkowski'], galaxy: ['universe'], particle_horizon: ['universe'], event_horizon: ['universe'], signals: ['universe', 'horizon'], faller: ['horizon'], hovering: ['horizon'],
+  car: ['car'], drive: ['car'], in_reach: ['car'],
   hole: ['riemannian'], string: ['riemannian'], beam: ['riemannian'],
   infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], limit_set: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],
   mobius_map: ['inversive'], flow: ['inversive'],

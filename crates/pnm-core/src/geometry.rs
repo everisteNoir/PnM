@@ -68,6 +68,8 @@ pub enum GeometryFamily {
     Horizon,
     /// Circles and lines with a direction, and which of them touch (see `planes::laguerre`).
     Laguerre,
+    /// The plane of a car that has a turning circle (see `planes::car`).
+    Car,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

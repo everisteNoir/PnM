@@ -13,7 +13,7 @@ import { glow, lowQuality } from './quality';
 import { CHOOSING, wholeCurve, type Lattice, type LatticeCurve, type LatticeFigure } from './lattice';
 import { isManim, smooth } from './theme';
 import { cornerText, measureNumber, measureText, type MeasureValue, type Nearest, type Quantity } from './measure';
-import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type PolyhedronNet, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { isFilled, isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type PolyhedronNet, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -970,6 +970,7 @@ export function drawConstruction(
   // Layers: higher ones are drawn later (in front); the sort is stable, so equal layers keep their order.
   if (construction.objects.some((o) => o.layer)) construction = { ...construction, objects: [...construction.objects].sort((p, q) => (p.layer ?? 0) - (q.layer ?? 0)) };
   // On the way back from the 3D view the canvas is shown smaller than it is: its own size counts, not the one it is shown in.
+  if (parked.of !== construction) parked = { of: construction, points: new Set(construction.geometry?.family === 'car' ? construction.objects.flatMap(({ kind }) => (kind.type === 'built' && kind.data.what === 'car' ? kind.data.of : [])) : []) };
   const rect = canvas.getBoundingClientRect(), shrunk = Math.abs(rect.width - canvas.clientWidth) > 1;
   const width = shrunk ? canvas.clientWidth : rect.width, height = shrunk ? canvas.clientHeight : rect.height;
   if (width < 1 || height < 1) return;
@@ -999,7 +1000,7 @@ export function drawConstruction(
   /** What the curves lie over is drawn on the canvas behind their layer. */
   const below = (): CanvasRenderingContext2D => (layer ? stack.back() : front);
   // The grid and the axes are on the layer too, unless the strong fills of the Manim theme hide them.
-  const ruled = (isManim() && construction.objects.some((o) => o.style?.arrow || ['polygon', 'sector', 'graph_area'].includes(o.kind.type) || isInequality(o))) || paper ? null : layer;
+  const ruled = (isManim() && construction.objects.some((o) => o.style?.arrow || isFilled(o) || o.kind.type === 'graph_area' || isInequality(o))) || paper ? null : layer;
 
   if (tint && tint.strength > .002) drawTint(below(), tint, width, height, cx, cy, scale);
   const gridP = display.showGrid ? display.gridProgress ?? 1 : 0, { share = 0, reach = 0, floor } = display.ground ?? {};
@@ -1284,7 +1285,7 @@ export function drawConstruction(
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
     if (silentCurves.has(object.id) && !fading) continue;
-    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || paper?.creases.has(object.id) || (paper && paper.shown < 1 && isCrease(object)) || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
+    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || paper?.creases.has(object.id) || (paper && paper.shown < 1 && isCrease(object)) || object.kind.type === 'polygon' || isFilled(object) || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
       const group = shared.get(tone);
@@ -1294,7 +1295,7 @@ export function drawConstruction(
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   if (!hyperbolicShapes) drawRegions(below, construction, extras, width, height, view);
   if (diagrams.size) for (const object of construction.objects) drawNearest(below(), object, lit(object.id), visibility(object, extras, lit(object.id)), revealProgress(extras, object.id), width, height, view);
-  if (!paper?.folded) for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  if (!paper?.folded) for (const object of special) if (isFilled(object)) drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   drawAreas(below, construction, extras, width, height, view, lit);
   if (neck > 0) drawNeck(below(), cx, cy, neck * scale);
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) {
@@ -2085,13 +2086,15 @@ export function hitTestArea(construction: Construction, x: number, y: number, wi
 
 function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
   const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
-  if (alpha <= .003 || bloom <= 0 || (object.kind.type !== 'polygon' && object.kind.type !== 'sector')) return;
+  if (alpha <= .003 || bloom <= 0 || !isFilled(object)) return;
   context.save();
   context.globalAlpha = Math.min(1, alpha);
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, 1, null, true);
   context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fillAlpha(emphasised) * bloom})`;
-  context.fill();
+  // What is in reach of a car can have holes.
+  if (object.kind.type === 'built') context.fill('evenodd');
+  else context.fill();
   context.restore();
 }
 
@@ -3143,8 +3146,10 @@ export function namesMoving(now: number): boolean {
   return nameMoves.size + angleMoves.size > 0;
 }
 
-/** Where a name stands from its point, and the size of its letters. */
-const nameSpot = () => (isManim() ? { out: 12, px: 18 } : { out: 10, px: 11 });
+/** The points that cars stand on. */
+let parked: { of: Construction | null; points: ReadonlySet<number> } = { of: null, points: new Set() };
+/** Where a name stands from its point, and the size of its letters: clear of a car that stands there. */
+const nameSpot = (id = 0) => { const more = parked.points.has(id) ? 7 : 0; return isManim() ? { out: 12 + more, px: 18 } : { out: 10 + more, px: 11 }; };
 
 /** Where the names of curves stand on the figure. */
 let curveNames: ReadonlyMap<number, CurveName> = new Map();
@@ -3194,9 +3199,8 @@ function drawCurveName(context: CanvasRenderingContext2D, object: GeometryObject
 
 /** The object whose name is under the screen point `(x, y)`, of those that `among` allows. */
 export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView, among: (object: GeometryObject) => boolean = () => true): number | null {
-  const { out, px } = nameSpot();
   for (let i = construction.objects.length - 1; i >= 0; i--) {
-    const object = construction.objects[i];
+    const object = construction.objects[i], { out, px } = nameSpot(object.id);
     const written = curveNames.get(object.id);
     if (object.label && object.style?.name_shown && written && !object.hidden && among(object)) {
       const at = screenPoint(written, width, height, view);
@@ -3227,7 +3231,7 @@ function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: Geom
   if (shown <= .003) return;
   // The name comes with the growing dot, and goes when paper is over it: another point may have come to the same place.
   context.globalAlpha = dot.alpha * grow * shown * Math.max(0, ((covers.get(object.id) ?? 1) - .2) / .8);
-  const { out, px } = nameSpot(), x = dot.x + out + right, y = dot.y - out + down;
+  const { out, px } = nameSpot(object.id), x = dot.x + out + right, y = dot.y - out + down;
   if (isManim()) drawTexName(context, name, x, y, px);
   else context.fillText(name, x, y);
 }
@@ -3373,7 +3377,7 @@ function traceCurve(
     // A curve of a curved space grows from its first end exactly as in the plane (a closed one draws its outline in the first
     // 55% of the time, then the fill blooms). The head sits between two vertices and is interpolated, so the growth is smooth
     // however few vertices the arc has, and the same glow rides it.
-    const closed = object.kind.type === 'polygon' || object.kind.type === 'sector';
+    const closed = isFilled(object);
     const segments = run.length / 2 - 1;
     const reach = animating ? Math.max(0, Math.min(1, closed ? progress / .55 : progress)) * segments : segments;
     const whole = Math.min(segments, Math.floor(reach));

@@ -43,6 +43,9 @@ All notable changes to PnM are documented here.
 - **Laguerre.** Circles and lines go in a direction, and a point is a circle of radius 0. The slider **Grow** lets all radii grow together, and what touches
   goes on touching. Three lines have exactly one circle that goes along all of them, two circles have at most two common tangents, and a tool turns a
   direction round. In 3D a circle is a point as high as its radius. See `docs/planes/laguerre.md`.
+- **Car.** A new folder, **Sub-Riemannian**, for geometries where only some ways are open. A place is a car with a heading, which never goes sideways and turns no
+  more sharply than on its **turning circle**. Move cars and turn them by hand: the shortest way from one to another follows, forwards only or with
+  reverse, and so does the region that is in reach. In 3D the heading is the height. With no turning circle it is Euclid. See `docs/planes/car.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. **Add a map** puts a
   Möbius map among the mirrors, or takes maps alone. See `docs/planes/limit_set.md`.

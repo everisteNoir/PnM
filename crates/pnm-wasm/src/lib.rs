@@ -3410,10 +3410,12 @@ impl PnmEngine {
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.has_own_plane()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
-            return self
-                .construction
-                .plane_under(origin, direction)
-                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+            let c = &self.construction;
+            let found = match near {
+                [x, y] => c.plane_under_held(origin, direction, Vec2::new(*x, *y)),
+                _ => c.plane_under(origin, direction),
+            };
+            return found.map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_finite_plane()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);

@@ -6,7 +6,7 @@ import type { GeometryId } from './geometries';
 import { measureNumber } from './measure';
 import type { BuiltKind, Vec2 } from './types';
 
-export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre'>;
+export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car'>;
 export type OwnSettings = Record<string, number>;
 
 export interface OwnSlider {
@@ -77,6 +77,14 @@ export const OWN: Record<OwnId, OwnPlane> = {
     }],
     says: ({ grow }) => (grow === 0 ? 'A point is a circle of radius $0$' : `Every radius $r$ is now $r ${grow > 0 ? '+' : '-'} ${Number(Math.abs(grow).toFixed(2))}$, and what touches goes on touching`),
   },
+  // Whether it can reverse is a switch of its own.
+  car: {
+    sliders: [{
+      key: 'circle', name: 'Turning circle', label: 'Turning circle: the radius of the sharpest turn', min: 0, max: 3, step: .1,
+      marks: [{ at: 0, text: '0', name: 'Euclid' }, { at: 1, text: '1', name: 'usual' }, { at: 3, text: '3', name: 'wide' }],
+    }],
+    says: ({ circle, reverse }) => (circle === 0 ? 'It turns where it stands: every way is straight' : reverse ? 'The ways of Reeds and Shepp: with at most two changes of gear' : 'The ways of Dubins: at most three stretches'),
+  },
   moulton: {
     sliders: [{
       key: 'bend', name: 'Bend', label: 'Bend: how much a falling line changes its slope at the axis', min: 1, max: 3, step: .01,
@@ -109,5 +117,8 @@ export const BUILT: Record<BuiltKind, { name: string; /** The sign in front of i
   turned_circle: { name: 'Circle', sign: '◯', says: ([center, through]) => `About ${center} through ${through}, turned round` },
   touching_circle: { name: 'Touching circle', sign: '◯', says: (lines) => `Touches ${lines.join(', ').replaceAll('P', '#')}` },
   common_tangent: { name: 'Common tangent', sign: '／', says: ([a, b], [back]) => `Touches ${(back ? [b, a] : [a, b]).join(' and ').replaceAll('P', '#')}` },
+  car: { name: 'Car', sign: '▸', says: ([at], [heading]) => `On ${at}, looking to ${Math.round((heading * 180) / Math.PI + 360) % 360}°` },
+  drive: { name: 'Shortest way', sign: '↝', says: ([from, to]) => `From car ${from.replace('P', '#')} to car ${to.replace('P', '#')}` },
+  in_reach: { name: 'In reach', sign: '◖', says: ([car], [length]) => `Of car ${car.replace('P', '#')} with a drive of at most ${measureNumber(length)}` },
   affine_image: { name: 'Image', sign: '◦', says: ([point, a, b, c, d, e, f]) => `Image of ${point} under ${a} ${b} ${c} → ${d} ${e} ${f}` },
 };

@@ -987,6 +987,8 @@ export class Viewer3D {
 
   /** The scene size to fit whatever is shown, while one surface turns into another; `null` fits the scene. */
   held: number | null = null;
+  /** Keeps the size of the scene while something on a sheet is dragged, or the place under the pointer would run away from it. */
+  keepSize(on: boolean): void { this.held = on ? this.extent : null; }
   /** Whether the view always fits what is shown, as while a solid is folded. */
   snug = false;
   /** How much of the canvas a panel covers at the bottom, and the tools at the top while it does: the scene is shown in the middle of the rest. */

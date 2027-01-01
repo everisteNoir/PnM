@@ -32,7 +32,7 @@
   import { EXCHANGE, risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
   import { TRAITS, DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
   import { measureNumber, readCarried, readMeasurements, readNearest, setMeasurePrime, type MeasureValue, type Quantity } from './lib/measure';
-  import type { BendReport, BuiltKind, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
+  import type { BendReport, BuiltKind, BuiltObject, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView, SpaceGround } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
   import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setNearest, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, drawEdges, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCarried, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, ROUND_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
@@ -168,6 +168,9 @@
     { id: 'measure_dot', label: 'Dot product of two vectors', shortcut: '' },
     { id: 'boost', label: 'Boost about a point', shortcut: '' },
     { id: 'light_cone', label: 'Light cone of a point', shortcut: '' },
+    { id: 'car', label: 'Car at a point', shortcut: '' },
+    { id: 'drive', label: 'Shortest way from one car to another', shortcut: '' },
+    { id: 'in_reach', label: 'In reach: where a car can be after a drive', shortcut: '' },
     { id: 'galaxy', label: 'Galaxy through an event', shortcut: '' },
     { id: 'faller', label: 'Falling body through an event', shortcut: '' },
     { id: 'hovering', label: 'Hovering clock at a distance', shortcut: '' },
@@ -251,13 +254,13 @@
   // of its own at the end of the rail.
   const TOOL_GROUPS: { id: string; label: string; tools: DockItem[] }[] = [
     { id: 'move', label: 'Move', tools: ['select'] },
-    { id: 'points', label: 'Points', tools: ['point', 'midpoint', 'center', 'foot', 'intersection', 'conic_pole', 'centroid', 'circumcentre', 'incentre', 'orthocentre', 'antipode', 'pole', 'infinity_point', 'infinity', 'harmonic', 'lands'] },
+    { id: 'points', label: 'Points', tools: ['point', 'car', 'midpoint', 'center', 'foot', 'intersection', 'conic_pole', 'centroid', 'circumcentre', 'incentre', 'orthocentre', 'antipode', 'pole', 'infinity_point', 'infinity', 'harmonic', 'lands'] },
     { id: 'fold', label: 'Fold', tools: ['fold', 'fold_2', 'fold_3', 'fold_4', 'fold_5', 'fold_6', 'fold_7'] },
     { id: 'pattern', label: 'Crease pattern', tools: ['mark', 'vertex_check', 'repeat', 'cut'] },
-    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'galaxy', 'faller', 'hovering', 'light_cone'] },
+    { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'drive', 'galaxy', 'faller', 'hovering', 'light_cone'] },
     { id: 'vectors', label: 'Vectors', tools: ['vector', 'vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'] },
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'limiting_parallel', 'common_perpendicular', 'polar', 'common_tangents'] },
-    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set', 'touching_circle'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set', 'touching_circle', 'in_reach'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope', 'conic_tangents', 'steiner_ellipse', 'tropical_conic', 'tropical_cubic'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle', 'padic_triangle', 'nearest_regions', 'neighbours'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text', 'measure_turn', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'measure_quadrance', 'measure_ratio', 'measure_compare'] },
@@ -1109,6 +1112,9 @@
       createdByTool.push(first);
       try { return addOwn(e, 'common_tangent', i, [1]); } catch { return first; }
     } },
+    car: { picks: ['point'], prompts: ['Click where the car is to stand, or choose a point'], noun: 'car', done: () => 'Pull its front to turn it, and its point to move it', build: (e, i) => asCar(e, i[0]) },
+    drive: { picks: ['point', 'point'], prompts: ['Choose the car that drives, or where it is to stand', 'choose the car it is to end as, or where that is to stand'], noun: 'way', done: () => 'The shortest way there is · turn or move a car, and it becomes another one', build: (e, i) => withMeasure(e, 'length', addOwn(e, 'drive', i.map((point) => asCar(e, point)))) },
+    in_reach: { picks: ['point'], prompts: ['Choose a car, or where it is to stand'], noun: 'region', done: () => 'Where it can be after a drive of at most this length · pull the border for a longer one', build: (e, i) => withMeasure(e, 'length', addOwn(e, 'in_reach', [asCar(e, i[0])], [2.5])) },
     faller: { picks: ['point'], prompts: ['Choose an event on its way'], noun: 'falling body', done: ([event]) => fallsFor(event), build: (e, i) => addOwn(e, 'faller', i) },
     hovering: { picks: ['point'], prompts: ['Choose an event at the distance it keeps'], noun: 'clock', done: () => 'It stays there, and needs a rocket for that', build: (e, i) => {
       const at = positions.get(i[0]);
@@ -1661,6 +1667,20 @@
     captureGhost(all);
     for (const object of snapshot.objects) if (object.id !== id && !object.hidden && all.includes(object.id)) fades.set(object.id, { t0, show: true });
     return id;
+  }
+  /** The car that stands on a point, or a new one there that looks to the right. */
+  function asCar(e: PnmEngine, point: number): number {
+    const there = snapshot.objects.find((o) => isCar(o) && o.kind.data.of[0] === point);
+    if (there) return there.id;
+    const id = addOwn(e, 'car', [point], [0]);
+    createdByTool.push(id);
+    return id;
+  }
+  const isCar = (o: GeometryObject | undefined): o is BuiltObject => o?.kind.type === 'built' && o.kind.data.what === 'car';
+  /** A car goes with the point that only it stands on. */
+  function wholeCar(id: number): number {
+    const car = snapshot.objects.find((o) => o.id === id), at = isCar(car) ? car.kind.data.of[0] : id;
+    return snapshot.objects.some((o) => o.id === at && o.kind.type === 'point') ? at : id;
   }
   /** Whether an event is on the horizon of a black hole or inside. */
   const distanceInside = (e: PnmEngine, at: Vec2): boolean => e.ask_plane('left', new Float64Array([at.x, at.y]))[2] === 1;
@@ -2290,6 +2310,8 @@
   const PULLED: Partial<Record<BuiltKind, string>> = {
     tropical_curve: 'Pull an edge or a vertex: the terms that are equal there change together',
     signals: 'Pull a signal where it is sent: they all leave more often, or less',
+    car: 'Turn it about its rear axle, or drag its point to move it',
+    in_reach: 'Pull the border: the drive gets longer or shorter',
   };
   function pullCurve(at: Place): void {
     if (!engine || !curveGrab) return;
@@ -2385,11 +2407,30 @@
       const [a, b] = [was.get(o.id), now.get(o.id)];
       return a && b && a.length === b.length && a.some((turn, i) => Math.abs(turn - b[i]) > Math.PI);
     });
-    if (!jumped.length) return;
+    if (jumped.length) fadeOver(jumped, hcCache.runs);
+  }
+  function fadeOver(jumped: GeometryObject[], curves: Map<number, Float64Array>): void {
     const at = performance.now();
-    ghosts = [...ghosts, { t0: at, objects: jumped, positions, straights, circles, texts, shapes: { ...curveShapes(), curves: hcCache.runs } }];
+    ghosts = [...ghosts, { t0: at, objects: jumped, positions, straights, circles, texts, shapes: { ...curveShapes(), curves } }];
     for (const object of jumped) if (!object.hidden) fades.set(object.id, { t0: at, show: true });
     kick();
+  }
+
+  /** The ways of the cars as they were last drawn: where each has its middle and of what stretches it is, and whether cars can reverse. */
+  let ways: { now: Map<number, Float64Array>; reverse: boolean } | null = null;
+  /** When a way of another kind has become the shortest, the old one fades out as the new one comes; so do all when the gears change. */
+  function followWays(): void {
+    const was = ways, now = readPacked(engine!.ask_plane('ways', new Float64Array())), { circle, reverse } = ownSettings(snapshot.geometry) as { circle: number; reverse: unknown };
+    ways = { now, reverse: !!reverse };
+    if (!was || !hcCache) return;
+    const turned = was.reverse !== !!reverse;
+    const jumped = snapshot.objects.filter((o) => {
+      if (o.kind.type !== 'built') return false;
+      if (o.kind.data.what === 'in_reach') return turned && circle > 0;
+      const [a, b] = [was.now.get(o.id), now.get(o.id)];
+      return !!a && !!b && a[2] !== b[2] && Math.hypot(a[0] - b[0], a[1] - b[1]) > .2 * circle;
+    });
+    if (jumped.length) fadeOver(jumped, hcCache.runs);
   }
 
   // --- The Cayley–Klein table, the time slider and the folded panel ---
@@ -3352,6 +3393,11 @@
     if (tool === 'tangent_at') { tangentAtClick(position, pointId); return; }
     const expected = mapPoints ? 'point' : spec.picks[picked.length] ?? (tool === 'limit_set' ? (mirrorCount === null ? 'curve' : 'any') : 'point');
     const hitCurve = () => curveAt(position);
+    // A car is chosen anywhere on it.
+    if (family === 'car' && expected === 'point' && pointId === null) {
+      const car = curveAt(position, 9, isCar);
+      if (car !== null) pointId = (snapshot.objects.find((o) => o.id === car) as BuiltObject).kind.data.of[0];
+    }
     let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : expected === 'line' ? curveAt(position, 8, isStraight) : tool === 'turn_round' ? curveAt(position, 8, canTurn) ?? hitCurve() : hitCurve();
     try {
       // A polygon is closed by clicking its first vertex again.
@@ -3724,6 +3770,7 @@
     else if (!hcCache || hcCache.snapshot !== snapshot || hcCache.positions !== positions || hcCache.zoom !== view.zoom) {
       // Tessellation depends only on the construction and the zoom, so panning and hovering reuse it.
       if (riemann) followSides(); else sides = null;
+      if (family === 'car') followWays(); else ways = null;
       netCache = traits.net ? readNet() : null;
       const runs = readHyperbolicCurves(engine.hyperbolic_curves(WORLD_SCALE * view.zoom, 0.25));
       hcCache = { snapshot, positions, zoom: view.zoom, runs, finite: traits.finite ? { p: prime, strokes: runs, dots: readPacked(engine.finite_dots()) } : null };
@@ -5391,7 +5438,7 @@
     }
     if (!engine || selectedId === null) return;
     try {
-      const id = selectedId;
+      const id = wholeCar(selectedId);
       captureGhost(withDescendants([id]));
       engine.delete_object(id);
       selectedId = null;
@@ -5964,12 +6011,13 @@
     ];
   }
 
-  function deleteById(id: number): void {
+  function deleteById(chosen: number): void {
     if (!engine) return;
     try {
+      const id = wholeCar(chosen);
       captureGhost(withDescendants([id]));
       engine.delete_object(id);
-      if (selectedId === id) selectedId = null;
+      if (selectedId === id || selectedId === chosen) selectedId = null;
       status = `Deleted object #${id} and its dependants`;
       refresh();
     } catch (error) {

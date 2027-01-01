@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -393,6 +393,21 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'One direction of space only, and no angles, circles or areas. The white hole and the other universe of the full solution are left out, for a star that falls together makes neither. No point is nearer to the middle than $0.01$, and nothing joins the two sides of the hole. GeoGebra export is not offered.',
     code: 'crates/pnm-core: planes/horizon.rs, and planes/lorentz.rs for every spacetime of this kind.',
+  },
+  {
+    id: 'car',
+    name: 'Car',
+    model: 'Places with a heading, and ways that turn no more sharply than a circle of radius $r$',
+    tools: 'Points, cars, the shortest way from one car to another, what is in reach of a car, points on a way, and lengths.',
+    summary: 'A car stands on a point, the middle of its rear axle, and looks in some direction. It goes straight on or turns, but never sideways, and never more sharply than on its turning circle. So how far two cars are from each other depends on where they look, and the place beside a car is a long way off. Drag a car by its point, and pull its front to turn it.',
+    ideas: [
+      { title: 'Forwards only', body: 'The shortest way has at most three stretches, as Dubins found in 1957: an arc, a straight stretch and an arc, or three arcs. Back is not as far as there. To turn round on the spot takes $7\\pi r/3$.' },
+      { title: 'With reverse', body: 'Reeds and Shepp found in 1990 that five stretches with two changes of gear are enough. It is never longer than forwards only, and back is as far as there. To turn round on the spot now takes only $\\pi r$: three arcs of 60°, as in a narrow street.' },
+      { title: 'What is in reach', body: 'Forwards only a car comes last to what is right beside it, inside of its turning circles, for it has to go away first. With reverse it gets everywhere, but slowly to the side: a short drive of the length $s$ goes only about $s^2/4r$ sideways.' },
+      { title: 'In space', body: 'In 3D the heading is the height. A turn climbs or falls as steeply as the turning circle allows, and straight on is level. At each place only the directions in one plane are open, and still a car gets everywhere: this is what makes the geometry a sub-Riemannian one.' },
+    ],
+    missing: 'No lines, circles, angles, areas or intersections, and nothing stands in the way of a car. A way jumps when another kind of way becomes the shortest. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/car, with the ways in ways.rs and the regions in reach.rs.',
   },
   {
     id: 'origami',
