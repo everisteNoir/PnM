@@ -1075,7 +1075,7 @@
     } },
     steiner: { picks: ['curve', 'point'], prompts: ['Choose the circle round the chain', 'choose the point its inner circle is about'], noun: 'chain', done: () => 'Created a chain of circles · the sliders below set how many and where it starts', build: (e, i) => addInversive(e, { type: 'steiner_chain', data: { circle: i[0], point: i[1], count: 6, turn: 0 } }) },
     gasket: { picks: ['point', 'point', 'point'], prompts: ['Choose three points where circles are to touch one another', 'choose the second point', 'choose the third point'], noun: 'packing', done: () => 'Created a packing of circles · the slider below sets how deep it goes', build: (e, i) => addInversive(e, { type: 'gasket', data: { a: i[0], b: i[1], c: i[2], depth: 5 } }) },
-    limit_set: { picks: [], prompts: ['Choose the circles and lines that are mirrors', 'choose another mirror', 'choose another mirror, or press Enter when they are all'], noun: 'limit set', done: () => 'Created a limit set: where the images pile up · the slider below sets how many steps are drawn', build: (e, i) => addInversive(e, { type: 'limit_set', data: { mirrors: i, figure: i, depth: 3 } }) },
+    limit_set: { picks: [], prompts: ['Choose the circles and lines that are mirrors', 'choose another mirror', 'choose another mirror, or press Enter when they are all'], noun: 'limit set', done: () => 'Created a limit set: where the images pile up · the slider below sets how many steps are drawn', build: (e, i) => { const mirrors = i.slice(0, mirrorCount ?? i.length), figure = i.slice(mirrors.length); return addInversive(e, { type: 'limit_set', data: { mirrors, figure: figure.length ? figure : mirrors, depth: 3 } }); } },
     cross_ratio: { picks: ['point', 'point', 'point', 'point'], prompts: ['Choose four points: the number is real when they lie on one circle', 'second', 'third', 'fourth'], noun: 'cross-ratio', build: (e, i) => e.add_measure('cross_ratio', i) },
     invert: { picks: ['any', 'curve'], prompts: ['Choose the point or figure to invert', 'choose the circle or line'], noun: 'inverse', build: (e, i) => (positions.has(i[0]) ? e.add_inversion(i[0], i[1]) : addInversive(e, { type: 'curve_inversion', data: { curve: i[0], circle: i[1] } })) },
     mobius_map: { picks: ['any', 'point', 'point', 'point', 'point', 'point', 'point'], prompts: ['Choose the point or figure to map', 'first of three points', 'second', 'third', 'where the first goes', 'where the second goes', 'where the third goes'], noun: 'image', build: (e, i) => {
@@ -2155,7 +2155,8 @@
   /** The grid that a geometry with a module of its own has. */
   function ownGridNow(): Float64Array {
     const shown = visibleWorld(), { step } = gridStep(WORLD_SCALE * view.zoom), key = JSON.stringify([shown, step, snapshot.geometry?.plane]);
-    if (ownGridCache?.key !== key) ownGridCache = { key, grid: engine!.ask_plane('grid', new Float64Array([...shown, step])) };
+    // The squares of the p-adic plane come in by their size on the screen, whatever the steps of a grid are.
+    if (ownGridCache?.key !== key) ownGridCache = { key, grid: engine!.ask_plane('grid', new Float64Array([...shown, family === 'padic' ? WORLD_SCALE * view.zoom : step])) };
     return ownGridCache.grid;
   }
   /** Of the circles drawn at equal steps one that is easy to reach round, whatever the zoom: the marks are on it. */
@@ -3217,6 +3218,8 @@
   let lastDrag: { x: number; y: number } | null = null;
   let picked: number[] = [];
   let createdByTool: number[] = [];
+  /** How many of the picked are mirrors, once a figure for a limit set is picked after them; without one the mirrors themselves are repeated. */
+  let mirrorCount: number | null = null;
   let angleDegrees = 90;
   let rapidityValue = 0.5;
   /** A number or a formula of sliders, such as 2k. */
@@ -3238,13 +3241,18 @@
   $: enough = (tool === 'polygon' && picked.length >= 3) || ((tool === 'limit_set' || ofMany(tool)) && picked.length >= 2);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
-  function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; areaFrom = null; }
+  function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; areaFrom = null; mirrorCount = null; }
+  /** The mirrors of a limit set are all there: what is picked from now on is repeated by them. */
+  function pickFigure(): void {
+    mirrorCount = picked.length;
+    status = 'Choose what the mirrors repeat: points, circles, lines, segments or polygons';
+  }
 
   function applyMulti(position: { x: number; y: number; world: Vec2 }, pointId: number | null): void {
     if (!engine) return;
     const spec = MULTI_TOOLS[tool];
     if (tool === 'tangent_at') { tangentAtClick(position, pointId); return; }
-    const expected = spec.picks[picked.length] ?? (tool === 'limit_set' ? 'curve' : 'point');
+    const expected = spec.picks[picked.length] ?? (tool === 'limit_set' ? (mirrorCount === null ? 'curve' : 'any') : 'point');
     const hitCurve = () => curveAt(position);
     let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : hitCurve();
     try {
@@ -3260,12 +3268,12 @@
       }
       if (target === null && expected === 'vector') { status = 'Click a vector: draw one with the Vector tool'; return; }
       if (target === null) { status = spec.noun === 'measurement' ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'Click a line, segment or ray'; return; }
-      if (picked.includes(target)) { status = 'Choose a different object'; return; }
+      if (picked.includes(target, mirrorCount ?? 0)) { status = 'Choose a different object'; return; }
       picked = [...picked, target];
       selectedId = target;
       anchorId = target;
-      if (picked.length >= (tool === 'limit_set' ? 8 : ofMany(tool) ? 64 : pickCount(spec))) { finishMulti(); return; }
-      status = `#${target} chosen · ${spec.prompts[Math.min(picked.length, spec.prompts.length - 1)]}`;
+      if (picked.length >= (tool === 'limit_set' ? 8 + (mirrorCount ?? 0) : ofMany(tool) ? 64 : pickCount(spec))) { finishMulti(); return; }
+      status = `#${target} chosen · ${mirrorCount === null ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'choose more to repeat, or press Enter when that is all'}`;
       redraw();
     } catch (error) {
       status = error instanceof Error ? error.message : String(error);
@@ -3653,10 +3661,13 @@
       // are cut to the view, again whenever the view moves. So are the rays of light among black holes, and the lines of
       // an inversive plane.
       if (inversive) idealPoints = new Set(rim.keys());
-      if (!chart && !riemann && !inversive) setHyperbolicCurves(hcCache.runs);
+      const padic = family === 'padic';
+      if (!chart && !riemann && !inversive && !padic) setHyperbolicCurves(hcCache.runs);
       else {
         const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
-        if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(hcCache.runs, view, width, height) };
+        // Of a p-adic line there are deeper squares the closer one looks.
+        const runs = () => (padic ? new Map([...hcCache!.runs, ...readHyperbolicCurves(engine!.ask_plane('squares', new Float64Array([WORLD_SCALE * view.zoom, ...visibleWorld()])))]) : hcCache!.runs);
+        if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(runs(), view, width, height) };
         setHyperbolicCurves(clipCache.clipped);
       }
     }
@@ -4977,7 +4988,7 @@
   }
 
   /** The nearest the plane is looked at. A domain is small, and its edge is worth coming close to. */
-  const mostZoom = (): number => (hilbert ? 16 * frameOf(model).zoom : 4);
+  const mostZoom = (): number => (hilbert ? 16 * frameOf(model).zoom : family === 'padic' ? 64 : 4);
 
   /** Zooms about a screen point, gliding there; repeated wheel ticks accumulate on the pending target. */
   function zoomAt(px: number, py: number, factor: number): void {
@@ -5035,10 +5046,10 @@
     if (traits.paper || (curved && !equator && family !== 'cayley_klein' && !normed && !inversive && (!isOwn(family) || traits.ends) && (!riemann || traits.glued))) { glideToFrame(); status = traits.framed(model); return; }
     const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
     if (inversive) {
-      // The circles of a chain or a packing go far beyond its points. One that hardly bends any more is left out.
+      // The circles of a chain, a packing or a limit set go far beyond its points. One that hardly bends any more is left out.
       const reach = rect.width / (WORLD_SCALE * .5);
       for (const { id, hidden, kind } of snapshot.objects) {
-        const run = !hidden && (kind.type === 'gasket' || kind.type === 'steiner_chain') ? hcCache?.runs.get(id) : undefined;
+        const run = !hidden && ['gasket', 'steiner_chain', 'limit_set'].includes(kind.type) ? hcCache?.runs.get(id) : undefined;
         if (!run?.length || run.some((v) => Math.abs(v) > reach)) continue;
         const low = { x: Infinity, y: Infinity }, high = { x: -Infinity, y: -Infinity };
         for (let i = 0; i < run.length; i += 2) {
@@ -6178,6 +6189,7 @@
   {#if mode === '2d' && tool !== 'select' && (anchorId !== null || picked.length > 0)}
     <div class="finish-chip glass" style:bottom={bendShown && !low ? `calc(var(--bend-bottom) + ${bendHeight + 12}px)` : null} transition:glide={{ y: 0, duration: 200 }}>
       {#if enough}<button onclick={finishMulti}>Done</button>{/if}
+      {#if enough && tool === 'limit_set' && mirrorCount === null}<button onclick={pickFigure} transition:unfold={{ gap: 6, duration: 240 }}>Repeat a figure</button>{/if}
       <button onclick={cancelPicks}>Cancel</button>
     </div>
   {/if}

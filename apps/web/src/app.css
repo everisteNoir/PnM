@@ -501,7 +501,7 @@ html, body { touch-action: manipulation; }
 .finish-chip.in-space { bottom: calc(var(--above-bend, 28px) + 56px); }
 .unfold-bar.finish-chip { width: min(330px, calc(100vw - 32px)); box-sizing: border-box; padding: 8px 20px; border-radius: 18px; }
 .unfold-bar .time-slider { flex: 1; }
-.finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; }
+.finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; white-space: nowrap; }
 .finish-chip button:first-child:not(:last-child) { color: #000; background: #fff; }
 .unfold-bar.finish-chip .bend-marks button { min-height: 0; padding: 2px 4px; color: var(--muted); background: none; font-size: 10.5px; }
 .unfold-bar.finish-chip .bend-marks button.current { color: #fff; }

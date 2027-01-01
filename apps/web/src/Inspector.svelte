@@ -54,7 +54,8 @@
   $: {
     snapshot;
     if (engine && selectedObject) {
-      selectedParents = Array.from(engine.parents_of(selectedObject.id));
+      // The mirrors of a limit set can be its figure as well.
+      selectedParents = [...new Set(engine.parents_of(selectedObject.id))];
       selectedChildren = Array.from(engine.children_of(selectedObject.id));
       selectedDescendantCount = engine.descendants_of(selectedObject.id).length;
     } else {

@@ -328,7 +328,7 @@ export const TRAITS: Record<GeometryId, Traits> = {
     framed: () => 'The whole figure', inSpace: 'The roof over the plane · its height is the largest term of the curve, and the curve is where two faces meet · drag to orbit · pick a tool to build on it, or drag a point',
   },
   padic: {
-    curved: () => true, grid: 'own', axes: false, globe: false, sheet: true, ends: true, edge: () => null, step: 1,
+    curved: () => true, grid: 'own', axes: false, globe: false, sheet: true, ends: true, edge: () => null, step: null,
     welcome: 'The p-adic plane — two points are close when many of the last digits of their coordinates agree: the distance is read off from the smallest square that has both',
     framed: () => 'The whole plane', inSpace: 'The tree of digits · two points are as far apart as the branches go down to where they part · drag to orbit · pick a tool to build on it, or drag a point',
   },

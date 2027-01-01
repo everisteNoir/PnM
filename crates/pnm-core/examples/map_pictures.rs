@@ -589,7 +589,7 @@ fn plates() -> Vec<Plate> {
             build: digits,
             // The places of the last digit, and of the one before it.
             rim: 10.0 * (1.0 - 0.85 / 3.0) / 2.0 * (0.85 / 3.0) * (0.85 / 3.0),
-            ground: |c| asked(c, "grid", &[-5.0, -5.0, 5.0, 5.0, 1.0], 1),
+            ground: |c| asked(c, "grid", &[-5.0, -5.0, 5.0, 5.0, 30.0], 1),
             ..plate(
                 "padic",
                 || Construction::new_plane(PlaneConfig::Padic(Default::default())),

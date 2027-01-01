@@ -737,6 +737,12 @@ impl GeometryObject {
             .clone()
             .or_else(|| self.kind.is_point().then(|| format!("P{}", self.id.0)))
     }
+
+    /// The name that stands beside a point: none when it is hidden.
+    pub(crate) fn drawn_name(&self) -> Option<String> {
+        let hidden = self.style.as_ref().is_some_and(|s| s.name_hidden);
+        self.written_name().filter(|_| !hidden)
+    }
 }
 
 impl Construction {

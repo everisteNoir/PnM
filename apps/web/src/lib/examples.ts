@@ -525,7 +525,9 @@ export const EXAMPLES: readonly Example[] = [
       const conic = engine.add_conic_five(five);
       const line = engine.add_line(five[0], five[1]);
       const other = engine.add_line(five[2], five[3]);
-      engine.add_intersection(line, other, 0);
+      const meeting = engine.add_intersection(line, other, 0);
+      // Right beside another point there is no room for its name.
+      engine.set_style([meeting], JSON.stringify({ name_hidden: true }));
       engine.set_style([conic], JSON.stringify({ color: '#7aa2ff' }));
       engine.set_style([line, other], JSON.stringify({ color: '#f2b25e' }));
       steps(engine, [
@@ -544,6 +546,8 @@ export const EXAMPLES: readonly Example[] = [
       // A point is given by its place in the picture: the last digit chooses the square, the one before it the square in that.
       const corners = [[-1, -1], [1, 1], [3.6, -3.6]].map(([x, y]) => { const [px, py] = engine.ask_plane('place', new Float64Array([x, y, 52])); return engine.add_point(px, py); });
       corners.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      // Beside its point: above it is the distance to B.
+      engine.set_style([corners[0]], JSON.stringify({ name_offset: [0, 18] }));
       engine.add_built(JSON.stringify([{ type: 'built', data: { what: 'padic_triangle', of: corners, numbers: [] } }]));
       [[0, 1], [1, 2], [2, 0]].forEach(([from, to]) => engine.add_measure('distance', [corners[from], corners[to]]));
     },
@@ -573,7 +577,12 @@ export const EXAMPLES: readonly Example[] = [
     build: (engine) => {
       engine.new_document('inversive');
       const size = 1.4, high = Math.sqrt(3) * size, middle = high / 3;
-      const mirror = (x: number, y: number, r: number): number => engine.add_circle(engine.add_point(x, y - middle), engine.add_point(x + r, y - middle));
+      const mirror = (x: number, y: number, r: number): number => {
+        const ends = [engine.add_point(x, y - middle), engine.add_point(x + r, y - middle)];
+        // Names would stand in the middle of the finest circles.
+        engine.set_style(ends, JSON.stringify({ name_hidden: true }));
+        return engine.add_circle(ends[0], ends[1]);
+      };
       const mirrors = [mirror(-size, 0, size), mirror(size, 0, size), mirror(0, high, size), mirror(0, middle, 2 * size / Math.sqrt(3) - size)];
       const [limit] = inversive(engine, { type: 'limit_set', data: { mirrors, figure: mirrors, depth: 4 } });
       engine.set_style([limit], JSON.stringify({ color: '#f2b25e' }));

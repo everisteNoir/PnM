@@ -136,7 +136,8 @@ function spotsOf(id: number, position: Vec2): Vec2[] {
   return [position, ...(twin ? [twin] : []), ...(twins.get(id) ?? [])];
 }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
-/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
+/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together,
+ *  and after `(NaN, -s)` for those that are `s` strong. */
 let lightGrid: ArrayLike<number> | null = null;
 /** `strength`: how much of the ink that bent lines need to look as strong as straight ones they get. */
 let lightGridStrength = 1;
@@ -901,7 +902,8 @@ function drawMovingGrid(on: CanvasRenderingContext2D, grid: GridPicture, fronts:
       if (Number.isFinite(grid.light[i])) { points.push(cx + grid.light[i] * scale, cy - grid.light[i + 1] * scale); continue; }
       lay(points, strength);
       points = [];
-      strength = grid.light[i + 1] === 1 ? (grid.manim ? .3 * Math.max(.4, finer) : finer) : 1;
+      const mark = grid.light[i + 1];
+      strength = mark < 0 ? -mark : mark === 1 ? (grid.manim ? .3 * Math.max(.4, finer) : finer) : 1;
     }
     lay(points, strength);
   } else if (grid.net) runs(grid.net);
@@ -1029,7 +1031,7 @@ export function drawConstruction(
       let line = pen.at(MOVING_LEVELS), down = false;
       for (let i = 0; i + 1 < laid.light.length; i += 2) {
         const x = laid.light[i], y = laid.light[i + 1];
-        if (!Number.isFinite(x)) { line = pen.at(y === 1 ? between : MOVING_LEVELS); down = false; continue; }
+        if (!Number.isFinite(x)) { line = pen.at(y < 0 ? Math.round(-y * MOVING_LEVELS) : y === 1 ? between : MOVING_LEVELS); down = false; continue; }
         if (down) line.lineTo(cx + x * scale, cy - y * scale);
         else line.moveTo(cx + x * scale, cy - y * scale);
         down = true;
@@ -3231,21 +3233,23 @@ function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject
   context.drawImage(nameSheet!, 0, 0, width, height);
 }
 
-const GREEK = /[\u0370-\u03ff]+/g;
-/** A name as TeX sets it: Latin letters and digits upright (KaTeX_Main), Greek letters in math italic (KaTeX_Math). */
+const SET_APART = /[\u0370-\u03ff]+|\u2032+/g;
+/** A name as TeX sets it: Latin letters and digits upright (KaTeX_Main), Greek letters in math italic (KaTeX_Math), and primes,
+ *  which are large in that face, small and raised. */
 export function drawTexName(context: CanvasRenderingContext2D, name: string, x: number, y: number, px: number): void {
   const upright = `${px}px KaTeX_Main, "Latin Modern Roman", serif`;
   const italic = `italic ${px}px KaTeX_Math, "Latin Modern Math", serif`;
   let at = x, from = 0;
-  const run = (text: string, font: string, last = false) => {
+  const run = (text: string, font: string, last = false, up = 0) => {
     if (!text) return;
     context.font = font;
-    context.fillText(text, at, y);
+    context.fillText(text, at, y - up);
     if (!last) at += context.measureText(text).width;
   };
-  for (const match of name.matchAll(GREEK)) {
+  for (const match of name.matchAll(SET_APART)) {
     run(name.slice(from, match.index), upright);
-    run(match[0], italic);
+    if (match[0][0] === '\u2032') run(match[0], `${px * .7}px KaTeX_Main, "Latin Modern Roman", serif`, false, px * .36);
+    else run(match[0], italic);
     from = match.index! + match[0].length;
   }
   run(name.slice(from), upright, true);

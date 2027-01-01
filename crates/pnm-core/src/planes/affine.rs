@@ -98,6 +98,15 @@ impl Affine {
         }
         out
     }
+
+    /// The lines of the grid that an export with these corners shows something of, from end to end.
+    pub(crate) fn ruling(self, min: Vec2, max: Vec2, step: f64) -> Vec<[Vec2; 2]> {
+        let lines = self.grid([min.x, min.y, max.x, max.y], step);
+        lines
+            .chunks(6)
+            .map(|line| [Vec2::new(line[2], line[3]), Vec2::new(line[4], line[5])])
+            .collect()
+    }
 }
 
 impl Plane for Affine {
@@ -294,6 +303,9 @@ mod tests {
         let ratio = c.add_measure(Quantity::Ratio, vec![a, b, on]).unwrap();
         let polygons = [vec![a, b, p], vec![a, b, q]].map(|v| c.add_polygon(&v).unwrap());
         let areas = c.add_measure(Quantity::Ratio, polygons.to_vec()).unwrap();
+        // The number is below the point, not over it.
+        let (at, written) = (c.positions()[&on], c.measurements(50.0)[0].anchor);
+        assert!((written.x - at.x).abs() < 1e-12 && at.y - written.y > 0.3);
         let before = [value(&c, ratio), value(&c, areas)];
         assert!((before[0] - 0.3 / 0.7).abs() < 1e-12, "{before:?}");
         history.set_plane(&mut c, slanted()).unwrap();
@@ -340,6 +352,45 @@ mod tests {
         }
         assert!(history.undo(&mut c));
         assert_eq!(c.positions(), before);
+    }
+
+    #[test]
+    fn the_slanted_grid_is_in_every_export_that_shows_one() {
+        let mut c = Construction::new_plane(slanted());
+        points(&mut c, [(-4.0, -3.0), (4.0, 3.0)]);
+        let PlaneConfig::Affine(plane) = slanted() else {
+            unreachable!()
+        };
+        let scene = crate::export::build_scene(&c).unwrap();
+        let lines = plane.ruling(scene.min, scene.max, 2.0);
+        // Each goes along one arrow, and where the other one counts it is a multiple of the step.
+        for [from, to] in &lines {
+            let (p, q) = (plane.numbers(*from), plane.numbers(*to));
+            let at = if (p.x - q.x).abs() < 1e-9 { p.x } else { p.y };
+            assert!((p.x - q.x).abs() < 1e-9 || (p.y - q.y).abs() < 1e-9);
+            assert!((at / 2.0 - (at / 2.0).round()).abs() < 1e-9);
+        }
+        // The corners of the picture are between the outermost ones.
+        let along = |p: Vec2| plane.numbers(p).x / 2.0;
+        let (low, high) = (
+            Vec2::new(scene.min.x, scene.min.y),
+            Vec2::new(scene.max.x, scene.max.y),
+        );
+        let all: Vec<f64> = lines.iter().map(|[from, _]| along(*from)).collect();
+        let least = all.iter().copied().fold(f64::INFINITY, f64::min);
+        let most = all.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(least <= along(low).min(along(high)) && most >= along(low).max(along(high)));
+
+        let with = |grid| crate::export::ExportOptions {
+            grid,
+            ..Default::default()
+        };
+        let svg = |grid| crate::export::to_svg(&c, &with(grid)).unwrap();
+        assert!(svg(true).contains("#e4e4e4") && !svg(false).contains("#e4e4e4"));
+        let tikz = |grid| crate::export::to_tikz(&c, &with(grid)).unwrap().len();
+        assert!(tikz(true) > tikz(false));
+        let pdf = |grid| crate::export::to_pdf(&c, &with(grid)).unwrap().len();
+        assert!(pdf(true) > pdf(false));
     }
 
     #[test]

@@ -435,15 +435,16 @@ fn it_is_entered_from_the_flat_plane_and_left_again() {
         .ask_plane("preview", &[0.0, 3.5, 0.0, -3.5, 0.0])
         .iter()
         .any(|v| v.is_nan()));
-    // Eight ways through the middle; the rings are broken by the sides once they are as far out as these.
+    // Eight ways through the middle; the rings are broken by the sides once they are as far out as these. Every other ring
+    // stays when the steps between them double.
     let grid = glued.ask_plane("grid", &[-9.0, -9.0, 9.0, 9.0, 1.0]);
     let begun = |fades: f64| {
         grid.chunks(2)
             .filter(|p| p[0].is_nan() && p[1] == fades)
             .count()
     };
-    assert_eq!(begun(0.0), 8);
-    assert_eq!(begun(1.0), 7 * 8);
+    assert_eq!(begun(0.0), 8 + 3 * 8);
+    assert_eq!(begun(1.0), 4 * 8);
     let sides = glued.ask_plane("sides", &[]);
     assert_eq!(sides.chunks(2).filter(|p| p[0].is_nan()).count(), 7);
 }
@@ -529,6 +530,15 @@ fn the_figure_is_seen_and_touched_in_space() {
         assert!(items.iter().all(|item| item.validate().is_ok()));
         assert!(items.iter().any(|item| item.id == Some(segment.0)));
     }
+    // A name that is hidden is not written here either; the point stays.
+    let style = crate::Style {
+        name_hidden: true,
+        ..Default::default()
+    };
+    c.set_style(ids[0], Some(style)).unwrap();
+    let items = c.plane_items(1.0);
+    let name = |id: ObjectId| &items.iter().find(|i| i.id == Some(id.0)).unwrap().label;
+    assert!(name(ids[0]).is_none() && name(ids[1]).is_some());
     // The middle of the octagon is the top: a ray straight down meets a place beside it first.
     let down = Vec3::new(0.0, 0.0, -1.0);
     let found = c.plane_under(Vec3::new(0.02, 0.01, 9.0), down).unwrap();

@@ -178,6 +178,8 @@ impl Quantity {
 
 /// How far, in screen pixels, a dimension line stands off the thing it measures.
 pub const DIMENSION_OFFSET_PX: f64 = 28.0;
+/// How far, in screen pixels, the ratio in which a point parts a segment is written below that point.
+const RATIO_PX: f64 = 22.0;
 /// Most the hyperbolic offset may reach, so a dimension near the boundary stays readable.
 const MAX_HYPERBOLIC_OFFSET: f64 = 3.0;
 /// Number of straight pieces a curved dimension line is drawn with.
@@ -557,6 +559,7 @@ impl Construction {
         &self,
         targets: &[ObjectId],
         positions: &HashMap<ObjectId, Vec2>,
+        pixels_per_unit: f64,
     ) -> Option<(f64, Vec2)> {
         let at = |id: &ObjectId| positions.get(id).copied();
         let along = |a: Vec2, b: Vec2| {
@@ -567,7 +570,9 @@ impl Construction {
         if let [a, b, c] = targets {
             let (a, b, c) = (at(a)?, at(b)?, at(c)?);
             let part = if a == c { 0.0 } else { along(c - a, b - a)? };
-            return (part != 1.0).then_some((part / (1.0 - part), c));
+            // Below the point, which would be hidden by the number.
+            let under = Vec2::new(c.x, c.y - RATIO_PX / pixels_per_unit);
+            return (part != 1.0).then_some((part / (1.0 - part), under));
         }
         let corners = |id: &ObjectId| -> Option<Vec<Vec2>> {
             match &self.get(*id)?.kind {
@@ -908,7 +913,7 @@ impl Construction {
                     ),
                     _ => (None, None),
                 },
-                Quantity::Ratio => self.ratio(targets, &positions).unzip(),
+                Quantity::Ratio => self.ratio(targets, &positions, pixels_per_unit).unzip(),
                 // Only a projective document has cross-ratios, and only a finite one quadrances: they measure them.
                 Quantity::CrossRatio | Quantity::Quadrance => (None, None),
             };
