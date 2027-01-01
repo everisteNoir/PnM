@@ -335,8 +335,8 @@ pub(crate) struct Duplicated {
 impl Construction {
     /// Copies `ids` together with everything they are built from, so that the copy moves on its own.
     /// The free points (and equation conics) of the copy are shifted by `offset`, or by its mirror
-    /// images when that would leave the plane of the geometry. Constraints among copied points are
-    /// copied too. Labels are not copied.
+    /// images when that would leave the plane of the geometry, or to where that geometry says. Constraints
+    /// among copied points are copied too. Labels are not copied.
     pub(crate) fn duplicate(
         &mut self,
         ids: &[ObjectId],
@@ -390,7 +390,20 @@ impl Construction {
         } else {
             offset
         };
-        let offset = self.usable_offset(&originals, offset);
+        let places = originals.iter().filter_map(|o| match o.kind {
+            ObjectKind::Point { position } => Some(position),
+            _ => None,
+        });
+        let places: Vec<Vec2> = places.collect();
+        let beside = self
+            .own_plane()
+            .and_then(|plane| plane.beside(self, &places, offset));
+        let offset = if beside.is_some() {
+            offset
+        } else {
+            self.usable_offset(&originals, offset)
+        };
+        let mut beside = beside.into_iter().flatten();
         // There is one sheet of paper: a copy is folded from the same corners and sides.
         let mut renamed: HashMap<ObjectId, ObjectId> = self
             .objects
@@ -416,6 +429,9 @@ impl Construction {
             }
             if let Some(moved) = copy.kind.shifted(offset) {
                 copy.kind = moved;
+            }
+            if let ObjectKind::Point { position } = &mut copy.kind {
+                *position = beside.next().unwrap_or(*position);
             }
             renamed.insert(original.id, copy.id);
             self.objects.push(copy);

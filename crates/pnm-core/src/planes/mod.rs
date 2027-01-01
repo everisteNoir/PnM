@@ -138,6 +138,11 @@ pub(crate) trait Plane {
         Some(at)
     }
 
+    /// Where the free points `at` of a copy go, about `by` from where they are. `None` to shift them all by just that.
+    fn beside(&self, _c: &Construction, _at: &[Vec2], _by: Vec2) -> Option<Vec<Vec2>> {
+        None
+    }
+
     /// Whether a point of the flat plane has a place here when its figure is brought here.
     fn takes(&self, at: Vec2) -> bool {
         self.admit(at).is_some()

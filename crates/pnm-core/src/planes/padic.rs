@@ -17,7 +17,7 @@ use crate::measure::{Measurement, Quantity};
 use crate::space::{Item, Vec3};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Style, Vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The prime a new plane has.
 const USUAL: i64 = 3;
@@ -28,6 +28,10 @@ const FILLED: f64 = 0.85;
 /// The smallest square that is drawn, in pixels: of the plane itself, and of a line.
 const GRID_PX: f64 = 8.0;
 const LINE_PX: f64 = 3.0;
+/// The size from which squares come in on the screen, of the plane and of a line. They are there in full at twice that, before
+/// the next ones come: no square takes as much as half of the one it is in.
+const COME_PX: f64 = 12.0;
+const LINE_COME_PX: f64 = 2.0;
 /// The most squares a line is drawn with when nobody says which part of it is seen, and the most of anything that are
 /// looked through at one level.
 const MOST_SQUARES: i64 = 800;
@@ -58,7 +62,7 @@ impl Default for Padic {
 }
 
 /// A point: two numbers mod `p^known`. As a place of the picture it is the middle of a square, `known` levels deep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Place {
     x: i64,
     y: i64,
@@ -334,6 +338,11 @@ impl Padic {
         (1..=level).take_while(few).last().unwrap_or(1)
     }
 
+    /// How strong the squares of a level are, which come in from a size on the screen on.
+    fn strength(self, level: u32, pixels_per_unit: f64, from: f64) -> f64 {
+        (2.0 * self.half(level) * pixels_per_unit / from - 1.0).clamp(0.0, 1.0)
+    }
+
     fn seen(self, square: Place, Window(middle, half): Window) -> bool {
         let (at, more) = (self.middle(square), self.half(square.known));
         (at.x - middle.x).abs() <= half.x + more && (at.y - middle.y).abs() <= half.y + more
@@ -377,6 +386,31 @@ impl Padic {
             let (kept, squares) = next.filter(|(_, s)| self.seen(*s, window)).unzip();
             steps = kept;
             out.push(squares);
+        }
+        out
+    }
+
+    /// What a window shows of a line, as the outlines of its squares after `NaN` and minus the strength of each: the smallest
+    /// ones that can be told apart and, while these come in, the ones they are in. It begins with a place of the first.
+    fn near(self, line: Line, pixels_per_unit: f64, window: Window) -> Vec<f64> {
+        let finest = self.finest(pixels_per_unit, LINE_COME_PX);
+        let level = finest.min(line.at.known);
+        let come = if level == 1 || level < finest {
+            1.0
+        } else {
+            self.strength(level, pixels_per_unit, LINE_COME_PX)
+        };
+        let levels = self.squares(line, level, window);
+        let mut out = Vec::new();
+        for (squares, strength) in levels.iter().rev().zip([come, 1.0 - come]) {
+            for square in squares.iter().filter(|_| strength > 0.0) {
+                let corners = self.outline(*square);
+                if out.is_empty() {
+                    out.extend([corners[0].x, corners[0].y]);
+                }
+                out.extend([f64::NAN, -strength]);
+                out.extend(corners.iter().flat_map(|p| [p.x, p.y]));
+            }
         }
         out
     }
@@ -606,6 +640,34 @@ impl Plane for Padic {
             .then(|| self.middle(self.nearest(at, self.digits())))
     }
 
+    /// The copy is the figure with a small multiple of one power of `p` added to all numbers, which changes no distance. The
+    /// power is the last whose squares are `by` from one to the next, and no point comes to lie on one that is there.
+    fn beside(&self, c: &Construction, at: &[Vec2], by: Vec2) -> Option<Vec<Vec2>> {
+        let (digits, least) = (self.digits(), by.x.abs().max(by.y.abs()));
+        let wide = |level: &u32| self.step() * self.ratio().powi(*level as i32) >= least;
+        let level = (0..digits).take_while(wide).last().unwrap_or(0);
+        let step = self.power(level);
+        let free: Vec<Place> = at.iter().map(|p| self.nearest(*p, digits)).collect();
+        let points = self.figure(c).points.into_values();
+        let taken: HashSet<Place> = points.collect();
+        let moved = |(i, j): (i64, i64)| -> Vec<Place> {
+            let (x, y) = (i * step, j * step);
+            let to = free.iter().map(|p| self.place(p.x + x, p.y + y, digits));
+            to.collect()
+        };
+        // The way of `by` first, and then farther round.
+        let way = |by: f64| if by < 0.0 { -1 } else { 1 };
+        let round = |r: i64| {
+            let all = (-r..=r).flat_map(move |i| (-r..=r).map(move |j| (-i, -j)));
+            all.filter(move |(i, j)| i.abs().max(j.abs()) == r)
+        };
+        let copies = (1..self.power(digits - level))
+            .flat_map(round)
+            .map(|(i, j)| moved((i * way(by.x), j * way(by.y))));
+        let mut apart = copies.filter(|copy| copy.iter().all(|p| !taken.contains(p)));
+        Some(apart.next()?.into_iter().map(|p| self.middle(p)).collect())
+    }
+
     fn positions(&self, c: &Construction) -> HashMap<ObjectId, Vec2> {
         let points = self.figure(c).points.into_iter();
         points.map(|(id, at)| (id, self.middle(at))).collect()
@@ -797,9 +859,11 @@ impl Plane for Padic {
         }
     }
 
-    /// * `grid` `[x0, y0, x1, y1, step]`: the outlines of the squares of the plane in a window, of every level whose squares are
-    ///   no smaller than a quarter of the step, each begun by NaN and then 1 on the deepest of them, which fade in, else 0.
-    /// * `squares` `[id, pixels per unit, x0, y0, x1, y1]`: the same of a line, its smallest ones, of a circle, or of a
+    /// * `grid` `[x0, y0, x1, y1, pixels per unit]`: the outlines of the squares of the plane in a window, of every level that can
+    ///   be seen at this scale, each begun by NaN and then minus its strength: the smallest ones come in with the scale.
+    /// * `squares` `[pixels per unit, x0, y0, x1, y1]`: every line in a window as its ID, how many places follow, and these:
+    ///   the outlines of its smallest squares, with the strengths of the grid.
+    /// * `squares` `[id, pixels per unit, x0, y0, x1, y1]`: the smallest squares of a line, that of a circle, or those of a
     ///   triangle, first the one that has all of it: `x, y, half, level` each.
     /// * `place` `[x, y, pixels per unit]`: the point that a place of the picture means at this scale: the digits that can be
     ///   seen, and then 0.
@@ -814,16 +878,30 @@ impl Plane for Padic {
         let id = with.first().map(|id| ObjectId(*id as u32));
         let curve = || id.and_then(|id| figure.curves.get(&id)).copied();
         match (what, with) {
-            ("grid", [x0, y0, x1, y1, step]) => {
-                let level = self.finest(1.0, step / 4.0);
+            ("grid", [x0, y0, x1, y1, scale]) => {
+                let level = self.finest(*scale, COME_PX);
                 let grid = self.grid(level, Window::between(*x0, *y0, *x1, *y1));
-                let fading = |s: &Place| f64::from(u8::from(s.known == level));
                 let run = |s: &Place| {
                     let corners = self.outline(*s).into_iter();
                     let corners = corners.flat_map(|p| [p.x, p.y]);
-                    [f64::NAN, fading(s)].into_iter().chain(corners)
+                    let strength = self.strength(s.known, *scale, COME_PX);
+                    [f64::NAN, -strength].into_iter().chain(corners)
                 };
                 grid.iter().flatten().flat_map(run).collect()
+            }
+            ("squares", [scale, x0, y0, x1, y1]) => {
+                let window = Window::between(*x0, *y0, *x1, *y1);
+                let line = |object: &GeometryObject| match figure.curves.get(&object.id)? {
+                    Curve::Line(line) => Some((object.id, self.near(*line, *scale, window))),
+                    _ => None,
+                };
+                let lines = c.objects.iter().filter_map(line);
+                let told = |(id, run): (ObjectId, Vec<f64>)| {
+                    [f64::from(id.0), (run.len() / 2) as f64]
+                        .into_iter()
+                        .chain(run)
+                };
+                lines.flat_map(told).collect()
             }
             ("squares", [_, scale, x0, y0, x1, y1]) => curve().map_or_else(Vec::new, |curve| {
                 let squares = self.shown(curve, *scale, Window::between(*x0, *y0, *x1, *y1));
@@ -1222,14 +1300,17 @@ mod tests {
         assert_eq!(curves[&line].len(), 81 * 10 + 80 * 2);
         assert_eq!(curves[&circle].len(), 10);
         assert_eq!(curves[&triangle].len(), 22);
-        // A quarter of 0.8 is between the sides 0.2275 and 0.0645 of the third level and the fourth.
-        let grid = c.ask_plane("grid", &[-5.0, -5.0, 5.0, 5.0, 0.8]);
+        // At 80 pixels to a unit the squares of the third level have 18.2, half as much again as where they come in.
+        let grid = c.ask_plane("grid", &[-5.0, -5.0, 5.0, 5.0, 80.0]);
         assert_eq!(grid.len(), 12 * (1 + 9 + 81 + 729));
         assert!(grid.chunks(12).all(|s| s[0].is_nan()));
-        let fading = grid.chunks(12).filter(|s| s[1] == 1.0).count();
-        assert_eq!(fading, 729);
-        // Close to the middle there are less of them, and deeper ones.
-        let close = c.ask_plane("grid", &[-0.05, -0.05, 0.05, 0.05, 0.008]);
+        let coming = grid.chunks(12).filter(|s| s[1] > -1.0);
+        let strengths: Vec<f64> = coming.map(|s| -s[1]).collect();
+        let strength = 160.0 * Padic { p: 3 }.half(3) / COME_PX - 1.0;
+        assert!(strength > 0.5 && strength < 0.53);
+        assert_eq!(strengths, vec![strength; 729]);
+        // Close to the middle there are less of them, and deeper ones: those of the sixth level have 15.5 pixels at 3000.
+        let close = c.ask_plane("grid", &[-0.05, -0.05, 0.05, 0.05, 3000.0]);
         assert!(close.len() < grid.len());
         let sides = close.chunks(12).map(|s| s[4] - s[2]);
         let least = sides.fold(f64::INFINITY, f64::min);
@@ -1237,6 +1318,14 @@ mod tests {
         let id = f64::from(line.0);
         let squares = c.ask_plane("squares", &[id, 50.0, -5.0, -5.0, 5.0, 5.0]);
         assert_eq!(squares.len(), 4 * 81);
+        // The same for every line of the figure, here this one: the squares of 3.2 pixels are more than half there, and those
+        // they are in less.
+        let all = c.ask_plane("squares", &[50.0, -5.0, -5.0, 5.0, 5.0]);
+        assert_eq!(all[..2], [id, 1.0 + 6.0 * (81.0 + 27.0)]);
+        assert_eq!(all.len(), 2 + 2 * all[1] as usize);
+        let strengths: Vec<f64> = all[4..].chunks(12).map(|s| -s[1]).collect();
+        assert!(strengths[..81].iter().all(|s| *s > 0.6 && *s < 0.63));
+        assert!(strengths[81..].iter().all(|s| *s > 0.37 && *s < 0.4));
         // b and d agree with a in the last digit, and a and b in two.
         let sides = c.ask_plane("sides", &[f64::from(triangle.0)]);
         assert_eq!(sides, [2.0, 1.0, 1.0]);
@@ -1251,6 +1340,58 @@ mod tests {
         assert_eq!(preview.len(), 10);
         let none = c.ask_plane("preview", &[1.0, p.x, p.y, p.x, p.y]);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_copy_lands_beside_the_figure_and_is_as_large() {
+        for p in PRIMES {
+            let plane = Padic { p };
+            let mut c = document(p);
+            let corners = [(0, 0), (1, 0), (p, 1)].map(|(x, y)| point(&mut c, p, x, y));
+            let line = c.add_line(corners[0], corners[2]).unwrap();
+            let triangle = c
+                .add_built(Built::PadicTriangle, corners.to_vec(), Vec::new())
+                .unwrap();
+            let sides = |c: &Construction, id: ObjectId| c.ask_plane("sides", &[f64::from(id.0)]);
+            let mut history = crate::History::default();
+            // By 24 pixels, as the app does, and again and again: no copy comes to lie on what is there already.
+            for (scale, times) in [(52.0, 4), (1000.0, 3)] {
+                let by = Vec2::new(24.0 / scale, -24.0 / scale);
+                for _ in 0..times {
+                    let made = history.record_duplicate(&mut c, &[triangle, line], by);
+                    let [copy, _] = made.unwrap()[..] else {
+                        unreachable!()
+                    };
+                    assert_eq!(sides(&c, copy), sides(&c, triangle));
+                    let ObjectKind::Built { of, .. } = &c.get(copy).unwrap().kind else {
+                        unreachable!()
+                    };
+                    let at = |id: ObjectId| {
+                        let (x, y) = whole(&c, p, id);
+                        plane.place(x, y, plane.digits())
+                    };
+                    let steps = of.iter().zip(corners).map(|(copy, of)| {
+                        let (to, from) = (at(*copy), at(of));
+                        assert!(plane.distance(to, from).unwrap() > 0.0);
+                        plane.place(to.x - from.x, to.y - from.y, plane.digits())
+                    });
+                    let steps: HashSet<Place> = steps.collect();
+                    assert_eq!(steps.len(), 1);
+                }
+            }
+            let points = c.objects().iter().filter(|o| o.kind.is_point());
+            let places: HashSet<(i64, i64)> = points.map(|o| whole(&c, p, o.id)).collect();
+            assert_eq!(places.len(), 3 * 8);
+            c.validate().unwrap();
+            assert!(history.undo(&mut c));
+        }
+        // The first copy is where it is seen: one of the squares of the second level beside, for 3 at the usual scale.
+        let mut c = document(3);
+        let a = point(&mut c, 3, 0, 0);
+        let copies = crate::History::default()
+            .record_duplicate(&mut c, &[a], Vec2::new(0.46, -0.46))
+            .unwrap();
+        assert_eq!(whole(&c, 3, copies[0]), (3, 3i64.pow(19) - 3));
     }
 
     #[test]
