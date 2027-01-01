@@ -240,6 +240,22 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'nearest-regions',
+    title: 'The region nearest to each point',
+    blurb: 'Every colour is what is nearer to its own point than to any other, and the fine lines join the points whose regions touch. Drag a point, or go to another geometry: the regions are of its own distance.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('euclidean');
+      const points = [[-3.1, 1.6], [-.9, 2.3], [1.6, 1.9], [3.4, .7], [-3.6, -1], [-1.3, .2], [.7, -.3], [-2, -2.2], [.3, -2.4], [2.6, -1.7]].map(([x, y]) => engine.add_point(x, y));
+      const regions = engine.add_nearest(points, false), links = engine.add_nearest(points, true);
+      engine.set_style([links], JSON.stringify({ width: 1, opacity: .55, dash: 'dashed' }));
+      steps(engine, [
+        { action: 'draw', targets: [regions], duration_ms: 2400, caption: 'Each point takes what is nearest to it' },
+        { action: 'draw', targets: [links], duration_ms: 1800, caption: 'Points whose regions touch are neighbours' },
+      ]);
+    },
+  },
+  {
     id: 'carried-arrow',
     title: 'An arrow comes home turned',
     blurb: 'It is carried round an eighth of a sphere and never turned on the way, yet it comes back at a right angle to how it left. Pick it to send it round again, and drag a corner: the turn is the area.',

@@ -21,6 +21,9 @@ export const TONES = {
 } as const;
 
 type Tone = keyof typeof TONES;
+/** The colours neighbouring regions take in turn. */
+const REGION_TONES: Tone[] = ['area', 'polygon', 'derived', 'fixed', 'conic', 'trace'];
+export const regionTone = (k: number): string => (isManim() ? MANIM_TONES : TONES)[REGION_TONES[k % REGION_TONES.length]];
 
 /** The same roles in the Manim theme, in the colours of the Anphia channel's Manim videos: brick-red circles, jade
  *  lines and polygons, amber points and cream lettering. */

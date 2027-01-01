@@ -557,11 +557,14 @@ const WITHOUT: Record<Exclude<GeometryId, keyof typeof HAS>, ReadonlySet<string>
     'perpendicular', 'circle', 'circle_radius', 'compass', 'polygon', 'angle', 'measure_distance', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'text',
   ]),
 };
+/** Where there are regions of nearest places. */
+const NEAREST: GeometryId[] = ['euclidean', 'hyperbolic', 'spherical', 'normed', 'hilbert'];
 /** Tools that only some geometries have; in their families they stand after those of the Euclidean plane. */
 const ONLY_IN: Record<string, GeometryId[]> = {
   antipode: ['spherical'], pole: ['spherical', 'elliptic'], polar: ['spherical', 'elliptic'], centre_on: ['spherical'],
   limiting_parallel: ['hyperbolic', 'cayley_klein'], common_perpendicular: ['hyperbolic'], horocycle: ['hyperbolic'], hypercycle: ['hyperbolic'], measure_parallel_angle: ['hyperbolic'],
   measure_turn: ['hyperbolic', 'spherical', 'riemannian'],
+  nearest_regions: NEAREST, neighbours: NEAREST,
   light_cone: ['minkowski'], boost: ['minkowski'],
   hole: ['riemannian'], string: ['riemannian'], beam: ['riemannian'],
   infinity: ['inversive'], orthogonal: ['inversive'], apollonius: ['inversive'], steiner: ['inversive'], gasket: ['inversive'], limit_set: ['inversive'], cross_ratio: ['inversive'], invert: ['inversive'],

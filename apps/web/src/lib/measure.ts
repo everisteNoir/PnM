@@ -37,6 +37,21 @@ export function readMeasurements(flat: ArrayLike<number>): Map<number, MeasureVa
   return map;
 }
 
+/** A diagram of nearest places: each point with the outline of its region, and the lines between regions or neighbours. */
+export interface Nearest { cells: { id: number; x: number; y: number; ring: Float64Array }[]; runs: Float64Array[] }
+/** The diagrams, by their object: see `nearest_regions` in `types.ts`. */
+export function readNearest(flat: Float64Array): Map<number, Nearest> {
+  const map = new Map<number, Nearest>();
+  let i = 0;
+  const points = () => { const n = flat[i++]; i += 2 * n; return flat.subarray(i - 2 * n, i); };
+  while (i < flat.length) {
+    const id = flat[i++];
+    const cells = Array.from({ length: flat[i++] }, () => { i += 3; return { id: flat[i - 3], x: flat[i - 2], y: flat[i - 1], ring: points() }; });
+    map.set(id, { cells, runs: Array.from({ length: flat[i++] }, points) });
+  }
+  return map;
+}
+
 /** The arrows carried round polygons, by their measurement: `id, n, [x, y, dx, dy] * n` each. */
 export function readCarried(flat: Float64Array): Map<number, Float64Array> {
   const map = new Map<number, Float64Array>();

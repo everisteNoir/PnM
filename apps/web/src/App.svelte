@@ -31,11 +31,11 @@
   import type { GlobeHit } from './lib/viewer3d';
   import { EXCHANGE, risen, type SpaceData, type SpaceItem, type TableView } from './lib/viewer3d';
   import { TRAITS, DOMAINS, NEW_MASS, NEW_PART, MOST_PARTS, placeOf, type PlaceKind, type SurfaceKind, surfaceNamed, entryOf, spaceOf, SOLIDS, gaugeName, isChart, isExtra, cellOf, type CkCell, bends, isPlane, type PlaneId, geometryOf, curvatureLabel, snapK, snapT, toolAvailable, placeInPlane, modelFrame, modelOf, nextModel, traitsOf, movesPoints, MODELS, OUTSIDE_DISK_PX, surfaceOf, SURFACES, SPHERES, type SphereId, type GeometryId, type SurfaceId } from './lib/geometries';
-  import { readCarried, readMeasurements, setMeasurePrime, type MeasureValue } from './lib/measure';
+  import { readCarried, readMeasurements, readNearest, setMeasurePrime, type MeasureValue } from './lib/measure';
   import type { BendReport, PaperConfig, PaperKind, PolyhedronKind, PolyhedronNet } from './lib/types';
   import type { BentPlane, GluedView, SpaceGround } from './lib/renderer';
   import { COPY_NUMBERS, FINEST, FRONT_BAND, LEAST_COPY, MOST_COPIES, type Kaleidoscope } from './lib/copies';
-  import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCarried, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, ROUND_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
+  import { paperMoving, setPaper, type PaperNow, GRID_MS, gridTurning, keepGrid, accent, drawConstruction, hitTestArea, setAreaSampler, namesToPlace, setCurveNames, marksToPlace, setLineMarks, nameAxes, textFrames, formulaProblem, formulasDrawn, isAtInfinity, onLayerLost, setHyperbolicCurves, setNearest, setSphericalView, setProjectiveDisk, setEllipticDisk, setBentPlane, setLightGrid, setDistanceShape, type DistanceShape, gridStep, setHoles, setKaleidoscope, readPacked, type HoleShape, setNeck, setTint, type Tint, setSpacetime, setAbsolute, setAxisWays, drawSides, setDual, type DualFigure, setAxisEnds, clipToView, setLightCone, coneMoving, type LightCone, setGlued, setLattice, setNet, hitTestCut, netMoving, setModelView, readHyperbolicCurves, clipRunsToView, curveShapes, setHyperbolicAngles, readHyperbolicAngles, setMeasurements, setCarried, setCircleGeometries, setArcGeometries, setConicGeometries, setFunctionSampler, setImplicitSampler, setRegionSampler, setSilentCurves, invalidateImplicit, type ArcShape, FADE_MS, SWEEP_MS, ROUND_MS, GHOST_MS, type Fade, type Ghost, hitTestCurve, hitTestPoint, hitTestText, hitTestMeasure, hitTestName, followNames, namesMoving, setTextPositions, setLiveText, textPosition, type CanvasView, type Preview, type Pulse, REVEAL_MS } from './lib/renderer';
   import { startCosmos, type Lens } from './lib/cosmos';
   import { EXAMPLES, type Example } from './lib/examples';
   import { startWordmark } from './lib/landing';
@@ -89,6 +89,8 @@
     { id: 'incentre', label: 'Incentre of a triangle', shortcut: '' },
     { id: 'orthocentre', label: 'Orthocentre of a triangle', shortcut: '' },
     { id: 'inversion', label: 'Invert a point in a circle', shortcut: '' },
+    { id: 'nearest_regions', label: 'Regions nearest to each point (Voronoi)', shortcut: '' },
+    { id: 'neighbours', label: 'Triangles between neighbours (Delaunay)', shortcut: '' },
     { id: 'quadrangle', label: 'Complete quadrangle of four points', shortcut: '' },
     { id: 'projective_map', label: 'Projective map from four pairs of points', shortcut: '' },
     { id: 'text', label: 'Text', shortcut: '' },
@@ -248,7 +250,7 @@
     { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'limiting_parallel', 'common_perpendicular', 'polar'] },
     { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope', 'conic_tangents', 'steiner_ellipse', 'tropical_conic', 'tropical_cubic'] },
-    { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle', 'padic_triangle'] },
+    { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle', 'padic_triangle', 'nearest_regions', 'neighbours'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text', 'measure_turn', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'measure_quadrance', 'measure_ratio', 'measure_compare'] },
     { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'inversion', 'boost', 'invert', 'mobius_map', 'flow', 'centre_on', 'affine_map', 'projective_map', 'perspectivity', 'involution'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
@@ -986,6 +988,9 @@
   interface MultiTool { picks: Pick[]; prompts: string[]; noun: string; param?: 'angle' | 'factor' | 'radius' | 'distance' | 'sides' | 'rapidity' | 'half' | 'tilt'; constraint?: string; /** What the status says when the tool changes the figure without making an object. */ done?: (ids: number[]) => string; build: (e: PnmEngine, ids: number[], param: number) => number; }
   /** How many circles the tool found last. */
   let touching = 0;
+  const MANY_POINTS = ['Choose the points', 'choose another point', 'choose another point, or press Enter when they are all'];
+  /** Tools that take as many points as there are. */
+  const ofMany = (tool: Tool): boolean => tool === 'nearest_regions' || tool === 'neighbours';
   const MULTI_TOOLS: Record<string, MultiTool> = {
     perpendicular_bisector: { picks: ['point', 'point'], prompts: ['Choose two points', 'choose the second point'], noun: 'perpendicular bisector', build: (e, i) => e.add_perpendicular_bisector(i[0], i[1]) },
     angle_bisector: { picks: ['point', 'point', 'point'], prompts: ['Choose a point on the first side of the angle', 'choose the vertex', 'choose a point on the second side'], noun: 'angle bisector', build: (e, i) => e.add_angle_bisector(i[0], i[1], i[2]) },
@@ -1001,6 +1006,8 @@
     rotate: { picks: ['any', 'point'], prompts: ['Choose the point or figure to rotate', 'choose the centre of rotation'], noun: 'rotation', param: 'angle', build: (e, i, p) => carryOver(e, i[0], (q) => e.add_rotation(q, i[1], p)) },
     translate: { picks: ['any', 'point', 'point'], prompts: ['Choose the point or figure to move', 'choose the start of the vector', 'choose the end of the vector'], noun: 'translation', build: (e, i) => carryOver(e, i[0], (p) => e.add_translation(p, i[1], i[2])) },
     compass: { picks: ['point', 'point', 'point'], prompts: ['Choose two points that give the radius', 'choose the second point', 'choose the centre of the circle'], noun: 'circle', build: (e, i) => e.add_compass(i[2], i[0], i[1]) },
+    nearest_regions: { picks: [], prompts: MANY_POINTS, noun: 'regions', done: () => 'Each region is nearest to its own point · drag a point', build: (e, i) => e.add_nearest(i, false) },
+    neighbours: { picks: [], prompts: MANY_POINTS, noun: 'neighbours', done: () => 'Joined the points whose regions touch · drag a point', build: (e, i) => e.add_nearest(i, true) },
     regular_polygon: { picks: ['point', 'point'], prompts: ['Choose the first corner of the polygon', 'choose the next corner (the polygon turns anticlockwise)'], noun: 'regular polygon', param: 'sides', build: (e, i, p) => e.add_regular_polygon(i[0], i[1], Math.round(p)) },
     circle_radius: { picks: ['point'], prompts: ['Choose the centre'], noun: 'circle', param: 'radius', build: (e, i, p) => e.add_circle_radius(i[0], p) },
     center: { picks: ['curve'], prompts: ['Choose a circle, ellipse or hyperbola'], noun: 'centre', build: (e, i) => e.add_center(i[0]) },
@@ -3228,7 +3235,7 @@
   let spaceCone = false;
   $: multi = mode === '3d' && !round ? (PARAM_3D[tool] ? ({ param: PARAM_3D[tool] } as unknown as MultiTool) : null) : (MULTI_TOOLS[tool] ?? null);
   /** Whether a tool that takes any number of things has enough of them. */
-  $: enough = (tool === 'polygon' && picked.length >= 3) || (tool === 'limit_set' && picked.length >= 2);
+  $: enough = (tool === 'polygon' && picked.length >= 3) || ((tool === 'limit_set' || ofMany(tool)) && picked.length >= 2);
   const pickCount = (spec: MultiTool) => (spec.picks.length ? spec.picks.length : Infinity);
 
   function resetPicks(): void { picked = []; createdByTool = []; anchorId = null; areaFrom = null; }
@@ -3242,7 +3249,7 @@
     let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : hitCurve();
     try {
       // A polygon is closed by clicking its first vertex again.
-      if (tool === 'polygon' && target !== null && target === picked[0] && picked.length >= 3) { finishMulti(); return; }
+      if (enough && tool !== 'limit_set' && target !== null && target === picked[0]) { finishMulti(); return; }
       if (target === null && expected !== 'curve' && expected !== 'vector') {
         if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
@@ -3257,7 +3264,7 @@
       picked = [...picked, target];
       selectedId = target;
       anchorId = target;
-      if (picked.length >= (tool === 'limit_set' ? 8 : pickCount(spec))) { finishMulti(); return; }
+      if (picked.length >= (tool === 'limit_set' ? 8 : ofMany(tool) ? 64 : pickCount(spec))) { finishMulti(); return; }
       status = `#${target} chosen · ${spec.prompts[Math.min(picked.length, spec.prompts.length - 1)]}`;
       redraw();
     } catch (error) {
@@ -3673,8 +3680,10 @@
       const measured = snapshot.objects.some((o) => o.kind.type === 'measure' || o.kind.type === 'graph_area') ? readMeasurements(engine.measurements(WORLD_SCALE * view.zoom)) : new Map<number, MeasureValue>();
       for (const o of snapshot.objects) if ((o.kind.type === 'graph_area' || (o.kind.type === 'measure' && (o.kind.data.quantity === 'dot' || o.kind.data.quantity === 'ratio'))) && measured.has(o.id)) measured.get(o.id)!.name = engine.measure_name(o.id);
       if (inversive) for (const [id, [, imaginary]] of readRim(engine.cross_ratios())) { const value = measured.get(id); if (value) value.imaginary = imaginary; }
+      const moved = mcCache?.snapshot !== snapshot || mcCache.positions !== positions;
       mcCache = { snapshot, positions, zoom: view.zoom, measured };
       setMeasurements(measured);
+      if (moved) setNearest(snapshot.objects.some((o) => o.kind.type === 'nearest') ? readNearest(engine.nearest_regions()) : new Map());
       setCarried(snapshot.objects.some(isCarried) ? readCarried(engine.carried_arrows()) : NO_ARROWS);
     }
     followLattice();
@@ -4120,6 +4129,9 @@
           : next === 'mark' ? MARK_HINT
           : next === 'cut' ? CUT_HINT
           : next === 'text' ? 'Click to place a text' : MULTI_TOOLS[next]?.prompts[0] ?? TWO_STEP_TOOLS[next].first;
+    // Points that are selected already are the ones meant.
+    const meant = ofMany(next) ? marqueeIds.filter((id) => snapshot.objects.some((o) => o.id === id && isPointObject(o))).slice(0, 64) : [];
+    if (meant.length >= 2) { picked = meant; marqueeIds = []; finishMulti(); }
   }
 
   const CUT_HINT = 'Draw a straight line across the paper: it is cut there through all its layers, and the smaller part falls off';

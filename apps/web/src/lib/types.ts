@@ -129,6 +129,8 @@ export interface BuiltObject { id: number; label?: string; hidden?: boolean; sty
 export type BuiltKind = 'affine_image' | 'tropical_curve' | 'padic_triangle';
 /** Which of these are points. */
 const BUILT_POINTS: ReadonlySet<BuiltKind> = new Set(['affine_image']);
+/** The regions of places nearest to some points, or the lines between those whose regions touch. */
+export interface NearestObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'nearest'; data: { points: number[]; links?: boolean } }; }
 export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'corner' | 'dot' | 'quadrance' | 'ratio' | 'turn'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
@@ -149,7 +151,7 @@ export interface CircleCompassObject { id: number; label?: string; hidden?: bool
 /** A part of a line that is folded for good, between the lines `from` and `to` that cross it (`null` for its end). */
 export interface FoldedPart { way: 'mountain' | 'valley'; /** How far it is folded when all is, in degrees; half a turn without it. */ angle?: number; from?: number | null; to?: number | null }
 export type GeometryObject = { layer?: number; folds?: FoldedPart[] } & (
-  | BuiltObject | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
+  | BuiltObject | NearestObject | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
@@ -196,7 +198,7 @@ export function isPointObject(object: GeometryObject): boolean {
 /** How far, in pixels each way, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
 export const NAME_REACH = 120;
 
-const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'limit_set', 'graph_area']);
+const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'limit_set', 'nearest', 'graph_area']);
 
 /** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
 export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
@@ -278,7 +280,7 @@ export type Tool =
   | 'text' | 'perspectivity' | 'involution' | 'tangent_line' | 'horocycle' | 'hypercycle' | 'measure_parallel_angle'
   | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio' | 'measure_quadrance' | 'measure_ratio' | 'measure_compare' | 'measure_turn' | 'affine_map' | 'steiner_ellipse' | 'tropical_conic' | 'tropical_cubic' | 'padic_triangle'
   | 'inversion' | 'circumcentre' | 'incentre' | 'orthocentre' | 'centroid'
-  | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
+  | 'nearest_regions' | 'neighbours' | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
@@ -367,6 +369,9 @@ export interface PnmEngine {
   add_line_angle(first: number, second: number): number;
   add_measure(quantity: string, targets: number[] | Uint32Array): number;
   /** Flat list, see `readMeasurements` in measure.ts; the value is NaN while undefined. */
+  add_nearest(points: number[] | Uint32Array, links: boolean): number;
+  /** Per diagram of nearest places: `id, cells, [point, x, y, n, [x, y] * n] * cells, runs, [n, [x, y] * n] * runs`. */
+  nearest_regions(): Float64Array;
   /** Per arrow carried round a polygon: `id, n, [x, y, dx, dy] * n`. */
   carried_arrows(): Float64Array;
   measurements(pixelsPerUnit: number): Float64Array;

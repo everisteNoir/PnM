@@ -1076,6 +1076,14 @@ impl Construction {
     /// Each measurement's number, standing just above the surface where the disk writes it, and its dimension
     /// line and gauge lines when it has them. They are `share` of the way in, as the ball view does not draw them.
     fn surface_measure_items(&self, lift: Lift, share: f64, out: &mut Vec<Item>) {
+        for (id, style, regions) in self.nearest_lines() {
+            let runs = regions.runs.iter().flat_map(|run| lift.runs(run));
+            let mut lines = Item::polyline(None, runs.collect());
+            lines.id = Some(id.0);
+            lines.color = style.color;
+            lines.opacity = style.opacity.unwrap_or(1.0);
+            out.push(lines);
+        }
         for m in self.measurements(100.0) {
             let Some(object) = self.get(m.id).filter(|o| !o.hidden) else {
                 continue;

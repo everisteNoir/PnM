@@ -255,7 +255,8 @@ impl ObjectKind {
             | Self::Polygon { vertices: all }
             | Self::ConicFive { points: all }
             | Self::ConicTangents { lines: all }
-            | Self::Measure { targets: all, .. } => {
+            | Self::Measure { targets: all, .. }
+            | Self::Nearest { points: all, .. } => {
                 for id in all {
                     *id = new(*id);
                 }

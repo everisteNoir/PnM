@@ -623,6 +623,7 @@ impl Construction {
                 | ObjectKind::Polygon { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Measure { .. }
+                | ObjectKind::Nearest { .. }
                 | ObjectKind::Text { .. }
         );
         both || self.is_normed()

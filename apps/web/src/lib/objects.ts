@@ -125,6 +125,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'steiner_chain': return `Chain of circles ${object.id}`;
     case 'gasket': return `Packing ${object.id}`;
     case 'limit_set': return `Limit set ${object.id}`;
+    case 'nearest': return `${object.kind.data.links ? 'Neighbours' : 'Nearest regions'} ${object.id}`;
     case 'flow': return `Flow ${object.id}`;
     case 'translate': return `Translated point P${object.id}`;
     case 'dilate': return `Dilated point P${object.id}`;
@@ -256,6 +257,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'mobius_image': return `Image of P${object.kind.data.point} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
     case 'mobius_curve': return `Image of #${object.kind.data.curve} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
     case 'steiner_chain': return `${object.kind.data.count} circles between #${object.kind.data.circle} and one round P${object.kind.data.point}`;
+    case 'nearest': return `${object.kind.data.points.length} points · ${object.kind.data.links ? 'Delaunay' : 'Voronoi'}`;
     case 'limit_set': return `Mirrors ${object.kind.data.mirrors.map((id) => `#${id}`).join(', ')} · ${object.kind.data.depth} ${object.kind.data.depth === 1 ? 'step' : 'steps'}`;
     case 'gasket': return `Touching at P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c} · ${object.kind.data.depth} deep`;
     case 'flow': return `From P${object.kind.data.from} to P${object.kind.data.to}`;

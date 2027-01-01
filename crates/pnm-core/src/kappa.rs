@@ -799,6 +799,7 @@ impl Construction {
                 | ObjectKind::Translate { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Measure { .. }
+                | ObjectKind::Nearest { .. }
         )
     }
 

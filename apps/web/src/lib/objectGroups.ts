@@ -24,7 +24,7 @@ const CATEGORIES: { title: string; kinds: string[] }[] = [
   { title: 'Circles & arcs', kinds: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'orthogonal', 'apollonius', 'steiner_chain', 'gasket', 'limit_set'] },
   { title: 'Flow & images', kinds: ['flow', 'curve_inversion', 'mobius_curve'] },
   { title: 'Conics', kinds: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'conic_tangents', 'conic_matrix'] },
-  { title: 'Polygons', kinds: ['polygon'] },
+  { title: 'Polygons', kinds: ['polygon', 'nearest'] },
   { title: 'Functions & curves', kinds: ['function', 'implicit', 'graph_area'] },
   { title: 'Angles', kinds: ['angle', 'line_angle'] },
   { title: 'Measurements', kinds: ['measure'] },

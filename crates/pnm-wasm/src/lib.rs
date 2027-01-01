@@ -2480,6 +2480,31 @@ impl PnmEngine {
         self.construction.measure_name(oid(id))
     }
 
+    /// The regions of places nearest to some points, or with `links` lines between those whose regions touch.
+    pub fn add_nearest(&mut self, points: Vec<u32>, links: bool) -> Result<u32, JsValue> {
+        let ids: Vec<_> = points.into_iter().map(oid).collect();
+        self.create(|c| c.add_nearest(ids, links))
+    }
+
+    /// Every diagram of nearest places: `id, cells, [point, x, y, n, [x, y] * n] * cells, runs, [n, [x, y] * n] * runs`.
+    pub fn nearest_regions(&self) -> Vec<f64> {
+        let flat = |run: &[pnm_core::Vec2], out: &mut Vec<f64>| {
+            out.push(run.len() as f64);
+            out.extend(run.iter().flat_map(|p| [p.x, p.y]));
+        };
+        let mut out = Vec::new();
+        for (id, regions) in self.construction.nearest_regions(self.view()) {
+            out.extend([f64::from(id.0), regions.cells.len() as f64]);
+            for (point, at, ring) in &regions.cells {
+                out.extend([f64::from(point.0), at.x, at.y]);
+                flat(ring, &mut out);
+            }
+            out.push(regions.runs.len() as f64);
+            regions.runs.iter().for_each(|run| flat(run, &mut out));
+        }
+        out
+    }
+
     /// Every arrow carried round a polygon, per measurement: `id, n, [x, y, dx, dy] * n`, where it is on its way and where
     /// it points.
     pub fn carried_arrows(&self) -> Vec<f64> {

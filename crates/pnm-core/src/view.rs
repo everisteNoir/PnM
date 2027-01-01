@@ -302,7 +302,7 @@ impl ViewMap {
         (placed(at) && size.is_finite() && size > 0.0).then(|| (at, way * (1.0 / size)))
     }
 
-    fn drawable(self, p: Vec2) -> bool {
+    pub(crate) fn drawable(self, p: Vec2) -> bool {
         let (from, to) = self.ends();
         if from == to {
             drawable(to, p)

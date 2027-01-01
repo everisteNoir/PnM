@@ -1021,6 +1021,7 @@ impl Construction {
                 | ObjectKind::Sector { .. }
                 | ObjectKind::Semicircle { .. }
                 | ObjectKind::Measure { .. }
+                | ObjectKind::Nearest { .. }
                 | ObjectKind::Locus { .. }
                 | ObjectKind::Antipode { .. }
                 | ObjectKind::Pole { .. }
@@ -1844,6 +1845,15 @@ impl Construction {
     fn spherical_measure_items(&self, index: &Index, out: &mut Vec<crate::space::Item>) {
         use crate::space::{Item, ItemKind};
         let up = |p: Vec2| from_plane(p).map(|s| s.vector());
+        for (id, style, regions) in self.nearest_lines() {
+            let runs = regions.runs.iter();
+            let runs = runs.map(|run| run.iter().filter_map(|p| up(*p)).collect());
+            let mut lines = Item::polyline(None, runs.collect());
+            lines.id = Some(id.0);
+            lines.color = style.color;
+            lines.opacity = style.opacity.unwrap_or(1.0);
+            out.push(lines);
+        }
         for m in self.with_turns(self.spherical_measurements(100.0), 200.0) {
             let Some(object) = index.get(&m.id).filter(|o| !o.hidden) else {
                 continue;

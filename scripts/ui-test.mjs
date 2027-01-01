@@ -6289,6 +6289,37 @@ const TESTS = [
     await openDraft(page, { family: 'euclidean', model: 'cartesian' }, []);
     expect(!await offers('Carry an arrow round'), 'the flat plane offers it');
   }],
+  ['colours what is nearest to each of some points and joins the neighbours, in any geometry with a distance', async (page) => {
+    const take = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.until(`document.querySelector('[aria-label="Search commands"]').value === '${name}' && document.querySelector('#palette-list').textContent.includes('${name}')`, `the tool ${name}`);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await openDraft(page, { family: 'euclidean', model: 'cartesian' }, []);
+    await take('Regions nearest to each point');
+    for (const at of [[520, 300], [760, 330], [640, 500]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point', 'three points');
+    await page.key('Enter');
+    const made = (await page.untilDraft((list) => kinds(list).endsWith(',nearest'), 'the regions')).at(-1);
+    expect(made.kind.data.points.length === 3 && !made.kind.data.links, `it made ${JSON.stringify(made)}`);
+    // The same points, selected first: the tool takes them at once.
+    await page.key('Escape');
+    await page.key('v');
+    await page.key('a', 'ctrl');
+    await take('Triangles between neighbours');
+    const joined = (await page.untilDraft((list) => kinds(list).endsWith(',nearest,nearest'), 'the triangle')).at(-1);
+    expect(joined.kind.data.points.length === 3 && joined.kind.data.links, `it made ${JSON.stringify(joined)}`);
+    // A line between two of them is picked where it is drawn, away from its middle, where the regions meet.
+    await page.key('Escape');
+    await page.key('v');
+    await page.click(580, 307.5);
+    await page.until(`document.querySelector('button[aria-label="Delete selection"]')`, 'the line between neighbours to be picked');
+    await page.key('Delete');
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,nearest', 'the triangle to go');
+  }],
   ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
     // Shown as on a desktop, where the system's bars take room.
     await page.send('Emulation.setScrollbarsHidden', { hidden: false });

@@ -6,6 +6,9 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Regions nearest to each point** (Voronoi) and **Triangles between neighbours** (Delaunay), under Polygon: choose any number of points and press Enter, or select
+  them first and take the tool. They go by the distance of the geometry in use: the Euclidean and the hyperbolic plane, the sphere, planes between them, the normed
+  planes, also in a wind, and the Hilbert geometries. They are in the globe and in exports too.
 - **A map of the geometries.** Beside the list there is now a **Map**: the nine planes stand in the middle, and a frame round each larger kind, Riemann,
   Finsler and Lorentz, shows what belongs to what. In every tile the same triangle stands in its circle, built by the engine in that geometry. Point at
   one and those it is related to light up, with a line that says why. What is planned is there too, dimmed.

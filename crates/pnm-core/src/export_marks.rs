@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::carry::{between, CARRIED};
-use crate::export::{pdf_writable, Scene, ScenePath, SceneText};
+use crate::export::{clip_parameters, pdf_writable, Scene, ScenePath, SceneText};
 use crate::geometry::GeometryFamily;
 use crate::marks::angle_mark;
 use crate::measure::Quantity;
@@ -153,6 +153,84 @@ fn arrowhead(tip: Vec2, from: Vec2, size: f64, style: Style) -> Option<ScenePath
         filled: true,
         style,
     })
+}
+
+/// The colours neighbouring regions take in turn.
+const REGION_TONES: [&str; 6] = [
+    "#4fa3bd", "#2fb88a", "#f2c35e", "#e0603f", "#c48ac4", "#a9a3e0",
+];
+
+/// The part of a region that a picture with these corners shows.
+fn region_within(ring: &[Vec2], min: Vec2, max: Vec2) -> Vec<Vec2> {
+    let sides: [fn(Vec2, Vec2, Vec2) -> f64; 4] = [
+        |p, min, _| p.x - min.x,
+        |p, _, max| max.x - p.x,
+        |p, min, _| p.y - min.y,
+        |p, _, max| max.y - p.y,
+    ];
+    let mut out = ring.to_vec();
+    for inside in sides {
+        let n = out.len();
+        out = (0..n)
+            .flat_map(|k| {
+                let (a, b) = (out[k], out[(k + 1) % n]);
+                let (da, db) = (inside(a, min, max), inside(b, min, max));
+                let own = (da >= 0.0).then_some(a);
+                let cut = ((da >= 0.0) != (db >= 0.0)).then(|| a + (b - a) * (da / (da - db)));
+                own.into_iter().chain(cut)
+            })
+            .collect();
+    }
+    out
+}
+
+/// The parts of a line of a diagram that a picture with these corners shows.
+fn line_within(run: &[Vec2], min: Vec2, max: Vec2) -> Vec<Vec<Vec2>> {
+    let mut out: Vec<Vec<Vec2>> = Vec::new();
+    for w in run.windows(2) {
+        let way = w[1] - w[0];
+        let Some((s, t)) = clip_parameters(w[0], way, 0.0, 1.0, min, max) else {
+            continue;
+        };
+        let (from, to) = (w[0] + way * s, w[0] + way * t);
+        match out.last_mut().filter(|last| last.last() == Some(&from)) {
+            Some(last) => last.push(to),
+            None => out.push(vec![from, to]),
+        }
+    }
+    out
+}
+
+/// The regions of places nearest to some points, each in a colour, and the lines between them or between neighbours.
+fn nearest(construction: &Construction, scene: &Scene) -> Vec<ScenePath> {
+    let mut out = Vec::new();
+    for (id, regions) in construction.nearest_regions(construction.view_map()) {
+        let Some(object) = construction.get(id).filter(|o| !o.hidden) else {
+            continue;
+        };
+        let style = object.style.clone().unwrap_or_default();
+        for (k, (.., ring)) in regions.cells.iter().enumerate() {
+            out.push(ScenePath {
+                runs: vec![region_within(ring, scene.min, scene.max)],
+                filled: true,
+                style: Style {
+                    color: Some(REGION_TONES[k % REGION_TONES.len()].into()),
+                    opacity: Some(style.opacity.unwrap_or(1.0) * 0.24),
+                    ..Style::default()
+                },
+            });
+        }
+        let lines = regions.runs.iter();
+        out.push(ScenePath {
+            runs: lines
+                .flat_map(|run| line_within(run, scene.min, scene.max))
+                .collect(),
+            filled: false,
+            style,
+        });
+    }
+    out.retain(|path| path.runs.iter().any(|run| run.len() > 1));
+    out
 }
 
 /// The most room an arrow on its way round a polygon takes, as on the canvas.
@@ -331,6 +409,9 @@ pub(crate) fn add_marks(construction: &Construction, scene: &mut Scene) {
             }
         }
     }
+
+    let regions = nearest(construction, scene);
+    scene.paths.splice(0..0, regions);
 
     for (id, arrows) in construction.carried_arrows(construction.view_map()) {
         if let Some(object) = shown(id) {
