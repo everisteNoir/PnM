@@ -591,7 +591,8 @@ impl Plane for DoubleTorus {
                     for arc in &round.arcs {
                         let turns = [Some(0.0), Some(arc.sweep), arc.past(fan.at)];
                         for past in turns.into_iter().flatten() {
-                            offer(arc.at(plane, past).distance(fan.at), arc.start + past);
+                            let turn = round.start() + arc.start + past;
+                            offer(arc.at(plane, past).distance(fan.at), turn);
                         }
                     }
                 }

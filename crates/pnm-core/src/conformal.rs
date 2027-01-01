@@ -1196,6 +1196,21 @@ impl Field {
         }
         let mut heights: Vec<f64> = edges.iter().map(|e| e[0].0.y).collect();
         heights.sort_by(f64::total_cmp);
+        let ends = heights.first().copied().zip(heights.last().copied());
+        // The plane is stretched more and more towards a hole, so the rows come closer there, down to where the outline is.
+        for (h, _) in &self.holes {
+            let gaps = edges.iter().map(|e| e[0].0.distance(*h));
+            let mut off = gaps.fold(f64::INFINITY, f64::min);
+            let Some((low, high)) = ends.filter(|_| off > 0.0) else {
+                continue;
+            };
+            while off < (high - h.y).max(h.y - low) {
+                let rows = [h.y - off, h.y + off].into_iter();
+                heights.extend(rows.filter(|y| *y > low && *y < high));
+                off *= 1.5;
+            }
+        }
+        heights.sort_by(f64::total_cmp);
         let mut sum = 0.0;
         for w in heights.windows(2).filter(|w| w[1] > w[0]) {
             for side in [-1.0, 1.0] {

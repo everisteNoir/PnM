@@ -380,6 +380,9 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- The area of a circle that goes round a black hole was a number far too large. It is now that of the ring between the circle and the hole, whose inner edge
+  is drawn too.
+- With a panel open, the surfaces of the 3D view lay lower than the lines on them.
 - Menus give the key that fits the view, **0**: **F** takes a tool. It works in 3D too.
 - On a sheet of paper the menu no longer offers **Functions & equations**, which are not drawn there.
 - The row **Examples** of the menu had a switch beside its number, which switched nothing.

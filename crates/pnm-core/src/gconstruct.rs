@@ -362,7 +362,7 @@ impl Circle {
     }
 
     fn area(&self, field: &Field) -> Option<f64> {
-        let edges: Vec<[(Vec2, Vec2); 2]> = self
+        let mut edges: Vec<[(Vec2, Vec2); 2]> = self
             .parts
             .iter()
             .flat_map(|part| part.windows(2))
@@ -373,16 +373,15 @@ impl Circle {
                 ]
             })
             .collect();
-        // On the ring a large circle meets itself from the other side, and its parts do not close in the chart.
-        // Where light was sooner by another way each part goes on a little past the place where they meet (see `SOONER`).
-        let past = 16.0 * SOONER * self.radius;
-        let closed =
-            |from: &Front, to: &Front| from.end.at.distance(to.end.at) <= near(to.end.at).max(past);
-        let whole = (0..self.parts.len()).all(|i| {
-            let next = &self.parts[(i + 1) % self.parts.len()];
-            closed(&self.parts[i][self.parts[i].len() - 1], &next[0])
-        });
-        whole.then(|| field.area(&edges))?
+        // Each part goes on where one begins: round a hole they close in two loops. On the ring a large circle meets itself from
+        // the other side, and its parts do not close in the chart. The joints count as edges, for they can be level with a hole.
+        for part in &self.parts {
+            let end = part[part.len() - 1].end;
+            let mut starts = self.parts.iter().map(|part| part[0].end);
+            let next = starts.find(|start| end.at.distance(start.at) <= near(end.at))?;
+            edges.push([(end.at, left(end.way)), (next.at, left(next.way))]);
+        }
+        field.area(&edges)
     }
 }
 
@@ -1628,7 +1627,6 @@ mod tests {
         let b = point(&mut c, 3.0, 3.0);
         let circle = c.add_circle(a, b).unwrap();
         let radius = c.add_measure(Quantity::Radius, vec![circle]).unwrap();
-        let area = c.add_measure(Quantity::Area, vec![circle]).unwrap();
         let r = value(&c, radius).unwrap();
         let far = c.riemann_distance(Vec2::new(-2.0, 0.0), Vec2::new(3.0, 3.0));
         assert!((r - far.unwrap()).abs() < 1e-9);
@@ -1642,7 +1640,22 @@ mod tests {
                 .unwrap();
             assert!((d / r - 1.0).abs() < 2e-3, "{p:?} {d} {r}");
         }
-        assert!(value(&c, area).unwrap() > PI * r * r);
+        // It grows by its length, as much on the far side of the hole as on this one.
+        let wider = point(&mut c, 3.0, 4.0);
+        let wider = c.add_circle(a, wider).unwrap();
+        let [(r1, l1, a1), (r2, l2, a2)] = [circle, wider]
+            .map(|circle| {
+                [Quantity::Radius, Quantity::Length, Quantity::Area].map(|what| {
+                    let id = c.add_measure(what, vec![circle]).unwrap();
+                    value(&c, id).unwrap()
+                })
+            })
+            .map(|[r, l, a]| (r, l, a));
+        let grown = (a2 - a1) / (r2 - r1);
+        assert!(
+            (grown / ((l1 + l2) * 0.5) - 1.0).abs() < 1e-2,
+            "{grown} {l1} {l2}"
+        );
     }
 
     #[test]

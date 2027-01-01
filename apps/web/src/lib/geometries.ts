@@ -167,7 +167,7 @@ export const FOLDERS: { id: string; name: string; says: string; parts: { name: s
       { id: 'inversive', name: 'Inversive', says: 'Circles, lines and Möbius maps', icon: geometryOf('inversive').icon },
     ] },
   ] },
-  { id: 'numbers', name: 'Other numbers', says: 'coordinates of another kind', parts: [
+  { id: 'numbers', name: 'Other numbers', says: 'for coordinates', parts: [
     { name: 'Numbers', rows: [
       { id: 'finite', name: 'Finite', says: 'Whole numbers mod a prime', icon: geometryOf('finite').icon },
       { id: 'tropical', name: 'Tropical', says: 'Adding is taking the larger', icon: geometryOf('tropical').icon },

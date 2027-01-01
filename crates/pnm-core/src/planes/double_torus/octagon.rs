@@ -220,7 +220,7 @@ impl Piece {
 /// The part of a circle inside the octagon that one copy of its centre draws, or that goes on round the corner.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Arc {
-    /// How far round the circle it begins.
+    /// How far round the circle it begins, counted from where its parameter does.
     pub start: f64,
     pub from: f64,
     pub sweep: f64,
@@ -281,7 +281,7 @@ impl Round {
     }
 
     pub fn at(&self, plane: Kappa, turn: f64) -> Option<Vec2> {
-        let turn = self.start() + (turn - self.start()).rem_euclid(self.total);
+        let turn = (turn - self.start()).rem_euclid(self.total);
         let after = self.arcs.partition_point(|a| a.start <= turn);
         let arc = self.arcs.get(after.saturating_sub(1))?;
         Some(arc.at(plane, (turn - arc.start).clamp(0.0, arc.sweep)))
@@ -931,7 +931,8 @@ impl Octagon {
                             if let (true, Some(past), Some(_)) =
                                 (plane.inside(at), p.past(at), q.past(at))
                             {
-                                let turn = (p.start + past - toward).rem_euclid(a.total);
+                                let turn = a.start() + p.start + past - toward;
+                                let turn = turn.rem_euclid(a.total);
                                 let turn = if turn > a.total - SAME { 0.0 } else { turn };
                                 found.push(((turn, false), at));
                             }

@@ -662,7 +662,7 @@
 
   /** Whether the geometries are shown as a map; otherwise they are the table and the list. */
   let mapped = false;
-  try { mapped = window.localStorage.getItem('pnm-geometry-view') === 'map'; } catch { /* Storage may be unavailable. */ }
+  if (!embedded) try { mapped = window.localStorage.getItem('pnm-geometry-view') === 'map'; } catch { /* Storage may be unavailable. */ }
   let picker: HTMLDivElement;
   /** The row of the table that belongs to the folder pointed at, by its kind of time. */
   let framed: 1 | -1 | null = null;
@@ -677,7 +677,7 @@
     was = { width: picker.clientWidth, height: picker.clientHeight };
     framed = null;
     mapped = map;
-    try { window.localStorage.setItem('pnm-geometry-view', map ? 'map' : 'list'); } catch { /* Storage may be unavailable. */ }
+    if (!embedded) try { window.localStorage.setItem('pnm-geometry-view', map ? 'map' : 'list'); } catch { /* Storage may be unavailable. */ }
     await tick();
     const now = picker.getBoundingClientRect(), timing = { duration: 460, easing: 'cubic-bezier(.22, 1, .36, 1)' };
     picker.animate({ inset: [`${box.top - now.top - 1}px ${now.right - box.right - 1}px ${now.bottom - box.bottom - 1}px ${box.left - now.left - 1}px`, '-1px'] }, { ...timing, pseudoElement: '::before' });

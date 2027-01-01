@@ -69,7 +69,7 @@
     <Slider min={0} max={all.length - 1} value={all.indexOf(settings[slider.key])} label={slider.label} said={String(settings[slider.key])} {begin} put={(at) => set(slider.key, all[at])}
       marks={all.map((to, at) => ({ at, text: String(to), pick: () => { begin(); set(slider.key, to); } }))} />
   {:else}
-  <Slider min={slider.min} max={slider.max} step={slider.step} from={slider.from ?? slider.min} value={goals[slider.key] ?? settings[slider.key]} label={slider.label} {begin} put={(to) => go(slider.key, caught(slider, to))}
+  <Slider min={slider.min} max={slider.max} step={slider.step} from={slider.from ?? slider.min} value={goals[slider.key] ?? settings[slider.key]} label={slider.label} {begin} caught={(to) => caught(slider, to)} put={(to) => go(slider.key, to)}
     marks={slider.marks.map(({ at, text, name }) => ({ at, text, name, pick: () => { begin(); go(slider.key, at, 420); } }))} />
   {/if}
 {/each}
