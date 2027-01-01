@@ -313,7 +313,13 @@ mod tests {
         );
         let other = points(
             &mut c,
-            [(2.0, 1.0), (1.0, 3.0), (-2.0, 1.0), (0.0, -3.0), (2.5, 0.0)],
+            [
+                (2.0, 1.0),
+                (1.0, 3.0),
+                (-2.0, 1.0),
+                (0.0, -3.0),
+                (2.5, -1.0),
+            ],
         );
         let conic = c.add_conic_through(&five).unwrap();
         let second = c.add_conic_through(&other).unwrap();

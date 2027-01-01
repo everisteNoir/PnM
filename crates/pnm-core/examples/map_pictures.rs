@@ -212,7 +212,13 @@ fn asked(c: &Construction, what: &str, with: &[f64], skip: usize) -> Vec<Vec<Vec
     let all = c.ask_plane(what, with);
     all.split(|v| v.is_nan())
         .map(|run| run.get(skip..).unwrap_or_default())
-        .map(|run| run.chunks_exact(2).map(|p| Vec2::new(p[0], p[1])).collect())
+        .map(|run| {
+            run.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| Vec2::new(p[0], p[1]))
+                .collect()
+        })
         .filter(|run: &Vec<Vec2>| run.len() > 1)
         .collect()
 }

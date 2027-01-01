@@ -32,9 +32,12 @@ const SCALE: f64 = 3.0;
 /// How strongly the surface is coloured where it is curved: the lines on it are to be seen through it.
 const TINT: f64 = 0.1;
 
+/// The setting and the height, and the lines that show the surface there.
+type Ground = ((f64, f64), Vec<Item>);
+
 thread_local! {
     /// The lines that show the surface, for the setting and the height they were last asked for.
-    static GROUND: RefCell<Option<((f64, f64), Vec<Item>)>> = const { RefCell::new(None) };
+    static GROUND: RefCell<Option<Ground>> = const { RefCell::new(None) };
     /// The places that a ray is tried against, for the setting they were last asked for.
     static SEEN: RefCell<Option<(f64, Rc<Vec<Seen>>)>> = const { RefCell::new(None) };
 }

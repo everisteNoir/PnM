@@ -21,7 +21,7 @@ const MOST_COPIES: usize = 6_000;
 /// Two places of the space, or two circles of size 1, whose numbers differ by no more than this are one.
 const ONE: f64 = 1e-5;
 /// The numbers are found again by this sum of them, in which hardly any two different ones agree.
-const ODD: [f64; 4] = [0.831_470, 0.555_570, -0.980_785, 0.707_107];
+const ODD: [f64; 4] = [0.831_470, 0.555_570, -0.980_785, 0.195_090];
 /// The height, in pixels, under which a place is a point of the limit set. Points that follow each other are a few times as far
 /// apart, so this is less than a pixel.
 const LEAST_PX: f64 = 0.5;

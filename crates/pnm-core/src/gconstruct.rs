@@ -374,7 +374,10 @@ impl Circle {
             })
             .collect();
         // On the ring a large circle meets itself from the other side, and its parts do not close in the chart.
-        let closed = |from: &Front, to: &Front| from.end.at.distance(to.end.at) <= near(to.end.at);
+        // Where light was sooner by another way each part goes on a little past the place where they meet (see `SOONER`).
+        let past = 16.0 * SOONER * self.radius;
+        let closed =
+            |from: &Front, to: &Front| from.end.at.distance(to.end.at) <= near(to.end.at).max(past);
         let whole = (0..self.parts.len()).all(|i| {
             let next = &self.parts[(i + 1) % self.parts.len()];
             closed(&self.parts[i][self.parts[i].len() - 1], &next[0])

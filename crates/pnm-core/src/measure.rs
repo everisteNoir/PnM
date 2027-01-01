@@ -878,7 +878,7 @@ impl Construction {
                     ),
                     _ => (None, None),
                 },
-                Quantity::Ratio => self.ratio(&targets, &positions).unzip(),
+                Quantity::Ratio => self.ratio(targets, &positions).unzip(),
                 // Only a projective document has cross-ratios, and only a finite one quadrances: they measure them.
                 Quantity::CrossRatio | Quantity::Quadrance => (None, None),
             };

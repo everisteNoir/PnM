@@ -4648,6 +4648,8 @@ impl Construction {
         });
         if (self.is_curved() && !self.curved_curve_defined(id))
             || (self.is_minkowski() && !self.minkowski_object_defined(id))
+            || (self.plane_rules())
+                .is_some_and(|plane| self.get(id).is_some_and(|o| !plane.supports(&o.kind)))
         {
             // E.g. a perpendicular from an end point of the line itself.
             self.objects.pop();

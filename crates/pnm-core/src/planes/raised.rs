@@ -52,7 +52,12 @@ pub(crate) fn figure(
     let mut out = Vec::new();
     for object in c.objects.iter().filter(|o| !o.hidden) {
         let item = if let Some(run) = curves.get(&object.id) {
-            let places: Vec<Vec2> = run.chunks_exact(2).map(|p| Vec2::new(p[0], p[1])).collect();
+            let places: Vec<Vec2> = run
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| Vec2::new(p[0], p[1]))
+                .collect();
             let mut runs: Vec<Vec<Vec3>> = Vec::new();
             for pair in places
                 .windows(2)

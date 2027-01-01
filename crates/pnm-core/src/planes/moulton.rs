@@ -455,7 +455,7 @@ mod tests {
             Vec2::new(-1.5, 2.5),
             Vec2::new(-0.5, 3.0),
         ];
-        let along = [-4.0, -1.0, 2.0];
+        let along = [-6.0, -1.0, 2.0];
         let second: Vec<Vec2> = first
             .iter()
             .zip(along)
