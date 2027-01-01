@@ -2551,9 +2551,9 @@ export class Viewer3D {
           const px = manim ? 16 : 11, laid = d.label?.includes('$') ? laidText(d.id!, d.label, ctx.font, px, 17, manim ? px : px * BESIDE_SANS) : null;
           if (laid) { if (laid.ready) paint(ctx, laid, p.x - laid.w / 2, p.y - laid.h / 2, ctx.font); return; }
           ctx.textAlign = 'center';
-          // The line that is measured may run behind them.
+          // The line that is measured may run behind them; it is not to be seen between two words either.
           ctx.strokeStyle = `rgba(${behind(manim ? '17,17,17' : '6,9,15')},.85)`;
-          ctx.lineWidth = 4;
+          ctx.lineWidth = manim ? 9 : 7;
           (d.label ?? '').split('\n').forEach((line, row, all) => {
             const y = p.y + (row - (all.length - 1) / 2) * 17;
             ctx.strokeText(line, p.x, y);
