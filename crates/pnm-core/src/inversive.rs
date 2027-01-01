@@ -10,6 +10,8 @@
 //! The document keeps the figure as it was built. How it is shown, moved by the flow and by a turn of the Riemann sphere,
 //! is a Möbius map of the picture alone (see [`MotionConfig`]).
 
+mod limit;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -38,6 +40,9 @@ const STRETCH: f64 = 2.5;
 pub const CHAIN: std::ops::RangeInclusive<u8> = 3..=36;
 /// How deep the gaps of a packing are filled at most.
 pub const MOST_DEPTH: u8 = 9;
+/// How many steps a group repeats a figure at most, and the most mirrors and maps it has and objects it repeats.
+pub const MOST_STEPS: u8 = 60;
+pub const MOST_MADE_OF: usize = 8;
 /// Circles of a packing smaller than this many pixels are left out, and what lies in the gaps beside them.
 const LEAST_CIRCLE_PX: f64 = 1.1;
 /// Two points of the sphere nearer than this are one.
@@ -802,6 +807,7 @@ struct Solution {
     curves: HashMap<ObjectId, Vec<Track>>,
     chains: HashMap<ObjectId, Vec<Cycle>>,
     packings: HashMap<ObjectId, ([Cycle; 4], u8)>,
+    groups: HashMap<ObjectId, limit::Group>,
     flow: Option<(ObjectId, [Spot; 2])>,
 }
 
@@ -847,6 +853,35 @@ impl Solution {
             Mobius::through(at.try_into().ok()?)
         };
         Some(frame(to)?.after(frame(from)?.back()))
+    }
+
+    fn group(
+        &self,
+        mirrors: &[ObjectId],
+        maps: &[[ObjectId; 6]],
+        figure: &[ObjectId],
+        depth: u8,
+    ) -> Option<limit::Group> {
+        let mirrors = mirrors
+            .iter()
+            .map(|id| limit::Map::mirror(self.curve(*id)?.cycle()));
+        let maps = maps.iter().map(|ids| {
+            let by = self.mapping(&ids[..3], &ids[3..])?;
+            Some(limit::Map::of(by))
+        });
+        let mut group = limit::Group::new(
+            mirrors.collect::<Option<_>>()?,
+            maps.collect::<Option<_>>()?,
+        );
+        for id in figure {
+            if let Some(spot) = self.points.get(id) {
+                group.spots.push(*spot);
+            } else {
+                group.curves.extend(self.curves.get(id)?);
+            }
+        }
+        group.depth = depth;
+        Some(group)
     }
 
     fn object(&mut self, object: &GeometryObject) -> Option<Spot> {
@@ -941,6 +976,16 @@ impl Solution {
             ObjectKind::Gasket { a, b, c, depth } => {
                 let made = kissing([at(a)?, at(b)?, at(c)?])?;
                 self.packings.insert(id, (made, *depth));
+                return None;
+            }
+            ObjectKind::LimitSet {
+                mirrors,
+                maps,
+                figure,
+                depth,
+            } => {
+                let made = self.group(mirrors, maps, figure, *depth)?;
+                self.groups.insert(id, made);
                 return None;
             }
             ObjectKind::Flow { from, to } => {
@@ -1142,6 +1187,7 @@ impl Construction {
                 | ObjectKind::MobiusCurve { .. }
                 | ObjectKind::SteinerChain { .. }
                 | ObjectKind::Gasket { .. }
+                | ObjectKind::LimitSet { .. }
                 | ObjectKind::Flow { .. }
         )
     }
@@ -1241,6 +1287,39 @@ impl Construction {
                 }
                 points(&[a, b, c])
             }
+            ObjectKind::LimitSet {
+                mirrors,
+                maps,
+                figure,
+                depth,
+            } => {
+                let twice = |ids: &[ObjectId]| {
+                    let found = |(i, id): (usize, &ObjectId)| ids[..i].contains(id);
+                    ids.iter().enumerate().any(found)
+                };
+                let made_of = mirrors.len() + maps.len();
+                if !(1..=MOST_MADE_OF).contains(&made_of)
+                    || figure.len() > MOST_MADE_OF
+                    || *depth > MOST_STEPS
+                    || twice(mirrors)
+                    || twice(figure)
+                {
+                    return wrong("a limit set needs 1 to 8 different mirrors and maps, at most 8 objects to repeat and at most 60 steps");
+                }
+                for ids in maps {
+                    if !different(&ids[..3]) || !different(&ids[3..]) {
+                        return wrong("a Möbius map needs three different points and their images");
+                    }
+                    points(&ids.iter().collect::<Vec<_>>())?;
+                }
+                mirrors.iter().try_for_each(|id| curve(id, false))?;
+                figure
+                    .iter()
+                    .try_for_each(|id| match kind_of(id)?.is_point() {
+                        true => Ok(()),
+                        false => curve(id, true),
+                    })
+            }
             ObjectKind::Flow { from, to } => {
                 if from == to {
                     return wrong("a flow goes from one point to another");
@@ -1304,7 +1383,8 @@ impl Construction {
             .collect()
     }
 
-    /// Changes how many circles a chain has and where it begins, or how deep a packing goes.
+    /// Changes how many circles a chain has and where it begins, how deep a packing goes, or how many steps a group repeats
+    /// its figure.
     pub(crate) fn set_circle_count(
         &mut self,
         id: ObjectId,
@@ -1323,6 +1403,17 @@ impl Construction {
                 a: *a,
                 b: *b,
                 c: *c,
+                depth: number,
+            },
+            ObjectKind::LimitSet {
+                mirrors,
+                maps,
+                figure,
+                ..
+            } => ObjectKind::LimitSet {
+                mirrors: mirrors.clone(),
+                maps: maps.clone(),
+                figure: figure.clone(),
                 depth: number,
             },
             _ => return Err(GeometryError::ExpectedCurve(id)),
@@ -1435,6 +1526,7 @@ impl Construction {
             ObjectKind::Polygon { .. } => solved.curves.contains_key(&id),
             ObjectKind::SteinerChain { .. } => solved.chains.contains_key(&id),
             ObjectKind::Gasket { .. } => solved.packings.contains_key(&id),
+            ObjectKind::LimitSet { .. } => solved.groups.contains_key(&id),
             ObjectKind::Flow { .. } => solved.flow.is_some_and(|(flow, _)| flow == id),
             ObjectKind::Angle { .. } | ObjectKind::LineAngle { .. } => {
                 self.inversive_angle(&solved, &object.kind).is_some()
@@ -1532,6 +1624,8 @@ impl Construction {
                     let start = start.map(|c| by.cycle(c));
                     let least = LEAST_CIRCLE_PX / pixels;
                     circles(&mut packed_circles(start, *depth, least).into_iter())
+                } else if let Some(group) = solved.groups.get(&id) {
+                    group.draw(by, &pencil)
                 } else if solved.flow.is_some_and(|(flow, _)| flow == id) {
                     // Far out nobody sees a corner.
                     let bend = |a: Spot, m: Spot, b: Spot| match [a, m, b].map(Spot::at) {
@@ -1885,6 +1979,8 @@ impl Construction {
                         .into_iter()
                         .map(ring)
                         .collect()
+                } else if let Some(group) = solved.groups.get(&id) {
+                    group.on_sphere(by)
                 } else if solved.flow.is_some_and(|(flow, _)| flow == id) {
                     let bend = |a: Spot, m: Spot, b: Spot| {
                         let (a, m, b) = (a.on_sphere(), m.on_sphere(), b.on_sphere());
@@ -2037,13 +2133,15 @@ fn sphere_run(c: Cycle, part: Option<&Track>) -> Vec<Vec3> {
 /// The circles of a packing that are large enough to be seen on the sphere.
 fn packed_on_sphere(start: [Cycle; 4], depth: u8) -> Vec<Cycle> {
     let mut all = packed_circles(start, depth.min(6), 0.0);
-    all.retain(|c| {
-        // The sine of its angular radius is 1 over the size of its normal.
-        let (a, d) = (c.a * EQUATOR, c.d / EQUATOR);
-        let up = (a + d) * 0.5;
-        1.0 / (1.0 + up * up).sqrt() > 0.012
-    });
+    all.retain(|c| seen_on_sphere(*c));
     all
+}
+
+fn seen_on_sphere(c: Cycle) -> bool {
+    // The sine of its angular radius is 1 over the size of its normal.
+    let (a, d) = (c.a * EQUATOR, c.d / EQUATOR);
+    let up = (a + d) * 0.5;
+    1.0 / (1.0 + up * up).sqrt() > 0.012
 }
 
 #[cfg(test)]

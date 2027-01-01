@@ -647,6 +647,17 @@ pub enum ObjectKind {
         c: ObjectId,
         depth: u8,
     },
+    /// What the group repeats that some mirrors, which are circles and lines, and some Möbius maps, each by three points and
+    /// their images, generate together: the figure, by its copies that are no more than `depth` steps away, and the limit set
+    /// of the group, where such copies pile up.
+    LimitSet {
+        mirrors: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        maps: Vec<[ObjectId; 6]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        figure: Vec<ObjectId>,
+        depth: u8,
+    },
     /// The two points the plane flows from and to (see [`inversive::MotionConfig`]).
     Flow {
         from: ObjectId,
@@ -815,6 +826,12 @@ impl ObjectKind {
             } => [&[*image], from.as_slice(), to].concat(),
             Self::SteinerChain { circle, point, .. } => vec![*circle, *point],
             Self::Gasket { a, b, c, .. } => vec![*a, *b, *c],
+            Self::LimitSet {
+                mirrors,
+                maps,
+                figure,
+                ..
+            } => [mirrors.as_slice(), &maps.concat(), figure].concat(),
             Self::Flow { from, to } => vec![*from, *to],
             Self::Line { start, end } | Self::Segment { start, end } => vec![*start, *end],
             Self::Circle { center, through } => vec![*center, *through],
@@ -4371,6 +4388,7 @@ impl Construction {
                 | ObjectKind::MobiusCurve { .. }
                 | ObjectKind::SteinerChain { .. }
                 | ObjectKind::Gasket { .. }
+                | ObjectKind::LimitSet { .. }
                 | ObjectKind::Flow { .. } => {
                     if !self.is_inversive() {
                         return Err(GeometryError::InvalidProject(

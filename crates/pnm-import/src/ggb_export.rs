@@ -466,6 +466,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::MobiusCurve { .. }
             | ObjectKind::SteinerChain { .. }
             | ObjectKind::Gasket { .. }
+            | ObjectKind::LimitSet { .. }
             | ObjectKind::Flow { .. }
             | ObjectKind::Built { .. }
             | ObjectKind::ConicPole { .. }
