@@ -67,7 +67,3 @@ right side and comes back over the left one.
 
 **The sharp corner.** `flat` 1, points A (4.5, 1.8) and B (−4.5, −1.8), segment AB: it goes through the corner. At
 `flat` 0 the same figure has a straight way there.
-
-## Not done yet
-
-- The tests are written and compile, but have not been run.
