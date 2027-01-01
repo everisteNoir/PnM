@@ -840,8 +840,9 @@ export class Viewer3D {
     const put = (i: number, x: number, y: number, z: number): number => {
       const k = 7 * i, y1 = -x * c.sy + y * c.cy, toward = c.distance + y1 * c.cp - z * c.sp;
       const unit = !c.perspective ? c.unit : c.unit * c.distance / Math.max(toward, c.distance * .01);
-      out[k] = (x * c.cy + y * c.sy) * unit / width * 2;
-      out[k + 1] = (y1 * c.sp + z * c.cp) * unit / height * 2;
+      // The middle of the picture is higher than that of the screen while a panel is open.
+      out[k] = (x * c.cy + y * c.sy) * unit / width * 2 + 2 * c.centre / width - 1;
+      out[k + 1] = (y1 * c.sp + z * c.cp) * unit / height * 2 + 1 - 2 * c.middle / height;
       const near = out[k + 2] = c.perspective ? unit : -toward;
       if (near < lo) lo = near;
       if (near > hi) hi = near;

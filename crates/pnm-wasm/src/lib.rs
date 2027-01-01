@@ -451,9 +451,10 @@ impl PnmEngine {
                 fresh
             }
             other => {
-                return Err(JsValue::from_str(&format!(
-                    "{other} geometry is not supported yet"
-                )))
+                let config = PlaneConfig::family_named(other).and_then(PlaneConfig::usual);
+                Construction::new_plane(config.ok_or_else(|| {
+                    JsValue::from_str(&format!("{other} geometry is not supported yet"))
+                })?)
             }
         };
         self.construction = fresh.opened().map_err(js_error)?;
@@ -1531,6 +1532,27 @@ impl PnmEngine {
         Ok(made.into_iter().map(|id| id.0).collect())
     }
 
+    /// Gives an object that only such a geometry has other numbers, as many as it has. One drag of a slider is one undo step.
+    pub fn set_numbers(&mut self, id: u32, numbers: Vec<f64>) -> Result<(), JsValue> {
+        self.history
+            .record_slid(&mut self.construction, oid(id), |c| {
+                c.set_numbers(oid(id), numbers)
+            })
+            .map_err(js_error)
+    }
+
+    /// Pulls such an object by a place on it: `[fromX, fromY, toX, toY]` from where it was taken hold of at the beginning of
+    /// the drag, within `reach`, to where the pointer is now. One drag is one undo step.
+    pub fn pull_built(&mut self, id: u32, way: &[f64], reach: f64) -> Result<(), JsValue> {
+        let [x, y, to_x, to_y] = *way else {
+            return Err(JsValue::from_str("a pull needs two places"));
+        };
+        let (from, to) = (Vec2::new(x, y), Vec2::new(to_x, to_y));
+        self.history
+            .pull_built(&mut self.construction, oid(id), from, to, reach)
+            .map_err(js_error)
+    }
+
     /// The points of the lines, circles and conics of a finite plane: `[id, count of numbers, x0, y0, x1, y1, ..., id,
     /// ...]`. The strokes of the lines are in [`Self::hyperbolic_curves`]. Empty in other geometries.
     pub fn finite_dots(&self) -> Vec<f64> {
@@ -1783,12 +1805,20 @@ impl PnmEngine {
 
     /// `[kind, size, twist, rise, ...]` of the curved surface of the 3D view, then the nodes of its outline; empty when there is none.
     pub fn surface_state(&self) -> Vec<f64> {
-        self.construction.curved_surface_state(self.pose())
+        let mut state = self.construction.ask_plane("flat", &[]);
+        if state.is_empty() {
+            return self.construction.curved_surface_state(self.pose());
+        }
+        state.push(self.rise);
+        state
     }
 
     /// The curved surface of the 3D view as places in rows, to fill it with colour (see
     /// `Construction::curved_surface_mesh`).
     pub fn surface_mesh(&self) -> Vec<f64> {
+        if self.construction.has_own_plane() {
+            return self.construction.plane_skin(self.rise);
+        }
         self.construction.curved_surface_mesh(self.pose())
     }
 

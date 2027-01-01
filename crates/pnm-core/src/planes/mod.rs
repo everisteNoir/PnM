@@ -5,10 +5,14 @@
 //! module, its name in [`crate::geometry::GeometryFamily`] and its lines in this file. What only one of them can build is an
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
+pub mod affine;
 pub mod double_torus;
+mod laid;
 pub mod moulton;
-mod raised;
+pub mod padic;
+pub(crate) mod raised;
 mod shared;
+pub mod tropical;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -22,16 +26,22 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
+    Affine(affine::Affine),
     Moulton(moulton::Moulton),
     DoubleTorus(double_torus::DoubleTorus),
+    Padic(padic::Padic),
+    Tropical(tropical::Tropical),
 }
 
 impl PlaneConfig {
     /// What a new document of `family` has; `None` for the families that are computed elsewhere.
     pub fn usual(family: GeometryFamily) -> Option<Self> {
         Some(match family {
+            GeometryFamily::Affine => Self::Affine(Default::default()),
             GeometryFamily::Moulton => Self::Moulton(Default::default()),
             GeometryFamily::DoubleTorus => Self::DoubleTorus(Default::default()),
+            GeometryFamily::Padic => Self::Padic(Default::default()),
+            GeometryFamily::Tropical => Self::Tropical(Default::default()),
             _ => return None,
         })
     }
@@ -46,15 +56,21 @@ impl PlaneConfig {
 
     pub fn family(&self) -> GeometryFamily {
         match self {
+            Self::Affine(_) => GeometryFamily::Affine,
             Self::Moulton(_) => GeometryFamily::Moulton,
             Self::DoubleTorus(_) => GeometryFamily::DoubleTorus,
+            Self::Padic(_) => GeometryFamily::Padic,
+            Self::Tropical(_) => GeometryFamily::Tropical,
         }
     }
 
     pub(crate) fn plane(&self) -> &dyn Plane {
         match self {
+            Self::Affine(plane) => plane,
             Self::Moulton(plane) => plane,
             Self::DoubleTorus(plane) => plane,
+            Self::Padic(plane) => plane,
+            Self::Tropical(plane) => plane,
         }
     }
 }
@@ -62,7 +78,14 @@ impl PlaneConfig {
 /// What is built in one of these geometries alone. `of` of the object is what it is made of, in the order said here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Built {}
+pub enum Built {
+    /// Where a point goes by the affine map that takes three points to three others: the point, the three, the others.
+    AffineImage,
+    /// A tropical curve by the numbers of its terms 1, x, y, x², xy, y², and for degree 3 also x³, x²y, xy², y³.
+    TropicalCurve,
+    /// A p-adic triangle by its three corners.
+    PadicTriangle,
+}
 
 /// What an object can be used as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +98,11 @@ pub enum Role {
 
 impl Built {
     pub fn role(self) -> Role {
-        match self {}
+        match self {
+            Self::AffineImage => Role::Point,
+            Self::TropicalCurve => Role::Curve,
+            Self::PadicTriangle => Role::Picture,
+        }
     }
 }
 
@@ -84,6 +111,12 @@ pub(crate) type Drawn = (ObjectId, Vec<f64>);
 
 /// What a geometry has to answer. What has a usual answer here is left out by those that have nothing to say of it.
 pub(crate) trait Plane {
+    /// Whether its figures are those of the Euclidean plane, computed and drawn there. What this trait asks of points and
+    /// curves is then never asked.
+    fn flat(&self) -> bool {
+        false
+    }
+
     /// Whether the numbers in the file make sense.
     fn is_valid(&self) -> bool;
 
@@ -118,6 +151,11 @@ pub(crate) trait Plane {
 
     /// The same for any object.
     fn object_defined(&self, c: &Construction, id: ObjectId) -> bool;
+
+    /// The most often that two curves meet.
+    fn most_meetings(&self) -> usize {
+        4
+    }
 
     /// Where two curves meet, in the order that the number of an intersection counts.
     fn meetings(&self, c: &Construction, first: ObjectId, second: ObjectId) -> Vec<Vec2>;
@@ -154,6 +192,11 @@ pub(crate) trait Plane {
         Vec::new()
     }
 
+    /// The surface of the 3D view in rows of places, to fill it with colour (see `Construction::curved_surface_mesh`).
+    fn skin(&self, _rise: f64) -> Vec<f64> {
+        Vec::new()
+    }
+
     /// The place under a ray in the 3D view.
     fn under(&self, _c: &Construction, _origin: Vec3, _direction: Vec3) -> Option<Vec2> {
         None
@@ -166,6 +209,19 @@ pub(crate) trait Plane {
 
     /// The figure of `c` when these settings take the place of its own. The places of its points stay unless this says otherwise.
     fn changed(&self, _c: &mut Construction) {}
+
+    /// The numbers of a built object after it has been taken hold of within `reach` of `from` and pulled to `to`; `None` for
+    /// one that is not moved so.
+    fn pulled(
+        &self,
+        _c: &Construction,
+        _id: ObjectId,
+        _from: Vec2,
+        _to: Vec2,
+        _reach: f64,
+    ) -> Option<Vec<f64>> {
+        None
+    }
 
     /// What the app wants to know of this geometry alone.
     fn ask(&self, _c: &Construction, _what: &str, _with: &[f64]) -> Vec<f64> {
@@ -185,14 +241,19 @@ impl Construction {
         }
     }
 
-    /// The geometry of this document, when it has a module here.
-    pub(crate) fn own_plane(&self) -> Option<&dyn Plane> {
+    /// The geometry of this document, when it has a module here: what may be built, measured and asked in it.
+    pub(crate) fn plane_rules(&self) -> Option<&dyn Plane> {
         self.geometry.plane.as_ref().map(PlaneConfig::plane)
+    }
+
+    /// The same, when it also computes its figures itself.
+    pub(crate) fn own_plane(&self) -> Option<&dyn Plane> {
+        self.plane_rules().filter(|plane| !plane.flat())
     }
 
     pub(crate) fn validate_plane(&self) -> Result<(), GeometryError> {
         let wrong = |what: &str| Err(GeometryError::InvalidProject(what.into()));
-        let Some(plane) = self.own_plane() else {
+        let Some(plane) = self.plane_rules() else {
             return wrong("this geometry needs its settings");
         };
         if !self.solids.is_empty() || !self.constraints.is_empty() {
@@ -233,7 +294,9 @@ impl Construction {
         for id in kind.dependencies() {
             self.get(id).ok_or(GeometryError::UnknownObject(id))?;
         }
-        let known = self.own_plane().is_some_and(|plane| plane.supports(&kind));
+        let known = self
+            .plane_rules()
+            .is_some_and(|plane| plane.supports(&kind));
         if !known {
             return Err(GeometryError::InvalidProject(
                 "this object exists only in another geometry".into(),
@@ -248,15 +311,68 @@ impl Construction {
         Ok(id)
     }
 
-    /// Whether the geometry of this document has a module here.
+    fn numbers_of(&mut self, id: ObjectId) -> Option<&mut Vec<f64>> {
+        match &mut self.objects.iter_mut().find(|o| o.id == id)?.kind {
+            ObjectKind::Built { numbers, .. } => Some(numbers),
+            _ => None,
+        }
+    }
+
+    /// Gives an object that only this geometry can build other numbers, as many as it has.
+    pub fn set_numbers(&mut self, id: ObjectId, to: Vec<f64>) -> Result<(), GeometryError> {
+        let fits = |now: &Vec<f64>| now.len() == to.len() && to.iter().all(|n| n.is_finite());
+        if !self.numbers_of(id).is_some_and(|now| fits(now)) {
+            return Err(GeometryError::InvalidProject(
+                "this object does not have such numbers".into(),
+            ));
+        }
+        let was = self.numbers_of(id).map(|now| std::mem::replace(now, to));
+        let fits = self.validate_plane();
+        if let (true, Some(now), Some(was)) = (fits.is_err(), self.numbers_of(id), was) {
+            *now = was;
+        }
+        fits
+    }
+
+    /// Pulls such an object by the place `from` on it, or within `reach` of it, to `to`. What it `began` with are the numbers
+    /// it had when it was taken hold of.
+    pub(crate) fn pull_built(
+        &mut self,
+        id: ObjectId,
+        began: Option<Vec<f64>>,
+        [from, to]: [Vec2; 2],
+        reach: f64,
+    ) -> Result<(), GeometryError> {
+        let mut start = self.clone();
+        if let (Some(now), Some(began)) = (start.numbers_of(id), began) {
+            *now = began;
+        }
+        let pulled = start
+            .own_plane()
+            .and_then(|plane| plane.pulled(&start, id, from, to, reach));
+        match pulled {
+            Some(numbers) if to.is_valid() => self.set_numbers(id, numbers),
+            _ => Err(GeometryError::Refused(
+                "this cannot be taken hold of here".into(),
+            )),
+        }
+    }
+
+    /// Whether the geometry of this document has a module here that computes its figures.
     pub fn has_own_plane(&self) -> bool {
-        self.geometry.plane.is_some()
+        self.own_plane().is_some()
     }
 
     /// The figure of such a geometry in space, `rise` of the way from the flat picture.
     pub fn plane_items(&self, rise: f64) -> Vec<Item> {
         self.own_plane()
             .map_or_else(Vec::new, |plane| plane.items(self, rise))
+    }
+
+    /// The surface that such a geometry has in its 3D view.
+    pub fn plane_skin(&self, rise: f64) -> Vec<f64> {
+        self.own_plane()
+            .map_or_else(Vec::new, |plane| plane.skin(rise))
     }
 
     /// The place of such a geometry under a ray in its 3D view.
@@ -266,7 +382,7 @@ impl Construction {
 
     /// What the app asks of this geometry alone; nothing in the others.
     pub fn ask_plane(&self, what: &str, with: &[f64]) -> Vec<f64> {
-        self.own_plane()
+        self.plane_rules()
             .map_or_else(Vec::new, |plane| plane.ask(self, what, with))
     }
 }

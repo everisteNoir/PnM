@@ -494,6 +494,26 @@ fn the_octagon_closes_into_a_surface_with_two_holes() {
 }
 
 #[test]
+fn points_all_round_a_circle_are_held_where_they_are_put() {
+    for flat in FLATS {
+        let mut c = surface(flat);
+        let middle = Vec2::new(0.3, 0.2);
+        let (center, rim) = (
+            point(&mut c, middle.x, middle.y),
+            point(&mut c, middle.x + 2.3, middle.y),
+        );
+        let circle = c.add_circle(center, rim).unwrap();
+        for i in 1..24 {
+            let way = heading(f64::from(i) * TAU / 24.0);
+            let on = c.add_point_on(circle, middle + way * 2.3).unwrap();
+            let at = c.positions()[&on];
+            assert!(at.distance(middle + way * 2.3) < 0.4, "{flat} {i} {at:?}");
+            assert!(c.add_segment(rim, on).is_ok(), "{flat} {i}");
+        }
+    }
+}
+
+#[test]
 fn the_figure_is_seen_and_touched_in_space() {
     let mut c = surface(0.0);
     let ids: Vec<ObjectId> = PLACES[..4]

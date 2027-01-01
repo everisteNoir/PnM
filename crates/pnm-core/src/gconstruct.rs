@@ -43,6 +43,9 @@ const FRONT_DEPTH: u32 = 12;
 /// The same among strings: behind each of them the front is torn, but light by the other side has been there before.
 const TORN_DEPTH: u32 = 5;
 const FRONT_MOST: usize = 700;
+/// Light is somewhere sooner by another way when that is shorter by this part: two lines traced to one place are not equally long
+/// to the last digit where they were bent much.
+const SOONER: f64 = 1.0e-6;
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
     a.x * b.y - a.y * b.x
@@ -284,8 +287,7 @@ impl Circle {
 
     /// Whether the end of a ray is on the circle: no other ray comes there sooner.
     fn holds(&self, field: &Field, at: Vec2) -> bool {
-        join(field, self.center, at)
-            .is_some_and(|j| j.length >= self.radius * (1.0 - PARAMETER_TOLERANCE))
+        join(field, self.center, at).is_some_and(|j| j.length >= self.radius * (1.0 - SOONER))
     }
 
     /// The front without the parts behind a hole that light by the other side has reached before.
@@ -360,7 +362,7 @@ impl Circle {
     }
 
     fn area(&self, field: &Field) -> Option<f64> {
-        let edges: Vec<[(Vec2, Vec2); 2]> = self
+        let mut edges: Vec<[(Vec2, Vec2); 2]> = self
             .parts
             .iter()
             .flat_map(|part| part.windows(2))
@@ -371,13 +373,15 @@ impl Circle {
                 ]
             })
             .collect();
-        // On the ring a large circle meets itself from the other side, and its parts do not close in the chart.
-        let closed = |from: &Front, to: &Front| from.end.at.distance(to.end.at) <= near(to.end.at);
-        let whole = (0..self.parts.len()).all(|i| {
-            let next = &self.parts[(i + 1) % self.parts.len()];
-            closed(&self.parts[i][self.parts[i].len() - 1], &next[0])
-        });
-        whole.then(|| field.area(&edges))?
+        // Each part goes on where one begins: round a hole they close in two loops. On the ring a large circle meets itself from
+        // the other side, and its parts do not close in the chart. The joints count as edges, for they can be level with a hole.
+        for part in &self.parts {
+            let end = part[part.len() - 1].end;
+            let mut starts = self.parts.iter().map(|part| part[0].end);
+            let next = starts.find(|start| end.at.distance(start.at) <= near(end.at))?;
+            edges.push([(end.at, left(end.way)), (next.at, left(next.way))]);
+        }
+        field.area(&edges)
     }
 }
 
@@ -1623,7 +1627,6 @@ mod tests {
         let b = point(&mut c, 3.0, 3.0);
         let circle = c.add_circle(a, b).unwrap();
         let radius = c.add_measure(Quantity::Radius, vec![circle]).unwrap();
-        let area = c.add_measure(Quantity::Area, vec![circle]).unwrap();
         let r = value(&c, radius).unwrap();
         let far = c.riemann_distance(Vec2::new(-2.0, 0.0), Vec2::new(3.0, 3.0));
         assert!((r - far.unwrap()).abs() < 1e-9);
@@ -1637,7 +1640,48 @@ mod tests {
                 .unwrap();
             assert!((d / r - 1.0).abs() < 2e-3, "{p:?} {d} {r}");
         }
-        assert!(value(&c, area).unwrap() > PI * r * r);
+        // It grows by its length, as much on the far side of the hole as on this one.
+        let wider = point(&mut c, 3.0, 4.0);
+        let wider = c.add_circle(a, wider).unwrap();
+        let [(r1, l1, a1), (r2, l2, a2)] = [circle, wider]
+            .map(|circle| {
+                [Quantity::Radius, Quantity::Length, Quantity::Area].map(|what| {
+                    let id = c.add_measure(what, vec![circle]).unwrap();
+                    value(&c, id).unwrap()
+                })
+            })
+            .map(|[r, l, a]| (r, l, a));
+        let grown = (a2 - a1) / (r2 - r1);
+        assert!(
+            (grown / ((l1 + l2) * 0.5) - 1.0).abs() < 1e-2,
+            "{grown} {l1} {l2}"
+        );
+    }
+
+    #[test]
+    fn a_circle_beside_a_neck_or_on_a_wheel_has_points_all_round() {
+        for (kind, outline, middle, radius) in [
+            (SurfaceKind::Wormhole, None, Vec2::new(2.1, 1.1), 1.3),
+            (SurfaceKind::Wheel, Some("vase"), Vec2::new(1.2, 0.8), 1.5),
+        ] {
+            let config = crate::geometry::SurfaceConfig {
+                kind,
+                size: 1.0,
+                outline: outline.and_then(crate::wheel::outline).unwrap_or_default(),
+            };
+            let mut c = Construction::new();
+            crate::History::default()
+                .enter_surface(&mut c, Some(config), false, true)
+                .unwrap();
+            let center = c.add_point(middle).unwrap();
+            let rim = c.add_point(middle + Vec2::new(radius, 0.0)).unwrap();
+            let circle = c.add_circle(center, rim).unwrap();
+            for i in 0..24 {
+                let way = turned(Vec2::new(radius, 0.0), TAU * f64::from(i) / 24.0);
+                let on = c.add_point_on(circle, middle + way);
+                assert!(on.is_ok(), "{kind:?} {i}");
+            }
+        }
     }
 
     #[test]

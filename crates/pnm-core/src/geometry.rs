@@ -52,10 +52,16 @@ pub enum GeometryFamily {
     Finite,
     /// The Euclidean plane with a sheet of paper on it, its `paper` config, that can be folded (see `origami`).
     Origami,
+    /// The Euclidean plane without lengths and angles (see `planes::affine`).
+    Affine,
     /// The plane in which falling lines bend at the y-axis (see `planes::moulton`).
     Moulton,
     /// An octagon with its opposite sides glued (see `planes::double_torus`).
     DoubleTorus,
+    /// The plane where a sum is a maximum and a product a sum (see `planes::tropical`).
+    Tropical,
+    /// The plane whose points have p-adic coordinates (see `planes::padic`).
+    Padic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

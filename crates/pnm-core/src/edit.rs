@@ -60,6 +60,15 @@ impl ObjectKind {
                 }
             }
             Self::GraphArea(area) => area.map_dependencies(new),
+            Self::LimitSet {
+                mirrors,
+                maps,
+                figure,
+                ..
+            } => {
+                let all = mirrors.iter_mut().chain(maps.iter_mut().flatten());
+                all.chain(figure).for_each(|id| *id = new(*id));
+            }
             Self::Line { start: a, end: b }
             | Self::Segment { start: a, end: b }
             | Self::Circle {

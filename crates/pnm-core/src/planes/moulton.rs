@@ -340,6 +340,21 @@ impl Plane for Moulton {
         };
         c.objects.iter().filter_map(drawn).collect()
     }
+
+    /// A segment (0), line (1) or ray (2) while its second point is still being chosen.
+    fn ask(&self, _c: &Construction, what: &str, with: &[f64]) -> Vec<f64> {
+        let ("preview", [kind, ax, ay, bx, by]) = (what, with) else {
+            return Vec::new();
+        };
+        let (min, max) = match *kind {
+            0.0 => (0.0, 1.0),
+            1.0 => (f64::NEG_INFINITY, f64::INFINITY),
+            _ => (0.0, f64::INFINITY),
+        };
+        let track = self.track(Vec2::new(*ax, *ay), Vec2::new(*bx, *by), min, max);
+        let corners = track.map_or_else(Vec::new, |t| self.corners(t));
+        corners.iter().flat_map(|p| [p.x, p.y]).collect()
+    }
 }
 
 #[cfg(test)]
@@ -440,7 +455,7 @@ mod tests {
             Vec2::new(-1.5, 2.5),
             Vec2::new(-0.5, 3.0),
         ];
-        let along = [-4.0, -1.0, 2.0];
+        let along = [-6.0, -1.0, 2.0];
         let second: Vec<Vec2> = first
             .iter()
             .zip(along)

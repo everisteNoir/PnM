@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -269,6 +269,79 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No order, so no segments, rays, polygons, angles, lengths, areas or arcs. No transformations, constraints or functions, and a point goes from place to place in whole steps. GeoGebra export is not offered.',
     code: 'crates/pnm-core: finite.rs. Every number in it is a whole one, so nothing is rounded.',
+  },
+  {
+    id: 'affine',
+    name: 'Affine',
+    model: 'The plane counted along two arrows, $P = xu + yv$',
+    tools: 'The tools of the Euclidean plane, less whatever needs a length or an angle: circles, perpendiculars, bisectors, distances, turns other than the half turn; and less constraints and functions. More the ratio in which a point parts two others, the ratio of parallel segments and of polygons, the affine map that takes three points to three others, and the ellipse that touches a triangle at its midpoints.',
+    summary: 'Look at a drawing at a slant, or at its shadow in the sun: squares become parallelograms and circles ellipses. Yet lines stay lines, parallels stay parallel and a midpoint stays in the middle. Affine geometry is the part of the school plane that no slant can change. The two arrows at the origin are its frame. Drag one, and the whole figure follows.',
+    ideas: [
+      { title: 'A frame instead of a ruler', body: 'Every point is $xu + yv$ for two numbers $x$ and $y$. The arrows $u$ and $v$ may have any lengths and any angle, as long as they are not parallel, and none of the choices is the right one. So nothing that depends on them belongs to this geometry: no distance and no right angle.' },
+      { title: 'Ratios stay', body: 'On one line, or on parallel ones, lengths can still be compared: $AC : CB$ is the same in every frame. A midpoint has the ratio 1, and the centroid parts each median as $2 : 1$. Areas can be compared as well, for every area changes by the same factor $\\det(u, v)$.' },
+      { title: 'One triangle, one ellipse', body: 'Any three points go to any other three by exactly one affine map. So all triangles are alike, and what is true of the equilateral one and speaks only of lines, midpoints and ratios is true of each. Its inscribed circle becomes the ellipse that touches the sides at their midpoints, the largest one that fits in.' },
+      { title: 'Conics', body: 'A circle and an ellipse are one thing here, but an ellipse, a parabola and a hyperbola are three: they go to infinity in none, one or two directions, and no slant changes that.' },
+      { title: 'Ceva and Menelaus', body: 'Lines from the corners of a triangle meet in one point exactly when the three ratios in which they part the sides have the product 1. Both theorems use nothing but ratios on a line, so they belong here.' },
+    ],
+    missing: 'No circles, lengths, angles, perpendiculars or functions, and no 3D view. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/affine.rs. Figures are computed as in the Euclidean plane.',
+  },
+  {
+    id: 'moulton',
+    name: 'Moulton',
+    model: 'The flat plane with a fold in some of its lines at the $y$-axis',
+    tools: 'Points, lines, segments, rays, parallels, intersections and polygons: what needs only which points lie on which line.',
+    summary: 'A line that rises or is level is an ordinary straight line. One that falls to the right changes its slope where it crosses the axis, like light entering water. Two points still have one line through them, and through a point there is still exactly one parallel to a line. But there is a theorem about nothing but points and lines that fails here, the one of Desargues. Forest Ray Moulton found this plane in 1902.',
+    ideas: [
+      { title: 'Bend', body: 'The slider says how many times as steep a falling line is on the right of the axis. At 1 nothing bends, and it is the affine plane.' },
+      { title: 'Desargues', body: 'Let two triangles have their corners on three lines through one point. In the plane of Euclid their sides meet, pair by pair, in three points of one line. Here this fails as soon as one of the lines bends between the points that matter. The example shows it; slide Bend to 1 to see it heal.' },
+      { title: 'Why it matters', body: 'In space the theorem of Desargues is easy to prove, so it holds in every plane that lies in a space. This plane therefore lies in none. And when a plane has coordinates from some field, $ax + by = c$, the theorem follows too: so no numbers fit this one.' },
+    ],
+    missing: 'No midpoints, circles, lengths or angles, and no 3D view: the plane is not part of any space. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/moulton.rs. Falling lines are straight once the right half is stretched, and that is how they are computed.',
+  },
+  {
+    id: 'double_torus',
+    name: 'Two-holed torus',
+    model: 'An octagon whose opposite sides are glued',
+    tools: 'The tools of the Euclidean plane, less parallels, conics, motions, constraints and functions.',
+    summary: 'What leaves the octagon over one side comes back over the opposite one. All eight corners are one point, and the surface has two holes. A torus can be flat everywhere; this one cannot. Its curvature is $-4\\pi$ in all, whatever it looks like, and the slider says where it lies.',
+    ideas: [
+      { title: 'Curved', body: 'At 0 the curvature is spread evenly and the surface is a piece of the hyperbolic plane. The angles of the octagon are $45^\\circ$, so that eight of them close up round the corner, which is a point like any other. The shortest closed way is $2\\,\\text{arcosh}(1 + \\sqrt 2) \\approx 3.06$ long.' },
+      { title: 'Flat', body: 'At 1 it is the regular octagon of Euclid. Eight angles of $135^\\circ$ make $6\\pi$ round the corner instead of $2\\pi$, and all the curvature sits there. The shortest way between two points may go through the corner, and then it is two straight pieces.' },
+      { title: 'Area', body: 'The theorem of Gauss and Bonnet ties the two together: curvature times area is $2\\pi$ times $2 - 2g$, with $g = 2$ holes. The area is $4\\pi$ at every setting.' },
+    ],
+    missing: 'No parallels, conics, motions or constraints. A line is drawn 12 units and to the next side, for it may never close. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/double_torus.',
+  },
+  {
+    id: 'tropical',
+    name: 'Tropical',
+    model: '$x + y$ is the larger one, $x \\cdot y$ is the sum',
+    tools: 'Points, lines, segments, intersections, polygons and the conic through five points. More conics and cubics given by their numbers.',
+    summary: 'Put the larger of two numbers in place of their sum, and their sum in place of their product. The line $ax + by + c = 0$ becomes the places where the largest of $x + a$, $y + b$ and $c$ is there twice: three rays from one point, to the left, down and up to the right.',
+    ideas: [
+      { title: 'Better than Euclid', body: 'Two points have one line, and two lines meet in one point, always: there are no parallels. Any five points have one conic. Two curves of degree $d$ and $e$ meet $d \\cdot e$ times.' },
+      { title: 'Where it comes from', body: 'Draw an ordinary line on paper with logarithmic axes. It is a soft Y, and the larger the base of the logarithms, the closer it comes to the tropical one. The slider Thin goes that way.' },
+      { title: 'Special places', body: 'Where more than one line goes through two points, because they are beside, above or diagonal to one another, the one is taken that the lines through points nearby come to. So nothing jumps while a point is dragged.' },
+    ],
+    missing: 'No lengths, angles, areas, circles, parallels or midpoints. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/tropical.',
+  },
+  {
+    id: 'padic',
+    name: 'p-adic',
+    model: 'Whole numbers, close when their last digits agree',
+    tools: 'Points, lines, parallels, perpendiculars, intersections, midpoints, circles, distances and radii. More the triangle with the squares that show its sides.',
+    summary: 'Write whole numbers with the digits of a prime $p$, and call two of them close when many of their last digits agree. If the difference can be divided by $p$ just $k$ times, the distance is $1/p^k$. The plane is $p \\times p$ squares, one for each last digit of $x$ and $y$; each is again $p \\times p$ squares for the digit before, and so on.',
+    ideas: [
+      { title: 'Two equal sides', body: 'No side of a triangle is longer than the longer one of the other two, so the two longest are always equal. The picture shows why: two corners share a small square, and the third is outside it, as far from one as from the other.' },
+      { title: 'Every point is a centre', body: 'A circle with everything in it is one of the squares. Any point in it has the same distance from the rest as any other. Two circles never cross: one is in the other, or they have nothing in common.' },
+      { title: 'The finite plane is the first look', body: 'Seen by the last digits alone this is the plane mod $p$. Zoom in on one of its points and there is another whole plane in it.' },
+      { title: 'Lines that miss', body: 'Two lines that are not parallel meet at a fraction. When $p$ is in its denominator there is no such point here, so they miss each other after all.' },
+    ],
+    missing: 'No order, so no segments, rays, polygons, angles or areas. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/padic.rs. Every number in it is a whole one mod a power of p.',
   },
   {
     id: 'origami',

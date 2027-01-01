@@ -24,6 +24,8 @@
   /** One drag, or one run of key presses, is one undo step: called before it. */
   export let begin: (() => void) | undefined = undefined;
   export let put: (to: number) => void;
+  /** Where a slider that is dragged stops instead, for the places that catch it; keys go on from them. */
+  export let caught: ((to: number) => number) | undefined = undefined;
 
   let input: HTMLInputElement;
   let held = false;
@@ -37,7 +39,8 @@
   }
 
   function changed(): void {
-    put(Number(input.value));
+    const to = Number(input.value);
+    put(held && caught ? caught(to) : to);
     // What was asked for may not be what there is now.
     void tick().then(() => { if (input && Number(input.value) !== value) input.value = String(value); });
   }

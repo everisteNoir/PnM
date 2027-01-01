@@ -1,261 +1,104 @@
-//! The figure of a plane laid on a surface in space.
+//! A flat figure laid over a ground in space: what the 3D view shows of a geometry whose places stand above the plane.
 
-use super::Plane;
-use crate::elliptic::{PEN_DOWN, PEN_UP, RING};
-use crate::marks::angle_mark;
-use crate::measure::DIMENSION_OFFSET_PX;
-use crate::quotient::fill;
+use super::Drawn;
+use crate::sconstruct::measure_number;
 use crate::space::{Item, ItemKind, Vec3};
-use crate::surfaces::{ANGLE_ARC, ANGLE_WORDS, DIMENSION_OFFSET};
-use crate::{Construction, GeometryObject, ObjectKind, Vec2};
+use crate::{Construction, GeometryObject, ObjectId, ObjectKind, Vec2};
 use std::collections::HashMap;
 
-/// The colour of the lines that show a surface, and how strong they are.
-const GROUND: &str = "#8aa0b8";
-const FAINT: f64 = 0.22;
+/// The colour of what belongs to the geometry and not to the figure.
+pub(crate) const GROUND_COLOR: &str = "#8aa0b8";
 
-/// A surface that the places of a plane lie on.
-pub(super) struct Raised<'a> {
-    /// How many units of the plane one of space has, where the two are alike.
-    pub unit: f64,
-    /// The longest step that is taken straight, in units of the plane.
-    pub step: f64,
-    /// Where a place lies, and which part of the surface it was found on: a line is not drawn from one part to another.
-    pub place: &'a dyn Fn(Vec2) -> Option<(Vec3, bool)>,
+/// Something of the ground itself, this strong.
+pub(crate) fn ground(mut item: Item, opacity: f64) -> Item {
+    item.color = Some(GROUND_COLOR.into());
+    item.opacity = opacity;
+    item
 }
 
-/// The runs of a drawn curve, without the stretches that only close a region.
-fn strokes(curve: &[f64]) -> Vec<Vec<Vec2>> {
-    let mut out: Vec<Vec<Vec2>> = vec![Vec::new()];
-    let (mut last, mut up) = (None, false);
-    for p in curve.chunks(2) {
-        if !p[0].is_nan() {
-            let at = Vec2::new(p[0], p[1]);
-            last = Some(at);
-            if let (false, Some(run)) = (up, out.last_mut()) {
-                run.push(at);
-            }
-            continue;
-        }
-        up = p[1] == PEN_UP;
-        out.push(Vec::new());
-        if let (true, Some(run)) = (p[1] == PEN_DOWN, out.last_mut()) {
-            run.extend(last);
-        }
-    }
-    out.retain(|run| run.len() > 1);
-    out
+/// An item of an object, with its name and looks.
+pub(crate) fn dressed(object: &GeometryObject, mut item: Item) -> Item {
+    let style = object.style.clone().unwrap_or_default();
+    item.id = Some(object.id.0);
+    item.color = style.color;
+    item.opacity = style.opacity.unwrap_or(item.opacity);
+    item
 }
 
-/// The rings of a drawn region.
-fn rings(curve: &[f64]) -> Vec<Vec<Vec2>> {
-    let mut out: Vec<Vec<Vec2>> = vec![Vec::new()];
-    for p in curve.chunks(2) {
-        if !p[0].is_nan() {
-            if let Some(ring) = out.last_mut() {
-                ring.push(Vec2::new(p[0], p[1]));
-            }
-        } else if p[1] == RING {
-            out.push(Vec::new());
-        }
-    }
-    out.retain(|ring| ring.len() > 2);
-    out
-}
-
-impl Raised<'_> {
-    pub fn lay(&self, run: &[Vec2]) -> Vec<Vec<Vec3>> {
-        let mut out: Vec<Vec<Vec3>> = Vec::new();
-        let mut part = None;
-        let mut add = |p: Vec2| {
-            let Some((at, on)) = (self.place)(p) else {
-                part = None;
-                return;
-            };
-            if part != Some(on) {
-                out.push(Vec::new());
-            }
-            part = Some(on);
-            if let Some(run) = out.last_mut() {
-                run.push(at);
-            }
-        };
-        for pair in run.windows(2) {
-            let d = pair[1] - pair[0];
-            let steps = (d.length() / self.step).ceil().clamp(1.0, 1000.0) as usize;
-            (0..steps).for_each(|i| add(pair[0] + d * (i as f64 / steps as f64)));
-        }
-        run.last().into_iter().for_each(|p| add(*p));
-        out.retain(|run| run.len() > 1);
-        out
-    }
-
-    /// Lines that show the surface itself.
-    pub fn ground(&self, runs: &[Vec<Vec2>]) -> Item {
-        let runs = runs.iter().flat_map(|run| self.lay(run)).collect();
-        let mut item = Item::polyline(None, runs);
-        item.opacity = FAINT;
-        item.color = Some(GROUND.into());
-        item
-    }
-
-    /// Everything of a construction that can be seen.
-    pub fn items(&self, plane: &dyn Plane, c: &Construction) -> Vec<Item> {
-        let mut out = Vec::new();
-        // In a picture where a unit of space has 100 pixels.
-        let pixels = 100.0 / self.unit;
-        let curves: HashMap<_, _> = plane.curves(c, pixels, 0.25).into_iter().collect();
-        let positions = plane.positions(c);
-        let line = |object: &GeometryObject, runs: &[Vec<Vec2>], opacity: f64| {
-            let laid = runs.iter().flat_map(|run| self.lay(run)).collect();
-            let mut item = Item::polyline(None, laid);
-            let style = object.style.as_ref();
-            item.id = Some(object.id.0);
-            item.color = style.and_then(|s| s.color.clone());
-            item.opacity = style.and_then(|s| s.opacity).unwrap_or(1.0) * opacity;
-            item
-        };
-        let words = |object: &GeometryObject, words: String, at: Vec2| {
-            Some(Item {
-                id: Some(object.id.0),
-                label: Some(words),
-                hidden: false,
-                color: object.style.as_ref().and_then(|s| s.color.clone()),
-                opacity: 1.0,
-                detail: 0,
-                kind: ItemKind::Label {
-                    position: (self.place)(at)?.0,
-                },
-            })
-        };
-        let seen = || c.objects.iter().filter(|o| !o.hidden);
-        for object in seen() {
-            let Some(curve) = curves.get(&object.id) else {
-                continue;
-            };
-            out.push(line(object, &strokes(curve), 1.0));
-            if matches!(object.kind, ObjectKind::Polygon { .. }) {
-                let rings = rings(curve);
-                let faces = rings.iter().flat_map(|ring| self.paved(ring)).collect();
-                let mut inside = Item::polyline(Some("fill".into()), faces);
-                inside.id = Some(object.id.0);
-                inside.color = object.style.as_ref().and_then(|s| s.color.clone());
-                inside.opacity = 0.16;
-                out.push(inside);
-            }
-        }
-        for (id, vertex, first, sweep, size) in plane.angles(c) {
-            let Some(object) = c.get(id).filter(|o| !o.hidden) else {
-                continue;
-            };
-            let radius = ANGLE_ARC * self.unit;
-            let at = |part: f64, radius: f64| {
-                let (sin, cos) = (first + sweep * part).sin_cos();
-                vertex + Vec2::new(cos, sin) * radius
-            };
-            let mark = angle_mark(object.style.as_ref(), sweep, c.is_right_angle(size));
-            let run = |run: &Vec<(f64, f64)>| {
-                let places = run.iter().map(|(part, away)| at(*part, radius * away));
-                places.collect()
-            };
-            let runs: Vec<Vec<Vec2>> = mark.runs.iter().map(run).collect();
-            out.push(line(object, &runs, 0.85));
-            if !object.style.as_ref().is_some_and(|s| s.size_hidden) {
-                let away = radius * (ANGLE_WORDS + mark.outward);
-                out.extend(words(
-                    object,
-                    format!("{:.1}°", size.to_degrees()),
-                    at(0.5, away),
-                ));
-            }
-        }
-        for m in plane.measurements(c, DIMENSION_OFFSET_PX / (DIMENSION_OFFSET * self.unit)) {
-            let Some(object) = c.get(m.id).filter(|o| !o.hidden) else {
-                continue;
-            };
-            let ObjectKind::Measure { quantity, .. } = &object.kind else {
-                continue;
-            };
-            if let Some(d) = &m.dimension {
-                let runs: Vec<Vec<Vec2>> = std::iter::once(&d.line)
-                    .chain(d.feet.iter())
-                    .flat_map(|run| run.split(|p| p.x.is_nan()))
-                    .map(<[Vec2]>::to_vec)
-                    .collect();
-                out.push(line(object, &runs, 0.7));
-            }
-            let value = m
-                .value
-                .map_or("undefined".into(), crate::sconstruct::measure_number);
-            let text = format!("{} = {value}", quantity.symbol());
-            out.extend(words(object, text, m.anchor));
-        }
-        let (texts, live) = (c.text_positions(), c.live_texts());
-        for object in seen() {
-            if let (ObjectKind::Text { content, .. }, Some(at)) =
-                (&object.kind, texts.get(&object.id))
+/// What is shown of the figure of `c`. `lay` takes each straight piece of its `curves` to space, to nothing where the picture
+/// ends, and `stand` a place.
+pub(crate) fn figure(
+    c: &Construction,
+    curves: Vec<Drawn>,
+    lay: &dyn Fn(Vec2, Vec2) -> Vec<Vec3>,
+    stand: &dyn Fn(Vec2) -> Option<Vec3>,
+) -> Vec<Item> {
+    let curves: HashMap<ObjectId, Vec<f64>> = curves.into_iter().collect();
+    let positions = c.positions();
+    let measured: HashMap<ObjectId, (f64, Vec2)> = c
+        .measurements(1.0)
+        .into_iter()
+        .filter_map(|m| Some((m.id, (m.value?, m.anchor))))
+        .collect();
+    let (texts, live) = (c.text_positions(), c.live_texts());
+    let words = |words: String, at: Vec2| {
+        let position = stand(at)?;
+        Some(Item {
+            label: Some(words),
+            kind: ItemKind::Label { position },
+            ..Item::point(None, position)
+        })
+    };
+    let mut out = Vec::new();
+    for object in c.objects.iter().filter(|o| !o.hidden) {
+        let item = if let Some(run) = curves.get(&object.id) {
+            let places: Vec<Vec2> = run
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| Vec2::new(p[0], p[1]))
+                .collect();
+            let mut runs: Vec<Vec<Vec3>> = Vec::new();
+            for pair in places
+                .windows(2)
+                .filter(|p| p.iter().all(|p| p.is_finite()))
             {
-                let shown = live.get(&object.id).map_or(content, |text| &text.shown);
-                out.extend(words(object, shown.clone(), *at));
+                let laid = lay(pair[0], pair[1]);
+                if laid.is_empty() {
+                    continue;
+                }
+                match runs.last_mut().filter(|run| run.last() == laid.first()) {
+                    Some(run) => run.extend(&laid[1..]),
+                    None => runs.push(laid),
+                }
             }
-        }
-        // The points lie over the rest.
-        for object in seen().filter(|o| o.kind.is_point()) {
-            let place = positions.get(&object.id).and_then(|at| (self.place)(*at));
-            let Some((at, _)) = place else {
-                continue;
+            runs.retain(|run| run.len() > 1);
+            (!runs.is_empty()).then(|| Item::polyline(None, runs))
+        } else if let Some(at) = positions.get(&object.id) {
+            let label = object.label.clone();
+            let label = label.unwrap_or_else(|| format!("P{}", object.id.0));
+            stand(*at).map(|place| Item::point(Some(label), place))
+        } else if let (Some((value, at)), ObjectKind::Measure { quantity, .. }) =
+            (measured.get(&object.id), &object.kind)
+        {
+            // Only the p-adic plane measures here, and a distance in it is one over a power of p.
+            let value = if *value > 0.0 && *value < 1.0 {
+                format!("1/{}", (1.0 / *value).round())
+            } else {
+                measure_number(*value)
             };
-            let name = object.label.clone();
-            let name = name.unwrap_or_else(|| format!("P{}", object.id.0));
-            let mut point = Item::point(Some(name), at);
-            point.id = Some(object.id.0);
-            point.color = object.style.as_ref().and_then(|s| s.color.clone());
-            out.push(point);
-        }
-        out
-    }
-
-    /// The inside of a ring as small triangles that lie on the surface.
-    fn paved(&self, ring: &[Vec2]) -> Vec<Vec<Vec3>> {
-        let sum = ring.iter().fold(Vec2::ZERO, |sum, p| sum + *p);
-        let mut rim = ring.to_vec();
-        rim.extend(ring.first());
-        let faces = fill(sum * (1.0 / ring.len() as f64), &rim);
-        let laid = |face: [Vec2; 3]| {
-            let places = face.iter().map(|p| Some((self.place)(*p)?.0));
-            places.collect::<Option<Vec<Vec3>>>()
+            words(format!("{} = {value}", quantity.symbol()), *at)
+        } else if let (ObjectKind::Text { content, .. }, Some(at)) =
+            (&object.kind, texts.get(&object.id))
+        {
+            let shown = live.get(&object.id).map_or(content, |text| &text.shown);
+            words(shown.clone(), *at)
+        } else {
+            None
         };
-        faces.into_iter().filter_map(laid).collect()
+        out.extend(item.map(|item| dressed(object, item)));
     }
-}
-
-/// A corner of a triangle: its place in the plane and in space.
-pub(super) type Corner = (Vec2, Vec3);
-
-/// The place under a ray, among triangles that make up a surface.
-pub(super) fn under(
-    faces: impl IntoIterator<Item = [Corner; 3]>,
-    origin: Vec3,
-    direction: Vec3,
-) -> Option<Vec2> {
-    let mut best: Option<(f64, Vec2)> = None;
-    for [(a, p), (b, q), (c, r)] in faces {
-        let (e, f) = (q.sub(p), r.sub(p));
-        let h = direction.cross(f);
-        let det = e.dot(h);
-        let size = e.length() * f.length() * direction.length();
-        if det.abs() <= crate::RELATIVE_TOLERANCE * size {
-            continue;
-        }
-        let s = origin.sub(p);
-        let k = s.cross(e);
-        let (u, v) = (s.dot(h) / det, direction.dot(k) / det);
-        let t = f.dot(k) / det;
-        let slack = crate::PARAMETER_TOLERANCE;
-        let met = u >= -slack && v >= -slack && u + v <= 1.0 + slack && t > 0.0;
-        if met && best.is_none_or(|(nearest, _)| t < nearest) {
-            best = Some((t, a + (b - a) * u + (c - a) * v));
-        }
-    }
-    best.map(|(_, at)| at)
+    // A point stands over the lines through its place.
+    out.sort_by_key(|item| item.label.is_some());
+    out
 }

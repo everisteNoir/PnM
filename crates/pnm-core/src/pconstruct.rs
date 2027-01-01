@@ -1015,7 +1015,7 @@ impl Construction {
         // In the Euclidean plane circles have poles and polars too.
         let suits = match self.geometry.family {
             GeometryFamily::Projective => object.kind.is_conic(),
-            GeometryFamily::Euclidean | GeometryFamily::Origami => {
+            GeometryFamily::Euclidean | GeometryFamily::Origami | GeometryFamily::Affine => {
                 object.kind.is_conic() || object.kind.is_circle()
             }
             _ => {

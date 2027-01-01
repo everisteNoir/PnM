@@ -192,7 +192,10 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
     }
     if !matches!(
         construction.geometry.family,
-        GeometryFamily::Euclidean | GeometryFamily::Minkowski | GeometryFamily::Origami
+        GeometryFamily::Euclidean
+            | GeometryFamily::Minkowski
+            | GeometryFamily::Origami
+            | GeometryFamily::Affine
     ) {
         let mut scene = crate::export_curved::scene(construction);
         construction.export_copies(&mut scene, construction.view_map());

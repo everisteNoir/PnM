@@ -600,6 +600,9 @@ export const AXIS_ALPHA = .28;
 /** What the grid and the axes become before the plane is seen in space: `share` of the way there, how far the axes go from the origin
  * in that picture, in pixels (0 where it has none yet), and its floor, where it has one. */
 export interface SpaceGround { share: number; reach: number; floor: ((context: CanvasRenderingContext2D) => void) | null }
+/** The ways that the axes go when they are not level and upright: those of an affine plane. */
+let axisWays: [Vec2, Vec2] | null = null;
+export function setAxisWays(ways: [Vec2, Vec2] | null): void { axisWays = ways; }
 /** `gridProgress` / `axesProgress` (0..1) animate toggling: the grid and axes spread out from the origin while fading in or out. */
 export interface DisplayOptions { showGrid: boolean; showAxes: boolean; /** Without the words beside what is glued. */ bare?: boolean; gridProgress?: number; axesProgress?: number; /** What the grid is a grid of: another one takes the place of the last. */ gridOf?: string; ground?: SpaceGround | null; }
 /** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
@@ -1046,14 +1049,24 @@ export function drawConstruction(
     // Manim's axes are plain white and as strong as any line.
     const style = plainStroke(inkRgb(), (isManim() ? 1.6 : 1.2) * left + share, (isManim() ? .8 : .3) * Math.min(1, axesP * 1.6) * left + AXIS_ALPHA * share);
     // In space they go one way only, and not as far: from the sides of the picture each end is drawn in to there.
-    pen.beginPath();
-    pen.moveTo(cx + (Math.max(0, cx - endX) - cx) * left, cy);
-    pen.lineTo(cx + (Math.min(width, cx + endX) - cx) * left + reach * share, cy);
-    pen.stroke(style);
-    pen.beginPath();
-    pen.moveTo(cx, cy + (Math.min(height, cy + endY) - cy) * left);
-    pen.lineTo(cx, cy + (Math.max(0, cy - endY) - cy) * left - reach * share);
-    pen.stroke(style);
+    for (const way of axisWays ?? []) {
+      // Far enough to cross the picture from wherever the origin is.
+      const far = (Math.hypot(width, height) + Math.hypot(cx - width / 2, cy - height / 2)) * axesP / Math.hypot(way.x, way.y);
+      pen.beginPath();
+      pen.moveTo(cx - way.x * far, cy + way.y * far);
+      pen.lineTo(cx + way.x * far, cy - way.y * far);
+      pen.stroke(style);
+    }
+    if (!axisWays) {
+      pen.beginPath();
+      pen.moveTo(cx + (Math.max(0, cx - endX) - cx) * left, cy);
+      pen.lineTo(cx + (Math.min(width, cx + endX) - cx) * left + reach * share, cy);
+      pen.stroke(style);
+      pen.beginPath();
+      pen.moveTo(cx, cy + (Math.min(height, cy + endY) - cy) * left);
+      pen.lineTo(cx, cy + (Math.max(0, cy - endY) - cy) * left - reach * share);
+      pen.stroke(style);
+    }
   }
 
   if (spacetime) {
@@ -1476,6 +1489,43 @@ function drawString(context: CanvasRenderingContext2D, string: HoleShape, width:
 }
 
 interface SceneMaps { positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; }
+
+/**
+ * The sides of an octagon whose opposite sides are glued, as runs with NaN between them: dashed, for they are crossed, with one to
+ * four arrowheads, as many on a side as on the one that it is glued to.
+ */
+export function drawSides(context: CanvasRenderingContext2D, runs: ArrayLike<number>, screen: (at: Vec2) => Vec2): void {
+  const sides: Vec2[][] = [[]];
+  for (let i = 0; i + 1 < runs.length; i += 2) {
+    if (Number.isFinite(runs[i])) sides[sides.length - 1].push(screen({ x: runs[i], y: runs[i + 1] }));
+    else if (sides[sides.length - 1].length) sides.push([]);
+  }
+  const all = sides.filter((side) => side.length > 1);
+  context.save();
+  context.lineCap = context.lineJoin = 'round';
+  for (const [k, side] of all.entries()) {
+    context.beginPath();
+    for (const at of side) context.lineTo(at.x, at.y);
+    context.setLineDash([7, 6]);
+    context.lineWidth = 1.2;
+    context.strokeStyle = `rgba(${inkRgb()},.38)`;
+    context.stroke();
+    context.setLineDash([]);
+    context.lineWidth = 1.8;
+    context.strokeStyle = `rgba(${AMBER},.85)`;
+    const from = side[Math.floor((side.length - 1) / 2)], to = side[Math.floor((side.length - 1) / 2) + 1], long = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    const [dx, dy] = [(to.x - from.x) / long, (to.y - from.y) / long], heads = k % 4 + 1, mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    context.beginPath();
+    for (let i = 0; i < heads; i++) {
+      const off = 7 * (i - (heads - 1) / 2), x = mid.x + dx * off, y = mid.y + dy * off;
+      context.moveTo(x - dx * 8 - dy * 5, y - dy * 8 + dx * 5);
+      context.lineTo(x, y);
+      context.lineTo(x - dx * 8 + dy * 5, y - dy * 8 - dx * 5);
+    }
+    context.stroke();
+  }
+  context.restore();
+}
 
 /**
  * The rectangle that is the whole surface: nothing is drawn beyond it, and arrows on its sides say how they are

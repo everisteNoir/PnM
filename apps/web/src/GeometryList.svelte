@@ -16,6 +16,8 @@
   /** The one the document is in, if it is not in one of the nine planes. */
   export let current: EntryId | null;
   export let choose: (next: EntryId) => void;
+  /** Tells which folder is pointed at. */
+  export let over: (folder: string | null) => void;
 
   let list: HTMLDivElement;
   let open = new Set(readOpen());
@@ -80,7 +82,7 @@
 <!-- svelte-ignore a11y_interactive_supports_focus -->
 <div bind:this={list} use:scrolls class="geo-list" role="radiogroup" aria-label="Other geometries" onkeydown={keys}>
   {#each folders as folder, f (folder.id)}
-    <button class="geo-head" aria-expanded={open.has(folder.id)} aria-controls="geo-{folder.id}" onclick={() => toggle(folder.id)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.500 7.500 6 4 9.500" /></svg><b>{folder.name}</b><small>{folder.says}</small></button>
+    <button class="geo-head" aria-expanded={open.has(folder.id)} aria-controls="geo-{folder.id}" onclick={() => toggle(folder.id)} onpointerenter={() => over(folder.id)} onpointerleave={() => over(null)} onfocus={() => over(folder.id)} onblur={() => over(null)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.500 7.500 6 4 9.500" /></svg><b>{folder.name}</b><small>{folder.says}</small></button>
     {#if open.has(folder.id)}
       <div id="geo-{folder.id}" class="geo-rows" transition:slide={{ duration: 280 }} onintrostart={follow}>
         {#each folder.parts as part, p (part.name)}

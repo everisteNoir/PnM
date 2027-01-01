@@ -1248,7 +1248,8 @@ impl Construction {
                 | Quantity::ParallelAngle
                 | Quantity::Corner
                 | Quantity::Dot
-                | Quantity::Quadrance => (None, None),
+                | Quantity::Quadrance
+                | Quantity::Ratio => (None, None),
             };
             let anchor = dimension.as_ref().map(|d: &Dimension| d.middle).or(anchor);
             out.push(Measurement {

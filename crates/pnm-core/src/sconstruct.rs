@@ -1489,7 +1489,8 @@ impl Construction {
                 | Quantity::ParallelAngle
                 | Quantity::Corner
                 | Quantity::Dot
-                | Quantity::Quadrance => (None, None),
+                | Quantity::Quadrance
+                | Quantity::Ratio => (None, None),
             };
             // The number is written on its dimension line when it has one.
             let anchor = dimension

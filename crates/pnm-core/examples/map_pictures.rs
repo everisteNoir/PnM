@@ -2,16 +2,19 @@
 //!
 //! `cargo run -p pnm-core --example map_pictures > apps/web/src/lib/mapPictures.json`
 //!
-//! A picture is `{ "kinds": "gct…", "frames": [[[x, y, …], …], …] }`: the strokes of every frame in the same order and with the
-//! same number of points, so that one frame can be moved into the next. A stroke is part of the ground (`g`), the circle (`c`),
-//! the triangle (`t`) or a dot (`d`, its place alone). The window goes from -100 to 100 each way, y upwards.
+//! A picture is `{ "still": "gc…", "rest": [[x, y, …], …], "kinds": "t…", "frames": [[[x, y, …], …], …] }`: the strokes that are the
+//! same in every frame, and those that are not, in the same order and with the same number of points, so that one frame can be
+//! moved into the next. A stroke is part of the ground (`g`), the circle (`c`) or the triangle (`t`), or places alone: all there are
+//! (`d`) and those that count (`e`), which are others in every frame. The window goes from -100 to 100 each way, y upwards;
+//! `box` is how far a rectangle goes that does not fill it.
 
-use pnm_core::export::{build_scene, Scene};
+use pnm_core::export::build_scene;
 use pnm_core::geometry::{
-    DomainConfig, DomainKind, GaugeConfig, GeometryFamily, PolyhedronConfig, PolyhedronKind,
-    SurfaceConfig, SurfaceKind,
+    DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, GeometryModel,
+    PolyhedronConfig, PolyhedronKind, SurfaceConfig, SurfaceKind,
 };
-use pnm_core::planes::{moulton::Moulton, PlaneConfig};
+use pnm_core::origami::FoldCondition;
+use pnm_core::planes::{affine::Affine, moulton::Moulton, Built, PlaneConfig};
 use pnm_core::style::Style;
 use pnm_core::{Construction, GeometryError, History, ObjectId, Vec2};
 use std::f64::consts::TAU;
@@ -20,17 +23,46 @@ const FRAMES: usize = 8;
 const CIRCLE: &str = "#000001";
 const TRIANGLE: &str = "#000002";
 
+/// A rectangle about the middle whose sides are glued, the right one turned over or not, the top one or not.
+#[derive(Clone, Copy)]
+struct Glue {
+    width: f64,
+    height: f64,
+    twisted: bool,
+    strip: bool,
+}
+
+impl Glue {
+    /// The place of `p` in the copy `m` rectangles across and `n` up.
+    fn apply(self, (m, n): (i32, i32), p: Vec2) -> Vec2 {
+        let y = if self.twisted && m % 2 != 0 {
+            -p.y
+        } else {
+            p.y
+        };
+        Vec2::new(
+            p.x + f64::from(m) * self.width,
+            y + f64::from(n) * self.height,
+        )
+    }
+}
+
 /// Where the figure stands in a geometry, and what of it is shown.
 struct Plate {
     id: &'static str,
     make: fn() -> Construction,
-    /// The middle of the circle, its radius as drawn and the angle the triangle begins at.
+    /// The middle of the circle, a point on it by its distance and its angle, and the angle the triangle begins at.
     middle: Vec2,
     radius: f64,
+    rim: f64,
     start: f64,
     /// The middle of the window and half its side.
     window: (Vec2, f64),
     build: fn(&mut Construction, &Plate, f64) -> Result<(), GeometryError>,
+    /// What is there without the figure.
+    ground: fn(&Construction) -> Vec<Vec<Vec2>>,
+    /// How a rectangle is glued: the figure is drawn in all its copies, and the window is the rectangle.
+    glue: Option<Glue>,
 }
 
 fn tag(c: &mut Construction, id: ObjectId, color: &str) -> Result<(), GeometryError> {
@@ -48,7 +80,7 @@ fn way(angle: f64) -> Vec2 {
 /// A circle about the middle and a triangle with its corners on it, `turn` of a third of the way round.
 fn inscribed(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
     let middle = c.add_point(plate.middle)?;
-    let rim = c.add_point(plate.middle + way(0.3) * plate.radius)?;
+    let rim = c.add_point(plate.middle + way(plate.rim) * plate.radius)?;
     let circle = c.add_circle(middle, rim)?;
     tag(c, circle, CIRCLE)?;
     let corners = (0..3)
@@ -104,12 +136,165 @@ fn alone(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryE
     Ok(())
 }
 
+/// Where lines are circles: the sides of the triangle all go through the middle, as they go through infinity elsewhere.
+fn inverted(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let middle = c.add_point(plate.middle)?;
+    let rim = c.add_point(plate.middle + way(0.0) * plate.radius)?;
+    let circle = c.add_circle(middle, rim)?;
+    tag(c, circle, CIRCLE)?;
+    let corners = (0..3)
+        .map(|i| {
+            let angle = plate.start + (turn + f64::from(i)) * TAU / 3.0;
+            c.add_point_on(circle, plate.middle + way(angle) * plate.radius)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for i in 0..3 {
+        let side = c.add_circle_three(corners[i], corners[(i + 1) % 3], middle)?;
+        tag(c, side, TRIANGLE)?;
+    }
+    Ok(())
+}
+
+/// In the tropical plane: the conic through five points and the triangle on it.
+fn tropical(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let five = [
+        (-1.0, 0.1),
+        (-0.4, -0.8),
+        (0.9, -0.5),
+        (0.7, 0.9),
+        (-0.2, 0.8),
+    ]
+    .map(|(x, y)| c.add_point(plate.middle + Vec2::new(x, y) * plate.radius))
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    let conic = c.add_conic_through(&five)?;
+    tag(c, conic, CIRCLE)?;
+    let corners = (0..3)
+        .map(|i| {
+            let angle = plate.start + (turn + f64::from(i)) * TAU / 3.0;
+            c.add_point_on(conic, plate.middle + way(angle) * plate.radius)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    sides(c, &corners)
+}
+
+/// In the p-adic plane: three points as small squares, and the two squares that say how far they are from each other. Two of
+/// them go round through the eight outer squares.
+fn digits(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let (first, second, third) = (plate.radius, plate.radius * 0.85 / 3.0, plate.rim);
+    let round = [
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (1, 0),
+    ];
+    let (x, y) = round[(turn * FRAMES as f64).round() as usize % 8];
+    let cell = Vec2::new(f64::from(x), f64::from(y)) * first;
+    let apart = Vec2::new(second, second);
+    let mut corners = Vec::new();
+    for place in [Vec2::ZERO, cell - apart, cell + apart] {
+        let corner = c.add_point(place)?;
+        let near = c.add_point(place + Vec2::new(third, 0.0))?;
+        let square = c.add_circle(corner, near)?;
+        tag(c, square, TRIANGLE)?;
+        corners.push(corner);
+    }
+    let triangle = c.add_built(Built::PadicTriangle, corners, Vec::new())?;
+    tag(c, triangle, CIRCLE)
+}
+
+/// What a geometry with a module of its own answers, as runs; what begins them is told by `skip` numbers.
+fn asked(c: &Construction, what: &str, with: &[f64], skip: usize) -> Vec<Vec<Vec2>> {
+    let all = c.ask_plane(what, with);
+    all.split(|v| v.is_nan())
+        .map(|run| run.get(skip..).unwrap_or_default())
+        .map(|run| {
+            run.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| Vec2::new(p[0], p[1]))
+                .collect()
+        })
+        .filter(|run: &Vec<Vec2>| run.len() > 1)
+        .collect()
+}
+
+/// On paper the sides of the triangle are creases.
+fn creased(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let corners = (0..3)
+        .map(|i| {
+            let angle = plate.start + (turn + f64::from(i)) * TAU / 3.0;
+            c.add_point(plate.middle + way(angle) * plate.radius)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for i in 0..3 {
+        let ends = [corners[i], corners[(i + 1) % 3]];
+        let crease = c.add_fold(ends.map(|point| FoldCondition::Through { point }).into(), 0)?;
+        tag(c, crease, TRIANGLE)?;
+    }
+    Ok(())
+}
+
+/// The finite plane: all its places, and the circles about the middle one, one in each frame.
+fn finite() -> String {
+    let c = Construction::new_finite();
+    let whole = |from: i32| (from..=from + 20).map(f64::from);
+    let all: Vec<Vec2> = whole(-10)
+        .flat_map(|y| whole(-10).map(move |x| Vec2::new(x, y)))
+        .filter(|p| c.finite_nearest(*p) == *p)
+        .collect();
+    let far = all
+        .iter()
+        .fold(Vec2::ZERO, |m, p| Vec2::new(m.x.max(p.x), m.y.max(p.y)));
+    let near = all
+        .iter()
+        .fold(far, |m, p| Vec2::new(m.x.min(p.x), m.y.min(p.y)));
+    let middle = c.finite_nearest((near + far) * 0.5);
+    let scale = 88.0 / (far.x - near.x) * 2.0;
+    let put = |p: Vec2| (p - (near + far) * 0.5) * scale;
+    let ground: Vec<Vec2> = all.iter().map(|p| put(*p)).collect();
+    let frames: Vec<String> = [
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (2.0, 1.0),
+        (2.0, 0.0),
+        (2.0, 2.0),
+        (3.0, 0.0),
+    ]
+    .into_iter()
+    .map(|(x, y)| {
+        let [_, dots] = c.finite_preview(true, middle, middle + Vec2::new(x, y));
+        let ring: Vec<Vec2> = dots.chunks(2).map(|p| put(Vec2::new(p[0], p[1]))).collect();
+        format!("[{}]", numbers(&ring))
+    })
+    .collect();
+    format!(
+        "\"finite\":{{\"still\":\"d\",\"rest\":[{}],\"kinds\":\"e\",\"frames\":[{}]}}",
+        numbers(&ground),
+        frames.join(",")
+    )
+}
+
+fn numbers(run: &[Vec2]) -> String {
+    let all = run.iter().flat_map(|p| [p.x, p.y]);
+    let all: Vec<String> = all.map(|v| (v.round() as i64).to_string()).collect();
+    format!("[{}]", all.join(","))
+}
+
 fn surface(kind: SurfaceKind, size: f64) -> Construction {
     let mut c = Construction::new();
     let config = SurfaceConfig {
         kind,
         size,
-        outline: Default::default(),
+        outline: if kind == SurfaceKind::Wheel {
+            pnm_core::wheel::outline("vase").unwrap()
+        } else {
+            Default::default()
+        },
     };
     History::default()
         .enter_surface(&mut c, Some(config), false, true)
@@ -139,161 +324,211 @@ fn holes(strings: bool) -> Construction {
     c
 }
 
+fn ring(middle: Vec2, radius: f64) -> Vec<Vec2> {
+    (0..=96)
+        .map(|i| middle + way(f64::from(i) * TAU / 96.0) * radius)
+        .collect()
+}
+
+fn cayley_klein(k1: f64, k2: f64) -> Construction {
+    let mut c = Construction::new_cayley_klein(k1, k2).unwrap();
+    c.set_model(GeometryModel::CayleyKleinConformal).unwrap();
+    c
+}
+
+/// The light through the middle, which every observer finds equally fast.
+fn light(_: &Construction) -> Vec<Vec<Vec2>> {
+    let end = |x: f64, y: f64| Vec2::new(x, y) * 9.0;
+    vec![
+        vec![end(-1.0, -1.0), end(1.0, 1.0)],
+        vec![end(-1.0, 1.0), end(1.0, -1.0)],
+    ]
+}
+
+fn paper(c: &Construction) -> Vec<Vec<Vec2>> {
+    let mut outline = c.paper_sheet().unwrap().outline;
+    outline.push(outline[0]);
+    vec![outline]
+}
+
+fn domain(c: &Construction) -> Vec<Vec<Vec2>> {
+    let mut outline = c.geometry.domain.unwrap().domain().unwrap().outline();
+    outline.push(outline[0]);
+    vec![outline]
+}
+
 fn plates() -> Vec<Plate> {
     let zero = Vec2::ZERO;
+    let at = Vec2::new;
     let plate = |id, make, middle, radius, start, window| Plate {
         id,
         make,
         middle,
         radius,
+        rim: 0.0,
         start,
         window,
         build: inscribed,
+        ground: |_| Vec::new(),
+        glue: None,
     };
-    let ck = |id, make| plate(id, make, zero, 1.0, 1.2, (zero, 2.2));
+    let glued = |id, make, twisted, strip| Plate {
+        glue: Some(Glue {
+            width: 12.0,
+            height: 8.0,
+            twisted,
+            strip,
+        }),
+        ..plate(id, make, zero, 2.1, 0.4, (zero, 6.0))
+    };
+    let flat: fn() -> Construction = Construction::new;
+    let up = std::f64::consts::FRAC_PI_2;
+    let normed = |id, make| plate(id, make, zero, 1.0, up, (zero, 1.1));
+    // A circle about an event: on both sides in time, or in space.
+    let moment = |id, make| Plate {
+        rim: 1.2,
+        ..plate(id, make, zero, 0.8, 0.9, (zero, 1.5))
+    };
+    let event = |id, make| Plate {
+        ground: light,
+        ..plate(id, make, zero, 0.8, 0.9, (zero, 1.9))
+    };
     vec![
-        plate(
-            "euclidean",
-            Construction::new,
-            zero,
-            1.0,
-            1.57,
-            (zero, 1.25),
-        ),
-        plate(
-            "hyperbolic",
-            Construction::new_hyperbolic,
-            zero,
-            0.72,
-            1.57,
-            (zero, 1.06),
-        ),
+        plate("euclidean", flat, zero, 1.0, up, (zero, 1.1)),
+        Plate {
+            ground: |_| vec![ring(Vec2::ZERO, 1.0)],
+            ..plate(
+                "hyperbolic",
+                Construction::new_hyperbolic,
+                zero,
+                0.74,
+                up,
+                (zero, 1.04),
+            )
+        },
         plate(
             "spherical",
             Construction::new_spherical,
             zero,
-            0.72,
-            1.57,
-            (zero, 1.25),
+            0.8,
+            up,
+            (zero, 0.88),
         ),
-        ck("co_minkowski", || {
-            Construction::new_cayley_klein(-1.0, 0.0).unwrap()
-        }),
-        ck("galilean", || {
+        moment("co_minkowski", || cayley_klein(-1.0, 0.0)),
+        moment("galilean", || {
             Construction::new_cayley_klein(0.0, 0.0).unwrap()
         }),
-        ck("co_euclidean", || {
-            Construction::new_cayley_klein(1.0, 0.0).unwrap()
+        moment("co_euclidean", || cayley_klein(1.0, 0.0)),
+        event("de_sitter", || cayley_klein(-1.0, -1.0)),
+        event("minkowski", Construction::new_minkowski),
+        event("anti_de_sitter", || cayley_klein(1.0, -1.0)),
+        normed("lp", || {
+            Construction::new_normed(GaugeConfig::lp(1.0)).unwrap()
         }),
-        ck("de_sitter", || {
-            Construction::new_cayley_klein(-1.0, -1.0).unwrap()
+        normed("hexagonal", || {
+            Construction::new_normed(GaugeConfig {
+                kind: GaugeKind::Hexagon,
+                ..GaugeConfig::lp(0.0)
+            })
+            .unwrap()
         }),
-        ck("minkowski", Construction::new_minkowski),
-        ck("anti_de_sitter", || {
-            Construction::new_cayley_klein(1.0, -1.0).unwrap()
-        }),
-        plate(
-            "lp",
-            || Construction::new_normed(GaugeConfig::lp(1.0)).unwrap(),
-            zero,
-            1.0,
-            1.57,
-            (zero, 1.25),
-        ),
-        plate(
-            "hexagonal",
-            || {
-                Construction::new_normed(GaugeConfig {
-                    kind: pnm_core::geometry::GaugeKind::Hexagon,
-                    ..GaugeConfig::lp(0.0)
-                })
-                .unwrap()
+        Plate {
+            ground: domain,
+            ..plate(
+                "hilbert",
+                || Construction::new_hilbert(DomainConfig::of(DomainKind::Triangle)).unwrap(),
+                zero,
+                0.3,
+                up,
+                (at(0.0, 0.25), 0.96),
+            )
+        },
+        Plate {
+            ground: |c| {
+                c.riemann_holes()
+                    .iter()
+                    .map(|(_, h)| h[3..].chunks(2).map(|p| Vec2::new(p[0], p[1])).collect())
+                    .collect()
             },
-            zero,
-            1.0,
-            1.57,
-            (zero, 1.25),
-        ),
-        plate(
-            "hilbert",
-            || Construction::new_hilbert(DomainConfig::of(DomainKind::Triangle)).unwrap(),
-            zero,
-            0.34,
-            1.57,
-            (Vec2::new(0.0, 0.22), 1.0),
-        ),
-        plate(
-            "holes",
-            || holes(false),
-            Vec2::new(0.9, 0.5),
-            1.9,
-            0.6,
-            (Vec2::new(0.3, 0.2), 3.6),
-        ),
-        plate(
-            "strings",
-            || holes(true),
-            Vec2::new(0.7, 0.2),
-            1.6,
-            0.6,
-            (Vec2::new(0.3, 0.0), 2.6),
-        ),
-        plate(
-            "wormhole",
-            || surface(SurfaceKind::Wormhole, 1.0),
-            Vec2::new(1.6, 0.6),
-            1.5,
-            0.6,
-            (Vec2::new(0.6, 0.2), 3.0),
-        ),
-        plate(
-            "wheel",
-            || surface(SurfaceKind::Wheel, 1.0),
-            Vec2::new(0.8, 0.5),
-            1.5,
-            0.6,
-            (zero, 3.0),
-        ),
+            ..plate(
+                "holes",
+                || holes(false),
+                at(1.25, 0.8),
+                1.45,
+                0.6,
+                (at(0.9, 0.55), 2.1),
+            )
+        },
+        Plate {
+            ground: |_| vec![ring(Vec2::ZERO, 0.05)],
+            ..plate(
+                "strings",
+                || holes(true),
+                at(0.7, 0.2),
+                1.6,
+                0.6,
+                (at(0.5, 0.1), 1.9),
+            )
+        },
+        Plate {
+            ground: |_| vec![ring(Vec2::ZERO, 1.0)],
+            ..plate(
+                "wormhole",
+                || surface(SurfaceKind::Wormhole, 1.0),
+                at(2.1, 1.1),
+                1.3,
+                0.6,
+                (at(1.15, 0.6), 2.5),
+            )
+        },
+        Plate {
+            ground: |_| [0.7, 1.5, 2.4, 3.4].map(|r| ring(Vec2::ZERO, r)).into(),
+            ..plate(
+                "wheel",
+                || surface(SurfaceKind::Wheel, 1.0),
+                at(1.2, 0.8),
+                1.5,
+                0.6,
+                (at(0.6, 0.4), 2.6),
+            )
+        },
         plate(
             "polyhedral",
             polyhedron,
-            Vec2::new(0.4, 0.5),
+            at(0.3, 0.1),
             1.0,
             0.6,
-            (zero, 3.0),
+            (at(0.0, 0.0), 2.3),
         ),
-        plate(
+        glued(
             "torus",
             || Construction::new_glued(GeometryFamily::Torus).unwrap(),
-            Vec2::new(4.2, 2.6),
-            2.4,
-            0.5,
-            (zero, 6.6),
+            false,
+            false,
         ),
-        plate(
+        glued(
             "mobius",
             || Construction::new_glued(GeometryFamily::Mobius).unwrap(),
-            Vec2::new(4.6, 0.6),
-            1.9,
-            0.5,
-            (zero, 6.6),
+            true,
+            true,
         ),
-        plate(
+        glued(
             "klein_bottle",
             || Construction::new_glued(GeometryFamily::KleinBottle).unwrap(),
-            Vec2::new(4.4, 2.0),
-            2.2,
-            0.5,
-            (zero, 6.6),
+            true,
+            false,
         ),
-        plate(
-            "inversive",
-            Construction::new_inversive,
-            zero,
-            1.0,
-            1.57,
-            (zero, 1.25),
-        ),
+        Plate {
+            build: inverted,
+            ..plate(
+                "inversive",
+                Construction::new_inversive,
+                zero,
+                1.0,
+                up,
+                (zero, 2.06),
+            )
+        },
         Plate {
             build: in_conic,
             ..plate(
@@ -301,23 +536,79 @@ fn plates() -> Vec<Plate> {
                 Construction::new_projective,
                 zero,
                 0.8,
-                1.57,
-                (zero, 1.4),
+                up,
+                (zero, 1.3),
             )
         },
         Plate {
             build: in_conic,
-            ..plate("affine", Construction::new, zero, 0.9, 1.57, (zero, 1.25))
+            ..plate(
+                "affine",
+                || Construction::new_plane(PlaneConfig::Affine(Affine::default())),
+                zero,
+                1.0,
+                1.3,
+                (zero, 1.45),
+            )
         },
         Plate {
             build: alone,
+            ground: |_| vec![vec![Vec2::new(0.0, -9.0), Vec2::new(0.0, 9.0)]],
             ..plate(
                 "moulton",
                 || Construction::new_plane(PlaneConfig::Moulton(Moulton { bend: 2.5 })),
-                Vec2::new(0.1, 0.1),
+                at(0.1, 0.1),
                 1.0,
                 1.3,
-                (zero, 1.7),
+                (zero, 1.5),
+            )
+        },
+        Plate {
+            ground: |c| asked(c, "sides", &[], 0),
+            ..plate(
+                "double_torus",
+                || Construction::new_plane(PlaneConfig::DoubleTorus(Default::default())),
+                at(0.3, 0.2),
+                2.3,
+                0.6,
+                (zero, 5.6),
+            )
+        },
+        Plate {
+            build: tropical,
+            ..plate(
+                "tropical",
+                || Construction::new_plane(PlaneConfig::Tropical(Default::default())),
+                zero,
+                2.0,
+                1.3,
+                (zero, 3.6),
+            )
+        },
+        Plate {
+            build: digits,
+            // The places of the last digit, and of the one before it.
+            rim: 10.0 * (1.0 - 0.85 / 3.0) / 2.0 * (0.85 / 3.0) * (0.85 / 3.0),
+            ground: |c| asked(c, "grid", &[-5.0, -5.0, 5.0, 5.0, 1.0], 1),
+            ..plate(
+                "padic",
+                || Construction::new_plane(PlaneConfig::Padic(Default::default())),
+                zero,
+                10.0 * (1.0 - 0.85 / 3.0) / 2.0,
+                0.0,
+                (zero, 5.2),
+            )
+        },
+        Plate {
+            build: creased,
+            ground: paper,
+            ..plate(
+                "origami",
+                Construction::new_origami,
+                zero,
+                1.5,
+                1.3,
+                (zero, 4.2),
             )
         },
     ]
@@ -343,8 +634,26 @@ fn clipped(a: Vec2, b: Vec2, (middle, half): (Vec2, f64)) -> Option<(Vec2, Vec2)
     (from < to).then(|| (a + d * from, a + d * to))
 }
 
+/// The figure of a glued rectangle in every copy that can be seen, beside its corner.
+fn glued_copies(runs: Vec<Stroke>, glue: Glue) -> Vec<Stroke> {
+    let decks = (-1..=0).flat_map(|m| (-1..=0).map(move |n| (m, n)));
+    let decks: Vec<_> = decks.filter(|(_, n)| !glue.strip || *n == 0).collect();
+    let corner = Vec2::new(4.6, if glue.strip { 0.9 } else { 2.5 });
+    let figure: Vec<Stroke> = runs.into_iter().filter(|r| r.0 != 'g').collect();
+    decks
+        .iter()
+        .flat_map(|deck| {
+            let put = |p: &Vec2| glue.apply(*deck, *p + corner);
+            figure
+                .iter()
+                .map(move |(kind, run)| (*kind, run.iter().map(put).collect()))
+        })
+        .collect()
+}
+
 /// What a scene draws, cut to the window: the pieces that hang together are one stroke.
-fn strokes(scene: &Scene, window: (Vec2, f64)) -> Vec<Stroke> {
+fn strokes(c: &Construction, plate: &Plate) -> Vec<Stroke> {
+    let (scene, window) = (&build_scene(c).unwrap(), plate.window);
     let kind = |style: &Style| match style.color.as_deref() {
         Some(CIRCLE) => 'c',
         Some(TRIANGLE) => 't',
@@ -352,9 +661,14 @@ fn strokes(scene: &Scene, window: (Vec2, f64)) -> Vec<Stroke> {
     };
     let mut runs: Vec<Stroke> = Vec::new();
     for path in &scene.paths {
+        let mut whole: Vec<Vec<Vec2>> = Vec::new();
         for run in &path.runs {
-            runs.push((kind(&path.style), run.clone()));
+            match whole.last_mut() {
+                Some(w) if w[w.len() - 1].distance(run[0]) < 1e-6 * window.1 => w.extend(&run[1..]),
+                _ => whole.push(run.clone()),
+            }
         }
+        runs.extend(whole.into_iter().map(|run| (kind(&path.style), run)));
     }
     for line in &scene.lines {
         runs.push((kind(&line.style), line.ends.to_vec()));
@@ -369,8 +683,17 @@ fn strokes(scene: &Scene, window: (Vec2, f64)) -> Vec<Stroke> {
         ring.push(ring[0]);
         runs.push((kind(&polygon.style), ring));
     }
+    if let Some(glue) = plate.glue {
+        runs = glued_copies(runs, glue);
+    }
+    runs.extend((plate.ground)(c).into_iter().map(|run| ('g', run)));
     let mut out: Vec<Stroke> = Vec::new();
     for (kind, run) in runs {
+        // The picture itself is cut at the sides of the rectangle, where the next copy goes on.
+        if plate.glue.is_some() {
+            out.push((kind, run));
+            continue;
+        }
         let mut piece: Vec<Vec2> = Vec::new();
         for pair in run.windows(2) {
             let Some((a, b)) = clipped(pair[0], pair[1], window) else {
@@ -421,14 +744,18 @@ fn evened(run: &[Vec2], count: usize) -> Vec<Vec2> {
 fn sag(run: &[Vec2]) -> f64 {
     let (a, b) = (run[0], run[run.len() - 1]);
     let d = b - a;
-    let whole = d.length().max(1e-9);
+    let whole = d.length();
+    if whole < 1.0 {
+        // It comes back to where it began.
+        return run.iter().map(|p| p.distance(a)).fold(0.0, f64::max);
+    }
     run.iter()
         .map(|p| ((p.x - a.x) * d.y - (p.y - a.y) * d.x).abs() / whole)
         .fold(0.0, f64::max)
 }
 
 fn picture(plate: &Plate) -> String {
-    let drawn: Vec<Vec<Stroke>> = (0..FRAMES)
+    let drawn: Vec<Vec<Stroke>> = (0..=FRAMES)
         .filter_map(|i| {
             let mut c = (plate.make)();
             let built = (plate.build)(&mut c, plate, i as f64 / FRAMES as f64);
@@ -436,19 +763,22 @@ fn picture(plate: &Plate) -> String {
                 eprintln!("{} {i}: {error}", plate.id);
                 return None;
             }
-            Some(strokes(&build_scene(&c).unwrap(), plate.window))
+            Some(strokes(&c, plate))
         })
         .collect();
     let Some(first) = drawn.first() else {
-        return format!("\"{}\":{{\"kinds\":\"\",\"frames\":[]}}", plate.id);
+        return format!(
+            "\"{}\":{{\"still\":\"\",\"rest\":[],\"kinds\":\"\",\"frames\":[]}}",
+            plate.id
+        );
     };
     let kinds: String = first.iter().map(|s| s.0).collect();
     let same: Vec<&Vec<Stroke>> = drawn
         .iter()
         .filter(|f| f.iter().map(|s| s.0).eq(kinds.chars()))
         .collect();
-    if same.len() < FRAMES {
-        eprintln!("{}: {} of {FRAMES} frames are alike", plate.id, same.len());
+    if same.len() <= FRAMES {
+        eprintln!("{}: only {} frames are alike", plate.id, same.len());
     }
     let counts: Vec<usize> = (0..first.len())
         .map(|i| {
@@ -456,31 +786,51 @@ fn picture(plate: &Plate) -> String {
             match most {
                 m if m < 0.4 => 2,
                 m if m < 30.0 => 13,
-                _ => 33,
+                _ => 41,
             }
         })
         .collect();
-    let frames: Vec<String> = same
+    let frames: Vec<Vec<String>> = same
         .iter()
         .map(|frame| {
-            let runs = frame.iter().zip(&counts).map(|((_, run), count)| {
-                let places = evened(run, *count).into_iter();
-                let numbers = places
-                    .flat_map(|p| [p.x, p.y])
-                    .map(|v| format!("{}", v.round() as i64));
-                format!("[{}]", numbers.collect::<Vec<_>>().join(","))
-            });
-            format!("[{}]", runs.collect::<Vec<_>>().join(","))
+            let runs = frame.iter().zip(&counts);
+            runs.map(|((_, run), count)| numbers(&evened(run, *count)))
+                .collect()
         })
         .collect();
+    // What is the same in every frame is told once.
+    let still: Vec<bool> = (0..first.len())
+        .map(|i| frames.iter().all(|f| f[i] == frames[0][i]))
+        .collect();
+    let part = |frame: &[String], is: bool| {
+        let strokes = frame.iter().zip(&still).filter(|(_, s)| **s == is);
+        let strokes: Vec<&str> = strokes.map(|(run, _)| run.as_str()).collect();
+        format!("[{}]", strokes.join(","))
+    };
+    let named = |is: bool| -> String {
+        let kinds = kinds.chars().zip(&still).filter(|(_, s)| **s == is);
+        kinds.map(|(kind, _)| kind).collect()
+    };
+    let moving: Vec<String> = frames.iter().map(|f| part(f, false)).collect();
+    // Half the sides of the rectangle, where it is not the whole window.
+    let sides = plate.glue.map_or(String::new(), |g| {
+        format!(
+            "\"box\":[100,{}],",
+            (100.0_f64 * g.height / g.width).round()
+        )
+    });
     format!(
-        "\"{}\":{{\"kinds\":\"{kinds}\",\"frames\":[{}]}}",
+        "\"{}\":{{{sides}\"still\":\"{}\",\"rest\":{},\"kinds\":\"{}\",\"frames\":[{}]}}",
         plate.id,
-        frames.join(",")
+        named(true),
+        part(&frames[0], true),
+        named(false),
+        moving.join(",")
     )
 }
 
 fn main() {
-    let all: Vec<String> = plates().iter().map(picture).collect();
+    let mut all: Vec<String> = plates().iter().map(picture).collect();
+    all.push(finite());
     println!("{{{}}}", all.join(",\n"));
 }

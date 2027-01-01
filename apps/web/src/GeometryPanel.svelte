@@ -6,12 +6,17 @@
 </script>
 
 <script lang="ts">
+  import { tick } from 'svelte';
   import { slide } from 'svelte/transition';
   import { beside, CROSSFADE_MS, eased, glide, grow, unfold } from './lib/motion';
   import GeometryList from './GeometryList.svelte';
+  import GeometryMap, { loadPictures } from './GeometryMap.svelte';
   import Outline from './Outline.svelte';
+  import OwnPlanePanel from './OwnPlanePanel.svelte';
   import Slider from './Slider.svelte';
+  import { cellNamed, type MapId, NINE, nineOf } from './lib/kin';
   import MathText from './lib/MathText.svelte';
+  import { isOwn, OWN, ownSettings } from './lib/planes';
   import { scrolls } from './lib/scroll';
   import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, movesPoints, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
@@ -423,11 +428,11 @@
     if (!(space && IN_SPACE.has(next)) && !(await toFlat())) return;
     if (symmetry) changeSymmetry(null);
     if (next === 'hilbert' || next === 'projective') { chooseGeometry(next); return; }
-    const home = next === 'inversive' || next === 'finite' || next === 'origami' ? next : 'riemannian', among = !!space;
+    const home = next === 'inversive' || next === 'finite' || next === 'origami' || isOwn(next) ? next : 'riemannian', among = !!space;
     if (!bendable) { chooseGeometry(home); if (family !== home) return; }
     else if (!(await flatten())) return;
     if (next === 'inversive') enterInversive();
-    else if (next === 'finite') switchPlane('finite');
+    else if (next === 'finite' || isOwn(next)) switchPlane(next);
     else if (next === 'origami') enterPaper('square');
     else if (next === 'holes' && !among) enterRiemann();
     else chooseSpace(next);
@@ -493,9 +498,10 @@
   ];
   $: motion = snapshot.geometry?.motion;
   $: flowKind = motion?.kind ?? 'spiral';
-  $: ringed = snapshot.objects.find((o) => o.id === selectedId && (o.kind.type === 'steiner_chain' || o.kind.type === 'gasket'));
+  $: ringed = snapshot.objects.find((o) => o.id === selectedId && (o.kind.type === 'steiner_chain' || o.kind.type === 'gasket' || o.kind.type === 'limit_set'));
   $: chain = ringed?.kind.type === 'steiner_chain' ? ringed.kind.data : null;
   $: gasket = ringed?.kind.type === 'gasket' ? ringed.kind.data : null;
+  $: limit = ringed?.kind.type === 'limit_set' ? ringed.kind.data : null;
 
   // --- The sheet of paper ---
   $: paper = snapshot.geometry?.paper ?? null;
@@ -538,6 +544,8 @@
   // --- The finite plane ---
   /** What it counts by; 0 in every other plane. */
   $: prime = snapshot.geometry?.finite?.p ?? 0;
+  /** The settings of a geometry that has a module of its own. */
+  $: own = ownSettings(snapshot.geometry);
   function setPrime(next: number): void {
     if (!engine || next === prime) return;
     engine.set_modulus(next);
@@ -570,7 +578,7 @@
     engine?.begin_action();
   }
   function setCount(count: number): void {
-    if (!ringed || !engine || count === (chain?.count ?? gasket?.depth)) return;
+    if (!ringed || !engine || count === (chain?.count ?? (gasket ?? limit)?.depth)) return;
     crossfade();
     engine.set_circle_count(ringed.id, count, chain?.turn ?? 0);
     refresh(true);
@@ -652,20 +660,64 @@
     reshape((share) => setGauge(kind, q, share));
   }
 
+  /** Whether the geometries are shown as a map; otherwise they are the table and the list. */
+  let mapped = false;
+  if (!embedded) try { mapped = window.localStorage.getItem('pnm-geometry-view') === 'map'; } catch { /* Storage may be unavailable. */ }
+  let picker: HTMLDivElement;
+  /** Puts the picker where there is room for it as it is now. */
+  let stand = (): void => {};
+  /** The row of the table that belongs to the folder pointed at, by its kind of time. */
+  let framed: 1 | -1 | null = null;
+  /** How large the picker was before it changed: what leaves it keeps that size. */
+  let was = { width: 0, height: 0 };
+  /** The nine planes of the one go to their places in the other, and so do the switch and the edges of the picker. */
+  async function showAs(map: boolean): Promise<void> {
+    if (map === mapped) return;
+    const places = (): Map<string, DOMRect> => new Map([...picker.querySelectorAll<HTMLElement>('.ck-page:not(.leaving) [data-nine], .ck-view')].map((node) => [node.dataset.nine ?? 'view', node.getBoundingClientRect()]));
+    if (map) await loadPictures();
+    const before = places(), box = picker.getBoundingClientRect();
+    was = { width: picker.clientWidth, height: picker.clientHeight };
+    framed = null;
+    mapped = map;
+    if (!embedded) try { window.localStorage.setItem('pnm-geometry-view', map ? 'map' : 'list'); } catch { /* Storage may be unavailable. */ }
+    await tick();
+    stand();
+    const now = picker.getBoundingClientRect(), timing = { duration: 460, easing: 'cubic-bezier(.22, 1, .36, 1)' };
+    picker.animate({ inset: [`${box.top - now.top - 1}px ${now.right - box.right - 1}px ${now.bottom - box.bottom - 1}px ${box.left - now.left - 1}px`, '-1px'] }, { ...timing, pseudoElement: '::before' });
+    for (const [id, to] of places()) {
+      const from = before.get(id), node = picker.querySelector<HTMLElement>(id === 'view' ? '.ck-view' : `.ck-page:not(.leaving) [data-nine="${id}"]`);
+      if (from && node) node.animate({ translate: [`${(from.left + from.right - to.left - to.right) / 2}px ${(from.top + from.bottom - to.top - to.bottom) / 2}px`, '0 0'] }, timing);
+    }
+    picker.querySelector<HTMLElement>('.ck-view .on')?.focus({ preventScroll: true });
+  }
+  /** What leaves the picker fades where it was, over what has come. */
+  function stays(node: HTMLElement) {
+    if (planeOpen !== 'geometry') return { duration: 200 };
+    node.classList.add('leaving');
+    return { duration: 180, css: (t: number) => `position:absolute;left:50%;bottom:0;translate:-50% 0;width:${was.width}px;height:${was.height}px;opacity:${t};pointer-events:none;` };
+  }
+  function pickOnMap(id: MapId): void {
+    const nine = NINE.find((n) => n === id);
+    if (!nine) { void choose(id as EntryId); return; }
+    planeOpen = null;
+    void pickCell(cellNamed(nine));
+  }
+
   /** Lets the picker be as high as there is room for between the button and the toolbar, over which it only goes where that is little, and
    * keeps both its sides on the screen. */
   function rises(node: HTMLElement) {
     const measure = (): void => {
       // On a phone it stands in the panel, elsewhere in its button.
-      const { top, left, width } = node.offsetParent!.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
+      const { top, left, width } = node.offsetParent!.getBoundingClientRect(), half = node.offsetWidth / 2, middle = left + width / 2, wished = node.classList.contains('mapped') ? window.innerWidth / 2 : middle, clear = top - (document.querySelector('.dock')?.getBoundingClientRect().bottom ?? 0) - 18;
       node.style.setProperty('--room', `${clear >= 380 ? clear : top - 22}px`);
-      node.style.setProperty('--aside', `${Math.max(half + 12, Math.min(window.innerWidth - half - 12, middle)) - middle}px`);
+      node.style.setProperty('--aside', `${Math.max(half + 12, Math.min(window.innerWidth - half - 12, wished)) - middle}px`);
     };
     const sizes = new ResizeObserver(measure);
     // The panel glides to its new width, and its button with it.
     sizes.observe(node.closest('.bend-panel')!);
     sizes.observe(document.documentElement);
     measure();
+    stand = measure;
     return { destroy: () => sizes.disconnect() };
   }
 
@@ -778,8 +830,8 @@
   async function pickCell(cell: CkCell): Promise<void> {
     if (!engine || cellBusy || !(await toFlat())) return;
     if (symmetry && cell !== nowCell) changeSymmetry(null);
-    // From projective geometry a cell starts a new plane, as switching geometry always does.
-    if (family === 'projective') { chooseGeometry('euclidean'); if (family === 'projective') return; }
+    // From a geometry that no slider leads out of a cell starts a new plane, as switching geometry always does.
+    if (family === 'projective' || family === 'hilbert') { chooseGeometry('euclidean'); if (!bends(family)) return; }
     beginTime();
     cellBusy = true;
     pendingCell = cell;
@@ -879,7 +931,7 @@
     <!-- Embedded, there is no other geometry, sheet or solid to choose. -->
     {#if !(embedded && paper)}
     <div class="bend-head">
-      {#if away}<strong>Geometry of the plane</strong>{:else if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if paper}<button class="plane-pick paper-pick" aria-expanded={paperOpen} aria-controls="paper-sheet" aria-label="Paper: {sheet?.name ?? 'Rectangle'}" data-tip="Another sheet, its size and its colours" onclick={() => (paperOpen = !paperOpen)}><b style:background={halves(paper.colours ?? 'blue')}></b>{#key sheet}<span>{sheet?.name ?? 'Rectangle'}</span>{/key}<i class:up={paperOpen}></i></button>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid && embedded}<strong>{solidName}</strong>{:else if solid}<button class="plane-pick solid-pick" aria-expanded={solidOpen} aria-controls="solid-sheet" aria-label="Solid: {solidName}" data-tip="Another solid{solid.size ? ', or other edges of the box' : ''}" onclick={() => (solidOpen = !solidOpen)}>{#key solidName}<span>{solidName}</span>{/key}<i class:up={solidOpen}></i></button>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if away}<strong>Geometry of the plane</strong>{:else if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if paper}<button class="plane-pick paper-pick" aria-expanded={paperOpen} aria-controls="paper-sheet" aria-label="Paper: {sheet?.name ?? 'Rectangle'}" data-tip="Another sheet, its size and its colours" onclick={() => (paperOpen = !paperOpen)}><b style:background={halves(paper.colours ?? 'blue')}></b>{#key sheet}<span>{sheet?.name ?? 'Rectangle'}</span>{/key}<i class:up={paperOpen}></i></button>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if own && isOwn(family)}<strong>{#each OWN[family].sliders.slice(0, 1) as slider (slider.key)}{slider.name} {Number(own[slider.key].toFixed(2))}{/each}</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid && embedded}<strong>{solidName}</strong>{:else if solid}<button class="plane-pick solid-pick" aria-expanded={solidOpen} aria-controls="solid-sheet" aria-label="Solid: {solidName}" data-tip="Another solid{solid.size ? ', or other edges of the box' : ''}" onclick={() => (solidOpen = !solidOpen)}>{#key solidName}<span>{solidName}</span>{/key}<i class:up={solidOpen}></i></button>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if symmetry && !away}
         <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
         <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
@@ -890,18 +942,21 @@
         {#if !embedded}<div class="plane-wrap">
           <button bind:this={geometryButton} class="plane-pick" aria-haspopup="dialog" aria-expanded={planeOpen === 'geometry'} aria-controls="ck-table" aria-label="Geometry" onclick={() => (planeOpen = planeOpen === 'geometry' ? null : 'geometry')}><small>Geometry</small>{#key nowName}<span><MathText text={nowName} /></span>{/key}<i class:up={planeOpen === 'geometry'}></i></button>
           {#if planeOpen === 'geometry'}
-            <div id="ck-table" use:rises class="menu plane-menu ck-menu" role="dialog" aria-label="Geometries" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 200 }}>
+            <div bind:this={picker} id="ck-table" use:rises class="menu plane-menu ck-menu" class:mapped role="dialog" aria-label="Geometries" in:glide={{ y: 8, duration: 260 }} out:glide={{ y: 8, duration: 200 }}>
+              <div class="ck-view" role="radiogroup" aria-label="Show the geometries as">{#each [false, true] as on (on)}<button role="radio" aria-checked={mapped === on} class:on={mapped === on} tabindex={mapped === on ? 0 : -1} onclick={() => void showAs(on)} onkeydown={(event) => { if (event.key.startsWith('Arrow')) { event.preventDefault(); event.stopPropagation(); void showAs(!mapped); } }}>{on ? 'Map' : 'List'}</button>{/each}</div>
+              {#if mapped}<div class="ck-page" out:stays><GeometryMap current={nineOf(nowCell) ?? entry} choose={pickOnMap} /></div>
+              {:else}<div class="ck-page ck-listed" out:stays>
               <div class="ck-nine">
               <p class="geo-head"><b>Cayley–Klein</b><small>curved alike everywhere</small></p>
               <!-- svelte-ignore a11y_interactive_supports_focus -->
-              <div class="ck-grid" role="radiogroup" aria-label="Distances (columns) and angles (rows)" onkeydown={tableKeys}>
+              <div class="ck-grid" style:--framed={framed === 1 ? 2 : 4} class:framed={framed !== null} role="radiogroup" aria-label="Distances (columns) and angles (rows)" onkeydown={tableKeys}>
                 <span></span>
                 {#each [-1, 0, 1] as k (k)}<span class="ck-col">{k < 0 ? 'K < 0' : k > 0 ? 'K > 0' : 'K = 0'}</span>{/each}
                 {#each CK_ROWS as row (row.k2)}
                   <span class="ck-row">{row.name}</span>
                   {#each CK_CELLS.filter((c) => c.k2 === row.k2) as cell (cell.name)}
                     {@const on = nowCell === cell}
-                    <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" class:current={on} onclick={() => { planeOpen = null; void pickCell(cell); }} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
+                    <button role="radio" aria-checked={on} tabindex={on || (!nowCell && cell.k1 === 0 && cell.k2 === 1) ? 0 : -1} class="ck-cell" data-nine={nineOf(cell)} class:current={on} onclick={() => { planeOpen = null; void pickCell(cell); }} aria-label="{cell.name}, {cell.tag}" data-tip={cell.tag}>
                       <svg viewBox="-12 -12 24 24" aria-hidden="true">{@html absoluteIcon(cell)}</svg>
                       <b>{cell.name}</b>
                       {#if on}<span class="ck-check" aria-hidden="true" transition:glide={{ y: 0, duration: 200 }}></span>{/if}
@@ -911,7 +966,8 @@
               </div>
               {#if family === 'cayley_klein'}<button class="bend-switch ck-absolute" transition:slide={{ duration: 240 }} role="switch" aria-checked={showAbsolute} onclick={toggleAbsolute}><span class:on={showAbsolute}>Absolute</span><i class:on={showAbsolute}></i></button>{/if}
               </div>
-              <GeometryList current={entry} choose={(next) => void choose(next)} />
+              <GeometryList current={entry} choose={(next) => void choose(next)} over={(folder) => (framed = folder === 'riemann' ? 1 : folder === 'lorentz' ? -1 : null)} />
+              </div>{/if}
             </div>
           {/if}
         </div>{/if}
@@ -1009,6 +1065,8 @@
     {:else if prime}
       <Slider min={0} max={PRIMES.length - 1} value={PRIMES.indexOf(prime)} label="p: the prime that the plane counts by" said={String(prime)} begin={() => engine?.begin_action()} put={(to) => setPrime(PRIMES[to])} marks={PRIMES.map((p, at) => ({ at, text: String(p), pick: () => { engine?.begin_action(); setPrime(p); } }))} />
       <p class="bend-note"><MathText text={finiteSays(prime)} /></p>
+    {:else if own && engine && isOwn(family)}
+      <OwnPlanePanel {engine} id={family} settings={own} {refresh} say={(words) => (status = words)} />
     {:else if inversive}
       <div class="domain-row" role="radiogroup" aria-label="Kind of flow">
         {#each FLOWS as entry (entry.kind)}
@@ -1020,7 +1078,7 @@
         { at: 0, text: '0', name: 'as drawn', pick: asDrawn },
         { at: 1, text: '+1', name: 'on', pick: () => flowTo(1, 420) },
       ]} />
-      {#if chain || gasket}
+      {#if chain || gasket || limit}
         <div class="time-row" transition:slide={{ duration: 320 }}>
           <div class="order-row">
             {#if chain}
@@ -1028,6 +1086,8 @@
               <label>Start {Math.round(goals.start ?? chain.turn)}°<Slider min={-180} max={180} from={0} value={goals.start ?? chain.turn} label="Where the chain starts" begin={beginCount} put={startAt} /></label>
             {:else if gasket}
               <label>{gasket.depth} deep<Slider min={0} max={9} value={gasket.depth} label="How deep the packing goes" begin={beginCount} put={setCount} /></label>
+            {:else if limit}
+              <label>{limit.depth} {limit.depth === 1 ? 'step' : 'steps'}<Slider min={0} max={24} value={limit.depth} label="How many steps of mirrors are drawn" begin={beginCount} put={setCount} /></label>
             {/if}
           </div>
         </div>
