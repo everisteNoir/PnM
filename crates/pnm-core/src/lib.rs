@@ -3,8 +3,10 @@
 //! The core is UI-independent and is shared directly by every PnM frontend.
 
 pub mod aim;
+pub mod always;
 mod bend;
 mod calls;
+mod carry;
 pub mod ck;
 mod ckconstruct;
 mod conformal;
@@ -61,6 +63,7 @@ mod polyhedron;
 pub mod projective;
 mod quotient;
 mod region;
+pub mod regions;
 pub mod repeat;
 mod rise;
 mod round_cone;
@@ -658,6 +661,13 @@ pub enum ObjectKind {
         figure: Vec<ObjectId>,
         depth: u8,
     },
+    /// The regions of places nearest to some points, or with `links` lines between the points whose regions touch: the
+    /// diagrams of Voronoi and Delaunay (see [`regions`]).
+    Nearest {
+        points: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        links: bool,
+    },
     /// The two points the plane flows from and to (see [`inversive::MotionConfig`]).
     Flow {
         from: ObjectId,
@@ -832,6 +842,7 @@ impl ObjectKind {
                 figure,
                 ..
             } => [mirrors.as_slice(), &maps.concat(), figure].concat(),
+            Self::Nearest { points, .. } => points.clone(),
             Self::Flow { from, to } => vec![*from, *to],
             Self::Line { start, end } | Self::Segment { start, end } => vec![*start, *end],
             Self::Circle { center, through } => vec![*center, *through],
@@ -971,7 +982,7 @@ impl ObjectKind {
                 | Self::Fold { .. }
                 | Self::FoldLayer { .. }
                 | Self::Completion { .. }
-        )
+        ) || matches!(self, Self::Built { what, .. } if what.is_line())
     }
 
     /// True for ellipses, hyperbolas and parabolas.
@@ -1000,7 +1011,7 @@ impl ObjectKind {
                 | Self::CurveInversion { .. }
                 | Self::MobiusCurve { .. }
                 | Self::PaperRim
-        )
+        ) || matches!(self, Self::Built { what, .. } if what.is_circle())
     }
 
     /// True for objects that are points (free or derived).
@@ -4263,6 +4274,7 @@ impl Construction {
                 ObjectKind::Measure { quantity, targets } => {
                     self.check_measure(*quantity, targets)?;
                 }
+                ObjectKind::Nearest { points, .. } => self.check_nearest(points)?,
                 ObjectKind::PointOn {
                     parameter, near, ..
                 } => {
@@ -4384,7 +4396,8 @@ impl Construction {
                 | ObjectKind::Pole { .. }
                 | ObjectKind::Polar { .. } => {}
                 ObjectKind::NullLine { index, .. } => {
-                    if *index > 1 || !self.is_minkowski() {
+                    // A geometry with a module says itself whether it has them.
+                    if *index > 1 || !(self.is_minkowski() || self.plane_rules().is_some()) {
                         return Err(GeometryError::InvalidProject(
                             "light lines belong to spacetime".into(),
                         ));

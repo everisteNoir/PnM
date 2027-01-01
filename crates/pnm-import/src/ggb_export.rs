@@ -397,12 +397,20 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
                         skipped.push(format!("{tag}: GeoGebra has no angle of parallelism"));
                         continue;
                     }
+                    Quantity::Turn => {
+                        skipped.push(format!("{tag}: GeoGebra carries no arrow round"));
+                        continue;
+                    }
                     Quantity::Corner => {
                         skipped.push(format!("{tag}: GeoGebra has no crease patterns"));
                         continue;
                     }
                     Quantity::Ratio => {
                         skipped.push(format!("{tag}: GeoGebra counts an affine ratio otherwise"));
+                        continue;
+                    }
+                    Quantity::Redshift => {
+                        skipped.push(format!("{tag}: GeoGebra has no spacetimes"));
                         continue;
                     }
                     Quantity::Quadrance => {
@@ -471,6 +479,7 @@ pub fn export_geogebra(construction: &Construction) -> GgbExport {
             | ObjectKind::SteinerChain { .. }
             | ObjectKind::Gasket { .. }
             | ObjectKind::LimitSet { .. }
+            | ObjectKind::Nearest { .. }
             | ObjectKind::Flow { .. }
             | ObjectKind::Built { .. }
             | ObjectKind::ConicPole { .. }

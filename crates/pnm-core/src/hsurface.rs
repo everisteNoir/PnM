@@ -14,7 +14,7 @@
 //!
 //! Any other pair goes by way of the hemisphere.
 
-use crate::sconstruct::measure_number;
+use crate::carry::{turned_arrows, CARRIED_LENGTH};
 use crate::space::{Item, ItemKind, Vec3};
 use crate::{Construction, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE};
 use std::f64::consts::{PI, TAU};
@@ -1076,14 +1076,30 @@ impl Construction {
     /// Each measurement's number, standing just above the surface where the disk writes it, and its dimension
     /// line and gauge lines when it has them. They are `share` of the way in, as the ball view does not draw them.
     fn surface_measure_items(&self, lift: Lift, share: f64, out: &mut Vec<Item>) {
+        for (id, style, regions) in self.nearest_lines() {
+            let runs = regions.runs.iter().flat_map(|run| lift.runs(run));
+            let mut lines = Item::polyline(None, runs.collect());
+            lines.id = Some(id.0);
+            lines.color = style.color;
+            lines.opacity = style.opacity.unwrap_or(1.0);
+            out.push(lines);
+        }
         for m in self.measurements(100.0) {
             let Some(object) = self.get(m.id).filter(|o| !o.hidden) else {
                 continue;
             };
-            let ObjectKind::Measure { quantity, .. } = &object.kind else {
+            let ObjectKind::Measure { quantity, targets } = &object.kind else {
                 continue;
             };
             let color = object.style.as_ref().and_then(|s| s.color.clone());
+            for (strength, arrows) in turned_arrows(self, *quantity, targets, CARRIED_LENGTH) {
+                let runs = arrows.iter().flat_map(|run| lift.runs(run)).collect();
+                let mut arrows = Item::polyline(None, runs);
+                arrows.id = Some(m.id.0);
+                arrows.color = color.clone();
+                arrows.opacity = strength * share;
+                out.push(arrows);
+            }
             if let Some(dimension) = &m.dimension {
                 let runs = std::iter::once(&dimension.line)
                     .chain(dimension.feet.iter())
@@ -1098,11 +1114,7 @@ impl Construction {
             let Some(at) = lift.point(m.anchor) else {
                 continue;
             };
-            let text = format!(
-                "{} = {}",
-                quantity.symbol(),
-                m.value.map_or("undefined".into(), measure_number)
-            );
+            let text = quantity.written(m.value);
             out.push(Item {
                 id: Some(m.id.0),
                 label: Some(text),

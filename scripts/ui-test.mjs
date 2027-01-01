@@ -324,13 +324,26 @@ const amid = (page, x, y, size = null) => page.evaluate(`(() => {
 })()`);
 /** The creases that are folds. */
 const creases = (page) => page.evaluate(`eng.snapshot().objects.filter((o) => o.kind.type === 'fold').map((o) => ({ id: o.id, how: o.kind.data.conditions.map((c) => c.type).join(' '), crease: [...eng.crease(o.id)] }))`);
+/** Unfolds the examples in the menu, which is open, and the folder that this one is in, and brings it into view. */
+const findExample = async (page, title) => {
+  const row = `[...document.querySelectorAll('#menu-examples [role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)}))`;
+  const still = () => page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && !list.getAnimations({ subtree: true }).length; })()`, 'the examples to unfold');
+  await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('Examples')).scrollIntoView({ block: 'center' })`);
+  await page.press('[role="menuitem"]', 'Examples');
+  await still();
+  for (const folder of await page.evaluate(`[...document.querySelectorAll('#menu-examples .geo-head b')].map((name) => name.textContent)`)) {
+    if (await page.evaluate(`!!${row}`)) break;
+    await page.evaluate(`[...document.querySelectorAll('#menu-examples .geo-head')].find((head) => head.textContent.includes(${JSON.stringify(folder)})).scrollIntoView({ block: 'center' })`);
+    await page.press('#menu-examples .geo-head', folder);
+    await still();
+  }
+  await page.evaluate(`${row}.scrollIntoView({ block: 'center' })`);
+};
 /** Opens an example from the menu, one of folding unless told otherwise. */
 const example = async (page, title, view, paper = true) => {
   await start(page);
   await page.press('button[aria-label="Menu"]');
-  await page.press('[role="menuitem"]', 'Examples');
-  await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
-  await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)})).scrollIntoView({ block: 'center' })`);
+  await findExample(page, title);
   await page.press('[role="menuitem"]', title);
   await page.until(`!!document.querySelector('.paper-pick') === ${paper} && !!document.querySelector('button[aria-label="Switch to ${view === '2D' ? '3D' : '2D'}"]')`, `${title} in ${view}`);
 };
@@ -3572,6 +3585,83 @@ const TESTS = [
     await page.click(640, 128);
     await page.untilDraft((list) => { const last = list.at(-1).kind; return last.type === 'circle_through_three' && JSON.stringify(Object.values(last.data).flat()) === '[1,3,10]'; }, 'a circle through two points and infinity');
   }],
+  ['repeats the mirrors of a limit set, or a figure chosen after them', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), circle = (id, center, through) => ({ id, kind: { type: 'circle', data: { center, through } } });
+    await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [point(1, -3, 1), point(2, -3, 2), point(3, 3, 1), point(4, 3, 2), point(5, 0, -2), point(6, 0, -1), circle(7, 1, 2), circle(8, 3, 4), circle(9, 5, 6),
+      point(10, 0, .5), point(11, .4, .5), circle(12, 10, 11)]);
+    await still(page);
+    const mirrors = async () => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Limit set of mirrors');
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+      for (const at of [[-4, 1], [4, 1], [.352, -1.064]]) await page.click(...await onScreen(page, ...at));
+    };
+    const button = (name) => `[...document.querySelectorAll('.finish-chip button')].find((b) => b.textContent === '${name}')`;
+    const made = async (figure, what) => { const list = await page.untilDraft((list) => list.at(-1).kind.type === 'limit_set', what), { data } = list.at(-1).kind; expect(JSON.stringify([data.mirrors, data.figure]) === JSON.stringify([[7, 8, 9], figure]), `${what} is ${JSON.stringify(data)}`); };
+    await mirrors();
+    await page.until(`!!${button('Repeat a figure')}`, 'the choice of a figure');
+    await page.key('Enter');
+    await made([7, 8, 9], 'the limit set of mirrors that repeat themselves');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list.length === 12, 'undo');
+    await mirrors();
+    await page.until(`!!${button('Repeat a figure')}`, 'the choice of a figure again');
+    await page.evaluate(`${button('Repeat a figure')}.click()`);
+    await page.until(`!${button('Repeat a figure')} && !!${button('Done')}`, 'the figure to be chosen');
+    // A mirror can be part of it too.
+    await page.click(...await onScreen(page, .4, .5));
+    await page.click(...await onScreen(page, 4, 1));
+    await page.evaluate(`${button('Done')}.click()`);
+    await made([11, 8], 'the limit set with a figure of its own');
+  }],
+  ['puts Möbius maps among the mirrors of a limit set, or takes them alone', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), places = [[-3, 1], [-3, -1], [-2, 2], [3, 1], [3, -1]];
+    await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [...places.map(([x, y], i) => point(i + 1, x, y)), point(6, 0, -2), point(7, 0, -1), { id: 8, kind: { type: 'circle', data: { center: 6, through: 7 } } }]);
+    await still(page);
+    const shown = (...names) => page.until(`[...document.querySelectorAll('.finish-chip button')].map((b) => b.textContent).join() === '${names.join()}'`, `the buttons ${names}`);
+    const choose = (name) => page.evaluate(`[...document.querySelectorAll('.finish-chip button')].find((b) => b.textContent === '${name}').click()`);
+    const click = async (x, y) => page.click(...await onScreen(page, x, y)), mirror = [.352, -1.064];
+    const map = async () => {
+      await choose('Add a map');
+      await shown('Cancel');
+      await click(...places[0]);
+      await click(...places[0]);
+      await page.until(`document.body.innerText.includes('Choose a different object')`, 'the same point to be refused');
+      // The third point stays where it is.
+      for (const i of [1, 2, 3, 4, 2]) await click(...places[i]);
+      await shown('Done', 'Repeat a figure', 'Add a map', 'Cancel');
+    };
+    const made = async (mirrors, what) => {
+      await choose('Done');
+      const { data } = (await page.untilDraft((list) => list.at(-1).kind.type === 'limit_set', what)).at(-1).kind;
+      expect(JSON.stringify([data.mirrors, data.maps, data.figure]) === JSON.stringify([mirrors, [[1, 2, 3, 4, 5, 3]], [8]]), `${what} is ${JSON.stringify(data)}`);
+      await shown('Add a map');
+    };
+    await page.key('k', 'ctrl');
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+    await page.type('Limit set of mirrors');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await shown('Add a map');
+    await map();
+    await click(...mirror);
+    await made([8], 'the limit set of a map and a mirror');
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`document.body.innerText.includes('Mirrors #8 · P1 P2 P3 → P4 P5 P3')`, 'the map in the panel');
+    // The panel lies over two of the points.
+    await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`!document.querySelector('.inspector-open')`, 'the panel to close');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list.length === 8, 'undo');
+    await still(page);
+    await map();
+    await choose('Repeat a figure');
+    await shown('Done', 'Cancel');
+    await click(...mirror);
+    await made([], 'the limit set of a map alone');
+  }],
   ['turns the Riemann sphere, and the picture in the plane with it', async (page) => {
     const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
     await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [point(1, 0, 0), point(2, 1.5, 0), { id: 3, kind: { type: 'circle', data: { center: 1, through: 2 } } }]);
@@ -3811,17 +3901,17 @@ const TESTS = [
       expect(await page.evaluate(`!document.querySelector('#menu-examples') && document.querySelector('.menu').textContent.includes('Examples')`), 'the examples are not folded away');
       expect(await page.evaluate(`![...document.querySelectorAll('.menu [aria-expanded]')].some((row) => row.querySelector('i'))`), 'a row that unfolds looks like a switch');
       await page.evaluate(`(() => { window.heights = []; const see = () => { heights.push(document.querySelector('#menu-examples')?.getBoundingClientRect().height ?? 0); if (heights.length < 400) requestAnimationFrame(see); }; see(); })()`);
-      await page.press('[role="menuitem"]', 'Examples');
-      await page.until(`(() => { const list = document.querySelector('#menu-examples'); return list && list.getBoundingClientRect().height > 400 && !list.getAnimations().length; })()`, 'the examples to unfold');
+      await findExample(page, title);
       expect(await page.evaluate(`heights.some((h) => h > 0 && h < heights.at(-1) * .9)`), 'the examples were there at once');
-      // The menu is taller than the screen: the example is brought into view first.
-      await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes(${JSON.stringify(title)}))?.scrollIntoView({ block: 'center' })`);
       await page.press('[role="menuitem"]', title);
       await page.until(`JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === ${JSON.stringify(family)}`, title);
       const objects = await page.objects();
       expect(objects.length === count, `${title} has ${objects.length} objects, not ${count}`);
+      // It opens with what there is to see and to do in it.
+      expect((await page.evaluate(`document.querySelector('.hint').textContent.trim().length`)) > 60, `${title} does not say what it shows`);
     }
     expect((await page.draft()).geometry.gauge.q === 1, 'the normed example is not the taxicab plane');
+    await page.key('0');
     await page.until(`document.querySelector('.hint')?.textContent.includes('Fitted to construction')`, 'the camera to frame the circles by their points');
   }],
   ['names what a glued surface has no room for, and deletes it when asked', async (page) => {
@@ -6120,25 +6210,25 @@ const TESTS = [
     const list = async () => { if (!(await page.evaluate(`!!document.querySelector('.geo-list')`))) await page.press('button[aria-label="Geometry"]'); await page.until(`!!document.querySelector('.geo-list')`, 'the list of geometries'); };
     const folders = () => page.evaluate(`[...document.querySelectorAll('.geo-list .geo-head')].map((head) => head.querySelector('b').textContent + ': ' + [...(document.getElementById(head.getAttribute('aria-controls'))?.querySelectorAll('.geo-row') ?? [])].map((row) => row.dataset.geometry).join(' ')).join(' | ')`);
     await list();
-    const all = 'Riemann: torus mobius klein_bottle double_torus strings polyhedral holes wormhole wheel | Finsler: lp hexagonal hilbert | Without lengths: affine projective moulton inversive | Other numbers: finite tropical padic | Constructions: origami';
+    const all = 'Riemann: torus mobius klein_bottle double_torus strings polyhedral holes wormhole wheel | Finsler: lp hexagonal hilbert | Lorentz: universe horizon | Sub-Riemannian: car | Without lengths: affine projective moulton inversive laguerre | Other numbers: finite tropical padic | Constructions: origami';
     const reopen = async () => {
       await page.key('Escape');
       await page.until(`!document.querySelector('.geo-list')`, 'the picker to close');
       await list();
     };
     // All of them are closed at first, and one that is opened stays so on this device.
-    expect((await folders()) === 'Riemann:  | Finsler:  | Without lengths:  | Other numbers:  | Constructions: ', `at first the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler:  | Lorentz:  | Sub-Riemannian:  | Without lengths:  | Other numbers:  | Constructions: ', `at first the list is ${await folders()}`);
     const fold = () => page.press('.geo-head[aria-controls="geo-finsler"]');
     await fold();
     await page.until(`document.querySelectorAll('#geo-finsler .geo-row').length === 3 && !document.getAnimations().some((a) => a.playState === 'running' && a.effect?.target?.id === 'geo-finsler')`, 'the folder to open');
     await reopen();
-    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Without lengths:  | Other numbers:  | Constructions: ', `with one folder open the list is ${await folders()}`);
+    expect((await folders()) === 'Riemann:  | Finsler: lp hexagonal hilbert | Lorentz:  | Sub-Riemannian:  | Without lengths:  | Other numbers:  | Constructions: ', `with one folder open the list is ${await folders()}`);
     await fold();
     await page.until(`!document.querySelector('#geo-finsler')`, 'the folder to close');
     await openFolders(page);
     expect((await folders()) === all, `the list is ${await folders()}`);
     const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
-    const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, double_torus: `family === 'double_torus'`, affine: `family === 'affine'`, moulton: `family === 'moulton'`, tropical: `family === 'tropical'`, padic: `family === 'padic'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, origami: `family === 'origami'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
+    const leads = { holes: `family === 'riemannian' && !g.surface && !g.strings`, wormhole: `surface?.kind === 'wormhole'`, wheel: `surface?.kind === 'wheel'`, strings: `strings === true`, polyhedral: `family === 'polyhedral'`, torus: `family === 'torus'`, mobius: `family === 'mobius'`, klein_bottle: `family === 'klein_bottle'`, double_torus: `family === 'double_torus'`, affine: `family === 'affine'`, moulton: `family === 'moulton'`, tropical: `family === 'tropical'`, padic: `family === 'padic'`, universe: `family === 'universe'`, horizon: `family === 'horizon'`, laguerre: `family === 'laguerre'`, car: `family === 'car'`, inversive: `family === 'inversive'`, finite: `family === 'finite'`, origami: `family === 'origami'`, lp: `gauge?.q === 1`, hexagonal: `gauge?.kind === 'hexagon'`, hilbert: `family === 'hilbert'`, projective: `family === 'projective'` };
     // From one to the next; a flow has no place on the finite plane, and the last two begin a new drawing.
     for (const [id, test] of Object.entries(leads)) {
       if (id === 'finite' || id === 'hilbert' || id === 'projective') await start(page);
@@ -6182,7 +6272,7 @@ const TESTS = [
     const tiles = await page.evaluate(`[...document.querySelectorAll('.map-tile')].map((t) => [t.dataset.geometry, t.getAttribute('aria-disabled') === 'true'])`);
     const ready = tiles.filter(([, planned]) => !planned).map(([id]) => id), planned = tiles.filter(([, planned]) => planned).map(([id]) => id);
     expect(new Set(tiles.map(([id]) => id)).size === tiles.length, `a geometry is on the map twice: ${tiles}`);
-    for (const id of ['euclidean', 'torus', 'double_torus', 'hilbert', 'affine', 'moulton', 'tropical', 'padic', 'origami']) expect(ready.includes(id), `${id} is not on the map: ${ready}`);
+    for (const id of ['euclidean', 'torus', 'double_torus', 'hilbert', 'affine', 'moulton', 'tropical', 'padic', 'universe', 'horizon', 'laguerre', 'car', 'origami']) expect(ready.includes(id), `${id} is not on the map: ${ready}`);
     expect(planned.length > 0, 'nothing planned is on the map');
     const at = (id) => page.evaluate(`(() => { const t = document.querySelector('.map-tile[data-geometry="${id}"]'); t.scrollIntoView({ block: 'center' }); const r = t.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     const rest = () => page.until(`document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)`, 'the map to come to rest');
@@ -6201,20 +6291,27 @@ const TESTS = [
     await page.until(`document.querySelector('.map-tile.current')?.dataset.geometry === 'moulton'`, 'the map with the plane in use');
   }],
   ['builds in each of the planes with a module of its own, moves its slider, and keeps both', async (page) => {
-    for (const [name, family, key] of [['Affine', 'affine'], ['Moulton', 'moulton', 'bend'], ['Two-holed torus', 'double_torus', 'flat'], ['Tropical', 'tropical', 'thin'], ['p-adic', 'padic', 'p']]) {
+    for (const [name, family, key] of [['Affine', 'affine'], ['Moulton', 'moulton', 'bend'], ['Two-holed torus', 'double_torus', 'flat'], ['Tropical', 'tropical', 'thin'], ['p-adic', 'padic', 'p'], ['Expanding universe', 'universe', 'Faster'], ['Event horizon', 'horizon', 'mass'], ['Laguerre', 'laguerre', 'grow']]) {
       await start(page);
       await choose(page, name);
       const geometry = `(JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry ?? {})`;
       await page.until(`!document.querySelector('.geo-list') && ${geometry}.family === '${family}'`, name);
       await bent(page);
       await page.key('l');
-      await page.click(560, 330);
-      await page.click(700, 420);
+      // Nothing goes through the middle of a black hole.
+      const aside = family === 'horizon' ? 200 : 0;
+      await page.click(560 + aside, 330);
+      await page.click(700 + aside, 420);
       const built = await page.untilDraft((list) => list.some((o) => o.kind.type === 'line'), `a line in ${name}`);
       if (key) {
         const before = await page.evaluate(`JSON.stringify(${geometry}.plane)`);
-        await page.evaluate(`document.querySelector('.bend-panel input[type="range"]').focus()`);
-        for (let i = 0; i < 3; i++) await page.key(await page.evaluate(`(() => { const r = document.activeElement; return +r.value < +r.max ? 'ArrowRight' : 'ArrowLeft'; })()`));
+        // The growth of a universe is one of three, and the others have a slider.
+        const preset = family === 'universe';
+        if (preset) {
+          await page.press('[aria-label="Growth"] button', key);
+          await page.until(`document.querySelector('[aria-label="Growth"] .current')?.textContent === '${key}'`, `the growth ${key}`);
+        } else await page.evaluate(`document.querySelector('.bend-panel input[type="range"]').focus()`);
+        for (let i = 0; i < 3 && !preset; i++) await page.key(await page.evaluate(`(() => { const r = document.activeElement; return +r.value < +r.max ? 'ArrowRight' : 'ArrowLeft'; })()`));
         await page.until(`JSON.stringify(${geometry}.plane) !== ${JSON.stringify(before)}`, `the slider of ${name}`);
         await bent(page);
       }
@@ -6226,6 +6323,54 @@ const TESTS = [
       expect(await page.evaluate(`JSON.stringify(${geometry})`) === kept, `${name} came back as ${await page.evaluate(`JSON.stringify(${geometry})`)} and was ${kept}`);
       expect(kinds(await page.objects()) === kinds(built), `the figure in ${name} came back as ${kinds(await page.objects())}`);
     }
+  }],
+  ['writes and takes the coordinates of an affine plane along its arrows, and keeps them while one is dragged', async (page) => {
+    // The point of the numbers 2 and -1.
+    await openDraft(page, { family: 'affine', model: 'own_plane', plane: { affine: { u: { x: 1, y: .25 }, v: { x: .5, y: 1 } } } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 1.5, y: -.5 } } } }, { id: 2, kind: { type: 'point', data: { position: { x: -1.5, y: .5 } } } }]);
+    await bent(page);
+    await still(page);
+    const field = (axis) => `document.querySelector('input[aria-label="${axis} coordinate"]')`, told = (x, y, what) => page.until(`${field('x')}?.value === '${x}' && ${field('y')}?.value === '${y}'`, what);
+    const arrows = () => page.evaluate(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.affine`), at = (list) => list[0].kind.data.position;
+    const along = ({ u, v }, x, y) => [x * u.x + y * v.x, x * u.y + y * v.y];
+    await page.key('v');
+    await page.click(...await onScreen(page, 1.5, -.5));
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    await told('2.000', '-1.000', 'the numbers along the arrows');
+    await still(page);
+    // The second arrow is taken where it is found, and dragged to the left.
+    const before = await arrows(), middle = await onScreen(page, 0, 0);
+    let grip = null;
+    for (let off = 30; off < 260 && !grip; off += 5) {
+      const spot = [middle[0] + .447 * off, middle[1] - .894 * off];
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot[0], y: spot[1] });
+      if (await page.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector('.geometry-canvas').classList.contains('hovering')))))`)) grip = [spot[0] + 3, spot[1] - 6];
+    }
+    expect(grip, 'the second arrow is nowhere');
+    await page.drag(grip, [grip[0] - 45, grip[1]]);
+    await page.until(`JSON.stringify(JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.affine) !== ${JSON.stringify(JSON.stringify(before))}`, 'the arrow dragged');
+    const after = await arrows(), moved = at(await page.objects());
+    expect(after.v.x < before.v.x && near([moved.x, moved.y], along(after, 2, -1)), `the point is at ${JSON.stringify(moved)} with the arrows ${JSON.stringify(after)}`);
+    await told('2.000', '-1.000', 'the same numbers after the arrow was dragged');
+    // What is typed is a number along the first arrow.
+    await page.evaluate(`{ const e = ${field('x')}; e.focus(); e.select(); }`);
+    await page.type('1');
+    await page.key('Tab');
+    const [x, y] = along(after, 1, -1);
+    await page.untilDraft((list) => near([at(list).x, at(list).y], [x, y]), 'the point one arrow back');
+    await told('1.000', '-1.000', 'the numbers to follow');
+    await page.until(`document.body.innerText.includes('(1.00, -1.00)')`, 'the line to say the same numbers');
+  }],
+  ['goes deep into the p-adic plane, and lays a copy beside its original', async (page) => {
+    const zero = { x: 0, y: 0 };
+    await openDraft(page, { family: 'padic', model: 'own_plane', plane: { padic: { p: 3 } } }, [{ id: 1, kind: { type: 'point', data: { position: zero } } }]);
+    await bent(page);
+    await page.key('a', 'ctrl');
+    await page.key('d', 'ctrl');
+    const [, copy] = (await page.untilDraft((list) => list.length === 2, 'the copy')).map((o) => o.kind.data.position);
+    // By 3 and -3: the squares of the second level stand 1.01 apart.
+    expect(near([copy.x, copy.y], [1.0153, -1.0153], .001), `the copy is at ${JSON.stringify(copy)}`);
+    for (let i = 0; i < 20; i++) await page.key('+');
+    await page.until(`document.body.innerText.includes('6400%')`, 'the view 64 times as large');
   }],
   ['pulls a tropical curve by an edge, in one undo step', async (page) => {
     await openDraft(page, { family: 'tropical', model: 'own_plane', plane: { tropical: { thin: 1 } } }, [{ id: 1, kind: { type: 'built', data: { what: 'tropical_curve', of: [], numbers: [0, 0, 0, -2, 1, -2] } } }]);
@@ -6246,6 +6391,239 @@ const TESTS = [
     expect(pulled.length === 1, `pulling the curve made ${kinds(pulled)}`);
     await page.key('z', 'ctrl');
     await page.untilDraft((list) => numbers(list) === before, 'one undo to bring it back');
+  }],
+  ['carries an arrow round a polygon and says how far it has turned', async (page) => {
+    const corner = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
+    const octant = [corner(1, 0, 0), corner(2, 1, 0), corner(3, 0, 1), { id: 4, kind: { type: 'polygon', data: { vertices: [1, 2, 3] } } }];
+    const turns = (test, what) => page.until(`[...written].some((text) => ${test})`, what);
+    await openDraft(page, { family: 'spherical', model: 'sphere' }, [...octant, { id: 5, kind: { type: 'measure', data: { quantity: 'turn', targets: [4] } } }]);
+    await page.evaluate(WRITTEN);
+    await bent(page);
+    await page.click(200, 620);
+    await turns(`text === 'turn = 90°'`, 'the turn round an eighth of the sphere');
+    // Drawn by hand where the curvature is the other way, it comes back turned the other way.
+    await openDraft(page, { family: 'hyperbolic', model: 'poincare_disk' }, []);
+    await bent(page);
+    const offers = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.until(`document.querySelector('[aria-label="Search commands"]').value === '${name}'`, 'the words to arrive');
+      await page.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`);
+      return page.evaluate(`document.querySelector('#palette-list').textContent.includes('${name}')`);
+    };
+    expect(await offers('Carry an arrow round'), 'the hyperbolic plane does not offer it');
+    await page.key('Escape');
+    await page.key('p');
+    // The first side goes through the middle, so it is straight.
+    const corners = [[560, 400], [720, 400], [640, 320]];
+    for (const at of corners) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point', 'three points');
+    await page.key('y');
+    for (const at of [...corners, corners[0]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list).endsWith(',polygon'), 'the triangle');
+    await page.evaluate(WRITTEN);
+    await offers('Carry an arrow round');
+    await page.key('Enter');
+    await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    await page.click(600, 400);
+    const made = (await page.untilDraft((list) => kinds(list).endsWith(',measure'), 'the arrow')).at(-1).kind.data;
+    expect(made.quantity === 'turn', `it made ${JSON.stringify(made)}`);
+    await turns(`/^turn = −\\d/.test(text)`, 'the turn in the hyperbolic plane');
+    // Where nothing is curved there is nothing to see, and it is not offered.
+    await openDraft(page, { family: 'euclidean', model: 'cartesian' }, []);
+    expect(!await offers('Carry an arrow round'), 'the flat plane offers it');
+  }],
+  ['colours what is nearest to each of some points and joins the neighbours, in any geometry with a distance', async (page) => {
+    const take = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.until(`document.querySelector('[aria-label="Search commands"]').value === '${name}' && document.querySelector('#palette-list').textContent.includes('${name}')`, `the tool ${name}`);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    await openDraft(page, { family: 'euclidean', model: 'cartesian' }, []);
+    await take('Regions nearest to each point');
+    for (const at of [[520, 300], [760, 330], [640, 500]]) await page.click(...at);
+    await page.untilDraft((list) => kinds(list) === 'point,point,point', 'three points');
+    await page.key('Enter');
+    const made = (await page.untilDraft((list) => kinds(list).endsWith(',nearest'), 'the regions')).at(-1);
+    expect(made.kind.data.points.length === 3 && !made.kind.data.links, `it made ${JSON.stringify(made)}`);
+    // The same points, selected first: the tool takes them at once.
+    await page.key('Escape');
+    await page.key('v');
+    await page.key('a', 'ctrl');
+    await take('Triangles between neighbours');
+    const joined = (await page.untilDraft((list) => kinds(list).endsWith(',nearest,nearest'), 'the triangle')).at(-1);
+    expect(joined.kind.data.points.length === 3 && joined.kind.data.links, `it made ${JSON.stringify(joined)}`);
+    // A line between two of them is picked where it is drawn, away from its middle, where the regions meet.
+    await page.key('Escape');
+    await page.key('v');
+    await page.click(580, 307.5);
+    await page.until(`document.querySelector('button[aria-label="Delete selection"]')`, 'the line between neighbours to be picked');
+    await page.key('Delete');
+    await page.untilDraft((list) => kinds(list) === 'point,point,point,nearest', 'the triangle to go');
+  }],
+  ['tries a figure in other positions and lists what always holds', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), two = (id, type, data) => ({ id, kind: { type, data } });
+    const triangle = [point(1, -2, -1), point(2, 2, -1), point(3, -.5, 2), two(4, 'line', { start: 2, end: 3 }), two(5, 'line', { start: 3, end: 1 }), two(6, 'line', { start: 1, end: 2 })];
+    await openDraft(page, { family: 'euclidean', model: 'cartesian' }, [...triangle, ...[1, 2, 3].map((n) => two(6 + n, 'perpendicular', { through: n, reference: n + 3 }))]);
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    const button = `[...document.querySelectorAll('.inspector button')].find((b) => /^Try (the figure|again)/.test(b.textContent))`;
+    await page.until(`(() => { const b = ${button}; b?.scrollIntoView({ block: 'center' }); return !!b; })()`, 'the section');
+    await page.evaluate(`${button}.click()`);
+    await page.until(`[...document.querySelectorAll('.always-row')].map((e) => e.textContent).join('|').endsWith('through one point')`, 'the three heights through one point');
+    await page.evaluate(`document.querySelector('.always-row').click()`);
+    await page.until(`document.querySelector('button[aria-label="Delete selection"]')`, 'the heights to be picked');
+    // A plane without angles has no such trial.
+    await openDraft(page, { family: 'projective', model: 'projective_homogeneous' }, [point(1, -2, -1), point(2, 2, -1), point(3, -.5, 2)]);
+    if (!await page.evaluate(`!!document.querySelector('.inspector-open')`)) await page.press('button[aria-label="Objects and properties"]');
+    await page.until(`document.querySelectorAll('.inspector .object-row').length >= 3`, 'the list of objects');
+    expect(!await page.evaluate(`!!${button}`), 'the projective plane offers it');
+  }],
+  ['shapes the growth of a universe by hand, and has an event horizon only where it speeds up', async (page) => {
+    const geometry = { family: 'universe', model: 'own_plane', plane: { universe: { nodes: [[.5, .63], [1.5, 1.31], [4, 2.52], [8, 4]].map(([x, y]) => ({ x, y })) } } };
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), built = (id, what, of, numbers = []) => ({ id, kind: { type: 'built', data: { what, of, numbers } } });
+    await openDraft(page, geometry, [point(1, -1, 1), point(2, .5, 1), built(3, 'galaxy', [1]), built(4, 'galaxy', [2]), built(5, 'signals', [3, 4], [.5, 5]), { id: 6, kind: { type: 'measure', data: { quantity: 'redshift', targets: [5] } } }]);
+    await bent(page);
+    const nodes = `JSON.stringify(JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.universe.nodes)`, before = await page.evaluate(nodes);
+    // The node of the time 4 is pulled down and to the right.
+    const at = (t, a) => page.evaluate(`(() => { const r = document.querySelector('canvas.outline').getBoundingClientRect(); return [r.x + (16 + 20.6 * ${t}) * r.width / 232, r.y + (140 - 20.6 * ${a}) * r.height / 156]; })()`);
+    await page.drag(await at(4, 2.52), await at(4.6, 1.8));
+    await page.until(`${nodes} !== ${JSON.stringify(before)}`, 'the curve to follow');
+    const [, , third] = JSON.parse(await page.evaluate(nodes));
+    expect(Math.abs(third.x - 4.6) < .15 && Math.abs(third.y - 1.8) < .15, `the node went to ${JSON.stringify(third)}`);
+    await page.key('z', 'ctrl');
+    await page.until(`${nodes} === ${JSON.stringify(before)}`, 'one undo to bring it back');
+    // With matter alone all light arrives some day.
+    const horizon = async () => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Cosmic event horizon');
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+      await page.click(860, 360);
+    };
+    await horizon();
+    await page.until(`document.body.innerText.includes('There is no such horizon')`, 'the reason why there is no horizon');
+    expect((await page.objects()).length === 6, `a horizon that is not there left ${kinds(await page.objects())}`);
+    await page.key('Escape');
+    await page.press('[aria-label="Growth"] button', 'Faster');
+    await page.until(`document.querySelector('[aria-label="Growth"] .current')?.textContent === 'Faster'`, 'growth that speeds up');
+    await horizon();
+    const made = await page.untilDraft((list) => list.length === 9, 'the horizon with its event and its size');
+    expect(made.some((o) => o.kind.data.what === 'event_horizon') && made.at(-1).kind.data.quantity === 'radius', `the tool made ${kinds(made)}`);
+  }],
+  ['touches three directed lines with one circle, turns a line round, and lets every radius grow', async (page) => {
+    // The middle of the figure is that of the picture.
+    const at = [[-3, -2.5], [3, -2.5], [0, 2.5]], line = (id, start, end) => ({ id, kind: { type: 'line', data: { start, end } } });
+    await openDraft(page, { family: 'laguerre', model: 'own_plane', plane: { laguerre: { grow: 0 } } }, [...at.map(([x, y], i) => ({ id: i + 1, kind: { type: 'point', data: { position: { x, y } } } })), line(4, 1, 2), line(5, 2, 3), line(6, 3, 1)]);
+    await bent(page);
+    const take = async (name) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(name);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    // A place on each side, away from the corners and the arrowheads.
+    const on = ([a, b], t) => onScreen(page, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), sides = [[at[0], at[1]], [at[1], at[2]], [at[2], at[0]]];
+    await take('Circle touching three lines');
+    for (const side of sides) await page.click(...await on(side, .25));
+    const made = await page.untilDraft((list) => list.length === 7, 'the circle');
+    expect(made[6].kind.data.what === 'touching_circle' && made[6].kind.data.of.join() === '4,5,6', `the tool made ${JSON.stringify(made[6].kind)}`);
+    await take('Turn the direction');
+    await page.click(...await on(sides[0], .25));
+    await page.untilDraft((list) => list.length === 7 && list[3].kind.data.what === 'turned_line', 'the line to go the other way');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list[3].kind.type === 'line', 'one undo to turn it back');
+    // The point grows to a circle of radius 1 about its place: there is nothing beside it before, and a line once it has.
+    await page.key('v');
+    await page.key('Escape');
+    await still(page);
+    const beside = await onScreen(page, at[2][0] + .28, at[2][1] + .96);
+    const ink = () => page.evaluate(`(() => { const all = ${drawn()}, box = all.getBoundingClientRect(), k = all.width / box.width, d = all.getContext('2d').getImageData((${beside[0]} - 3 - box.x) * k, (${beside[1]} - 3 - box.y) * k, 7 * k, 7 * k).data; let most = 0; for (let i = 0; i < d.length; i += 4) most = Math.max(most, (d[i] + d[i + 1] + d[i + 2]) * d[i + 3] / 255); return most; })()`);
+    const before = await ink();
+    await page.evaluate(`(() => { const slider = document.querySelector('.bend-panel input[type="range"]'); slider.value = '1'; slider.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.laguerre.grow === 1`, 'the radii to grow by 1');
+    await still(page);
+    const after = await ink();
+    expect(after > before + 60, `beside the point there is ${before} before and ${after} after it has grown`);
+    expect((await page.objects())[2].kind.data.position.y === at[2][1], 'the point left its place');
+  }],
+  ['drives from one car to another by the shortest way, which follows when a car is turned and is never longer with reverse', async (page) => {
+    await start(page);
+    await choose(page, 'Car');
+    await page.until(`!document.querySelector('.geo-list') && JSON.parse(localStorage.getItem('pnm-autosave') ?? 'null')?.geometry?.family === 'car'`, 'the plane of a car');
+    await bent(page);
+    const use = async (tool) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type(tool);
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+    };
+    const of = (list, what) => list.filter((o) => o.kind.data?.what === what);
+    // Two cars side by side, both looking to the right: the way makes the cars it needs.
+    await use('Shortest way');
+    await page.click(500, 400);
+    await page.click(500, 320);
+    let list = await page.untilDraft((all) => of(all, 'drive').length === 1, 'a way');
+    expect(of(list, 'car').length === 2 && list.some((o) => o.kind.type === 'measure'), `the way came with ${kinds(list)}`);
+    await page.key('v');
+    // The second car is turned by its front until it looks to the left.
+    await page.drag([525, 320], [470, 322]);
+    list = await page.untilDraft((all) => Math.abs(of(all, 'car')[1].kind.data.numbers[0]) > 2.8, 'the car turned');
+    expect(of(list, 'car')[0].kind.data.numbers[0] === 0, 'the other car turned too');
+    await page.press('[aria-label="Gears"] button', 'With reverse');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.car.reverse === true`, 'the reverse gear');
+    await page.key('z', 'ctrl');
+    await page.until(`JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.car.reverse === false`, 'one undo to take it out again');
+    await use('In reach');
+    await page.click(500, 400);
+    list = await page.untilDraft((all) => of(all, 'in_reach').length === 1, 'the region');
+    expect(of(list, 'car').length === 2, 'the region did not take the car that is there');
+    // A car goes as a whole, with what is built on it.
+    await page.key('v');
+    // By its side: a way begins under the middle of it.
+    await page.click(512, 410);
+    await page.key('Delete');
+    await page.untilDraft((all) => of(all, 'car').length === 1 && all.filter((o) => o.kind.type === 'point').length === 1 && !of(all, 'drive').length && !of(all, 'in_reach').length, 'one car to be left, and nothing of the other');
+  }],
+  ['turns a black hole into the diagram of Penrose and back with everything in it, and lets nothing hover inside', async (page) => {
+    await openDraft(page, { family: 'horizon', model: 'own_plane', plane: { horizon: { mass: 1, penrose: 0 } } }, [{ id: 1, kind: { type: 'point', data: { position: { x: 3, y: -1 } } } }, { id: 2, kind: { type: 'built', data: { what: 'faller', of: [1], numbers: [] } } }]);
+    await bent(page);
+    const view = `JSON.parse(localStorage.getItem('pnm-autosave')).geometry.plane.horizon.penrose`, place = async () => (await page.objects())[0].kind.data.position;
+    await page.press('[aria-label="View"] button', 'Penrose');
+    await page.until(`${view} === 1`, 'the diagram');
+    const there = await place();
+    expect(Math.abs(there.y) < 2.4 && Math.abs(there.x - 3) > .01, `in the diagram the event is at ${JSON.stringify(there)}`);
+    await page.key('z', 'ctrl');
+    await page.until(`${view} === 0`, 'one undo to go back');
+    expect((await place()).x === 3, 'undo did not bring the event back');
+    await page.press('[aria-label="View"] button', 'Penrose');
+    await page.until(`${view} === 1`, 'the diagram again');
+    await page.press('[aria-label="View"] button', 'Falling');
+    await page.until(`${view} === 0`, 'the chart of those who fall');
+    const back = await place();
+    expect(Math.hypot(back.x - 3, back.y + 1) < 1e-6, `the event came back at ${JSON.stringify(back)}`);
+    await bent(page);
+    const hover = async (x) => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Hovering clock');
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+      await page.click(x, 300);
+    };
+    // The middle stands at 640, and the horizon about 90 pixels from it.
+    await hover(680);
+    await page.until(`document.body.innerText.includes('even light goes inwards')`, 'the reason why nothing hovers there');
+    expect((await page.objects()).length === 2, `a clock that cannot be there left ${kinds(await page.objects())}`);
+    await page.key('Escape');
+    await hover(860);
+    await page.untilDraft((list) => list.some((o) => o.kind.data.what === 'hovering'), 'a clock outside');
   }],
   ['keeps words, marks and scrollbars inside the panels in windows of every size', async (page) => {
     // Shown as on a desktop, where the system's bars take room.
@@ -6309,7 +6687,7 @@ const TESTS = [
         await check(name);
         await page.press('button[aria-label="Geometry"]');
       }
-      for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive', 'Affine', 'Moulton', 'Two-holed torus', 'Tropical', 'p-adic']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(name); }
+      for (const name of ['Finite', 'Black holes', 'Pottery', 'Polyhedra', 'Inversive', 'Affine', 'Moulton', 'Two-holed torus', 'Tropical', 'p-adic', 'Expanding universe', 'Event horizon', 'Laguerre', 'Car']) { await choose(page, name); await page.until(`!document.querySelector('.geo-list')`, 'the picker to close'); await check(name); }
       await page.key('k', 'ctrl');
       await check('the commands');
       await page.key('Escape');
@@ -6343,11 +6721,8 @@ const TESTS = [
         await check(`the sphere ${at}`);
         // The examples are far down in the menu: none of it may push the page up.
         await page.press('button[aria-label="Menu"]');
-        await page.evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent.includes('Examples')).scrollIntoView({ block: 'center' })`);
-        await page.press('[role="menuitem"]', 'Examples');
-        await page.until(`!!document.querySelector('#menu-examples')`, `the examples ${at}`);
+        await findExample(page, 'Waves');
         await rest();
-        await page.evaluate(`[...document.querySelectorAll('#menu-examples button')].find((e) => e.textContent.includes('Waves')).scrollIntoView({ block: 'center' })`);
         await page.press('#menu-examples button', 'Waves');
         await page.until(`!!document.querySelector('.params')`, 'the slider of the example');
         await check(`a slider ${at}`);

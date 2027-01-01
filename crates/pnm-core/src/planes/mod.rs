@@ -6,13 +6,18 @@
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
 pub mod affine;
+pub mod car;
 pub mod double_torus;
+pub mod horizon;
+pub mod laguerre;
 mod laid;
+mod lorentz;
 pub mod moulton;
 pub mod padic;
 pub(crate) mod raised;
 mod shared;
 pub mod tropical;
+pub mod universe;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -22,7 +27,9 @@ use crate::{Construction, GeometryError, ObjectId, ObjectKind, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// The settings of a geometry that has a module here, in the file under its name.
+/// The settings of a geometry that has a module here, in the file under its name. They are copied about with the document, so
+/// the corners of a curve are kept in place too.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
@@ -31,6 +38,10 @@ pub enum PlaneConfig {
     DoubleTorus(double_torus::DoubleTorus),
     Padic(padic::Padic),
     Tropical(tropical::Tropical),
+    Universe(universe::Universe),
+    Horizon(horizon::Horizon),
+    Laguerre(laguerre::Laguerre),
+    Car(car::Car),
 }
 
 impl PlaneConfig {
@@ -42,6 +53,10 @@ impl PlaneConfig {
             GeometryFamily::DoubleTorus => Self::DoubleTorus(Default::default()),
             GeometryFamily::Padic => Self::Padic(Default::default()),
             GeometryFamily::Tropical => Self::Tropical(Default::default()),
+            GeometryFamily::Universe => Self::Universe(Default::default()),
+            GeometryFamily::Horizon => Self::Horizon(Default::default()),
+            GeometryFamily::Laguerre => Self::Laguerre(Default::default()),
+            GeometryFamily::Car => Self::Car(Default::default()),
             _ => return None,
         })
     }
@@ -61,6 +76,10 @@ impl PlaneConfig {
             Self::DoubleTorus(_) => GeometryFamily::DoubleTorus,
             Self::Padic(_) => GeometryFamily::Padic,
             Self::Tropical(_) => GeometryFamily::Tropical,
+            Self::Universe(_) => GeometryFamily::Universe,
+            Self::Horizon(_) => GeometryFamily::Horizon,
+            Self::Laguerre(_) => GeometryFamily::Laguerre,
+            Self::Car(_) => GeometryFamily::Car,
         }
     }
 
@@ -71,6 +90,10 @@ impl PlaneConfig {
             Self::DoubleTorus(plane) => plane,
             Self::Padic(plane) => plane,
             Self::Tropical(plane) => plane,
+            Self::Universe(plane) => plane,
+            Self::Horizon(plane) => plane,
+            Self::Laguerre(plane) => plane,
+            Self::Car(plane) => plane,
         }
     }
 }
@@ -85,6 +108,32 @@ pub enum Built {
     TropicalCurve,
     /// A p-adic triangle by its three corners.
     PadicTriangle,
+    /// What stays where it is in an expanding universe, by one event of it.
+    Galaxy,
+    /// What can be seen from an event: the light that has come since the beginning, and the farthest galaxies it is from.
+    ParticleHorizon,
+    /// The last light that reaches the galaxy of an event, however long one waits.
+    EventHorizon,
+    /// Light that one clock sends at equal times to another: the two, the time between and how many.
+    Signals,
+    /// What falls freely into a black hole from rest far away, by one event of it.
+    Faller,
+    /// What stays at its distance from a black hole, by one event of it.
+    Hovering,
+    /// The line through two points that goes from the second to the first.
+    TurnedLine,
+    /// The circle about a point through another that goes round clockwise.
+    TurnedCircle,
+    /// The circle that touches three lines, in the directions they go.
+    TouchingCircle,
+    /// A line that touches two circles, either of which can be a point: from the first to the second (0) or back (1).
+    CommonTangent,
+    /// A car by the place in the middle of its rear axle and the direction it looks in.
+    Car,
+    /// The shortest way from one car to another.
+    Drive,
+    /// Where a car can be after a drive of at most some length.
+    InReach,
 }
 
 /// What an object can be used as.
@@ -97,11 +146,28 @@ pub enum Role {
 }
 
 impl Built {
+    pub fn is_line(self) -> bool {
+        matches!(self, Self::TurnedLine | Self::CommonTangent)
+    }
+
+    pub fn is_circle(self) -> bool {
+        matches!(self, Self::TurnedCircle | Self::TouchingCircle)
+    }
+
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
-            Self::TropicalCurve => Role::Curve,
-            Self::PadicTriangle => Role::Picture,
+            Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering | Self::Drive => {
+                Role::Curve
+            }
+            Self::TurnedLine | Self::TurnedCircle => Role::Curve,
+            Self::TouchingCircle | Self::CommonTangent => Role::Curve,
+            Self::PadicTriangle
+            | Self::ParticleHorizon
+            | Self::EventHorizon
+            | Self::Signals
+            | Self::Car
+            | Self::InReach => Role::Picture,
         }
     }
 }
@@ -136,6 +202,11 @@ pub(crate) trait Plane {
     /// Where a point asked for at `at` goes, or `None` where there is no place for it.
     fn admit(&self, at: Vec2) -> Option<Vec2> {
         Some(at)
+    }
+
+    /// Where the free points `at` of a copy go, about `by` from where they are. `None` to shift them all by just that.
+    fn beside(&self, _c: &Construction, _at: &[Vec2], _by: Vec2) -> Option<Vec<Vec2>> {
+        None
     }
 
     /// Whether a point of the flat plane has a place here when its figure is brought here.
@@ -200,6 +271,22 @@ pub(crate) trait Plane {
     /// The place under a ray in the 3D view.
     fn under(&self, _c: &Construction, _origin: Vec3, _direction: Vec3) -> Option<Vec2> {
         None
+    }
+
+    /// The same while something is held that is at `held`: where places have heights of their own it stays at its height.
+    fn under_held(
+        &self,
+        c: &Construction,
+        origin: Vec3,
+        direction: Vec3,
+        _held: Vec2,
+    ) -> Option<Vec2> {
+        self.under(c, origin, direction)
+    }
+
+    /// Whether lengths come in kinds here, written as a proper distance `σ` or a proper time `τ`.
+    fn is_spacetime(&self) -> bool {
+        false
     }
 
     /// How the flat picture lies in space (see `Construction::flat_in_space`).
@@ -358,6 +445,14 @@ impl Construction {
         }
     }
 
+    /// The coordinates of a place: along its two arrows in an affine plane.
+    pub(crate) fn counted(&self, p: Vec2) -> Vec2 {
+        match self.geometry.plane {
+            Some(PlaneConfig::Affine(plane)) => plane.numbers(p),
+            _ => p,
+        }
+    }
+
     /// Whether the geometry of this document has a module here that computes its figures.
     pub fn has_own_plane(&self) -> bool {
         self.own_plane().is_some()
@@ -378,6 +473,11 @@ impl Construction {
     /// The place of such a geometry under a ray in its 3D view.
     pub fn plane_under(&self, origin: Vec3, direction: Vec3) -> Option<Vec2> {
         self.own_plane()?.under(self, origin, direction)
+    }
+
+    /// The same while something is held that is at `held`.
+    pub fn plane_under_held(&self, origin: Vec3, direction: Vec3, held: Vec2) -> Option<Vec2> {
+        self.own_plane()?.under_held(self, origin, direction, held)
     }
 
     /// What the app asks of this geometry alone; nothing in the others.

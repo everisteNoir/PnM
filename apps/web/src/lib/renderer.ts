@@ -4,7 +4,7 @@ import { NAME_MS, nameGlides, nameSpotNow, nextNames, smoothStep, type CurveName
 import { CREST, CREST_END, CurveLayer, FRONT_PX, type CurveStroke, type Dot, type PathSink } from './glLayer';
 import { Stack } from './layers';
 import { behind, legible, legibleHex } from './ground';
-import { belowColor, curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, TONES, toneOf, wayColor } from './palette';
+import { belowColor, curvatureInk, fixedPoints, MANIM_GOLD, MANIM_INK, MANIM_TONES, regionTone, TONES, toneOf, wayColor } from './palette';
 import type { Kaleidoscope } from './copies';
 import type { PinDraw } from './pins';
 import { EDGE } from './edgeFade';
@@ -12,8 +12,8 @@ import { pixelRatio } from './embed';
 import { glow, lowQuality } from './quality';
 import { CHOOSING, wholeCurve, type Lattice, type LatticeCurve, type LatticeFigure } from './lattice';
 import { isManim, smooth } from './theme';
-import { cornerText, measureNumber, measureText, type MeasureValue, type Quantity } from './measure';
-import { isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type PolyhedronNet, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
+import { cornerText, measureNumber, measureText, type MeasureValue, type Nearest, type Quantity } from './measure';
+import { isFilled, isInequality, isAngle, isPointObject, isStraight, isVector, type CircleGeometries, type PolyhedronNet, type DashKind, type ObjectStyle, type Construction, type GeometryObject, type PointPositions, type StraightGeometries, type Vec2 } from './types';
 
 const WORLD_SCALE = 52;
 /** Grid lines closer on screen than this are not drawn; they are at full strength twice as far apart. */
@@ -34,6 +34,12 @@ export function setConicGeometries(conics: Map<number, Vec2[]>): void { conicSha
 /** Current value and label position of every measurement, set by the app before each frame. */
 let measureValues: Map<number, MeasureValue> = new Map();
 export function setMeasurements(values: Map<number, MeasureValue>): void { measureValues = values; }
+/** The arrows carried round polygons, by their measurement: `[x, y, dx, dy]` at each place of the way, `(dx, dy)` of length 1. */
+let carried: ReadonlyMap<number, Float64Array> = new Map();
+/** The regions of nearest places and the lines between neighbours, by their object. */
+let diagrams: ReadonlyMap<number, Nearest> = new Map();
+export function setNearest(next: ReadonlyMap<number, Nearest>): void { diagrams = next; }
+export function setCarried(arrows: ReadonlyMap<number, Float64Array>): void { carried = arrows; }
 /** Geodesics of a hyperbolic document as world-space polylines `[x0, y0, x1, y1, ...]`; null when the document is Euclidean. */
 /** Whether the polylines are those of a spherical document: the unit circle is the equator, not a boundary at infinity. */
 let sphericalView = false;
@@ -130,7 +136,8 @@ function spotsOf(id: number, position: Vec2): Vec2[] {
   return [position, ...(twin ? [twin] : []), ...(twins.get(id) ?? [])];
 }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
-/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
+/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together,
+ *  and after `(NaN, -s)` for those that are `s` strong. */
 let lightGrid: ArrayLike<number> | null = null;
 /** `strength`: how much of the ink that bent lines need to look as strong as straight ones they get. */
 let lightGridStrength = 1;
@@ -236,7 +243,8 @@ export interface DualFigure { points: PointPositions; straights: StraightGeometr
 let dual: DualFigure | null = null;
 let dualProgress = 1;
 export function setDual(figure: DualFigure | null, progress = 1): void { dual = figure; dualProgress = progress; }
-/** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute. */
+/** How steeply light runs through the origin: 1 in Minkowski spacetime, flatter as time becomes absolute; 0 where it does not run
+ *  alike everywhere, and is not drawn. */
 let lightSlope = 1;
 export function setSpacetime(angles: Map<number, AngleShape> | null, slope = 1): void { spacetime = angles; lightSlope = slope; }
 
@@ -500,8 +508,14 @@ export function hitTestCurve(
       const at = screenPoint({ x: dots[i], y: dots[i + 1] }, width, height, view);
       distance = Math.min(distance, Math.hypot(x - at.x, y - at.y));
     }
-    const straight = straights.get(object.id);
-    if (!straight && isVector(object)) {
+    const straight = straights.get(object.id), diagram = diagrams.get(object.id);
+    if (diagram) {
+      for (const run of diagram.runs) for (let i = 2; i < run.length; i += 2) {
+        const a = screenPoint({ x: run[i - 2], y: run[i - 1] }, width, height, view), b = screenPoint({ x: run[i], y: run[i + 1] }, width, height, view);
+        const dx = b.x - a.x, dy = b.y - a.y, t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+        distance = Math.min(distance, Math.hypot(x - (a.x + dx * t), y - (a.y + dy * t)));
+      }
+    } else if (!straight && isVector(object)) {
       const ends = object.kind.data as { start: number; end: number };
       const p = positions.get(ends.start), q = positions.get(ends.end);
       if (!p || !q || hyperbolicShapes) continue;
@@ -520,7 +534,7 @@ export function hitTestCurve(
       if (lengthSquared === 0) continue;
       const t = Math.min(straight.max, Math.max(straight.min, ((x - pa.x) * dx + (y - pa.y) * dy) / lengthSquared));
       distance = Math.hypot(x - (pa.x + dx * t), y - (pa.y + dy * t));
-    } else if (hyperbolicShapes?.has(object.id) || object.kind.type === 'repeat') {
+    } else if ((hyperbolicShapes?.has(object.id) && !isPointObject(object)) || object.kind.type === 'repeat') {
       const run = hyperbolicShapes?.get(object.id) ?? joined((paper?.creases.get(object.id) ?? []).map((part) => part.run));
       // A polygon's outline closes on itself.
       // A glued polygon comes as rings that each end where they began.
@@ -613,12 +627,12 @@ export interface Pulse { x: number; y: number; t0: number; }
 export interface Ghost { t0: number; objects: GeometryObject[]; /** What its copies in a kaleidoscope are drawn from. */ figure?: Pick<Kaleidoscope, 'runs' | 'fills'>; positions: PointPositions; straights: StraightGeometries; circles: CircleGeometries; texts?: Map<number, Vec2>; shapes?: CurveShapes; }
 /** The shapes the engine gave the curves, arcs, conics and angles drawn now. A ghost keeps them, so that a curve
  * of any geometry fades out in its last shape instead of vanishing with the engine's copy. */
-export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; finite: LatticeFigure | null; }
+export interface CurveShapes { curves: Map<number, Float64Array> | null; arcs: Map<number, ArcShape>; conics: Map<number, Vec2[]>; angles: Map<number, AngleShape>; spacetime: Map<number, AngleShape> | null; names: ReadonlyMap<number, CurveName>; marks: ReadonlyMap<number, LineMarks>; dual: DualFigure | null; finite: LatticeFigure | null; diagrams: ReadonlyMap<number, Nearest>; carried: ReadonlyMap<number, Float64Array>; }
 export function curveShapes(): CurveShapes {
-  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite };
+  return { curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite, carried, diagrams };
 }
 function useShapes(shapes: CurveShapes): void {
-  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite } = shapes);
+  ({ curves: hyperbolicShapes, arcs: arcShapes, conics: conicShapes, angles: hyperbolicAngleShapes, spacetime, names: curveNames, marks: lineMarks, dual, finite, carried, diagrams } = shapes);
 }
 /** Visibility transitions: `show` fades the object in, otherwise out. Keyed by object id. */
 export interface Fade { t0: number; show: boolean; }
@@ -627,6 +641,8 @@ export interface Extras {
   fades?: ReadonlyMap<number, Fade>; ghosts?: readonly Ghost[];
   /** Objects that were just picked: a spark of light runs once along each (id -> start time). */
   sweeps?: ReadonlyMap<number, number>;
+  /** Arrows on their way round a polygon (the id of the measurement -> start time). */
+  rounds?: ReadonlyMap<number, number>;
   /** Points of the 3D view seen from above, drawn faintly in the Oxy plane. */
   shadows?: readonly { x: number; y: number; z: number; label?: string }[];
   /** The pushpins of pinned points that show right now, by point. */
@@ -688,6 +704,8 @@ function visibility(object: GeometryObject, extras: Extras, lit: boolean): numbe
 
 /** Milliseconds the spark of light takes to run along a picked object. */
 export const SWEEP_MS = 900;
+/** Milliseconds an arrow takes to be carried round a polygon. */
+export const ROUND_MS = 4200;
 
 /** Milliseconds a new object takes to draw itself in. */
 export const REVEAL_MS = 1900;
@@ -885,7 +903,8 @@ function drawMovingGrid(on: CanvasRenderingContext2D, grid: GridPicture, fronts:
       if (Number.isFinite(grid.light[i])) { points.push(cx + grid.light[i] * scale, cy - grid.light[i + 1] * scale); continue; }
       lay(points, strength);
       points = [];
-      strength = grid.light[i + 1] === 1 ? (grid.manim ? .3 * Math.max(.4, finer) : finer) : 1;
+      const mark = grid.light[i + 1];
+      strength = mark < 0 ? -mark : mark === 1 ? (grid.manim ? .3 * Math.max(.4, finer) : finer) : 1;
     }
     lay(points, strength);
   } else if (grid.net) runs(grid.net);
@@ -951,6 +970,7 @@ export function drawConstruction(
   // Layers: higher ones are drawn later (in front); the sort is stable, so equal layers keep their order.
   if (construction.objects.some((o) => o.layer)) construction = { ...construction, objects: [...construction.objects].sort((p, q) => (p.layer ?? 0) - (q.layer ?? 0)) };
   // On the way back from the 3D view the canvas is shown smaller than it is: its own size counts, not the one it is shown in.
+  if (parked.of !== construction) parked = { of: construction, points: new Set(construction.geometry?.family === 'car' ? construction.objects.flatMap(({ kind }) => (kind.type === 'built' && kind.data.what === 'car' ? kind.data.of : [])) : []) };
   const rect = canvas.getBoundingClientRect(), shrunk = Math.abs(rect.width - canvas.clientWidth) > 1;
   const width = shrunk ? canvas.clientWidth : rect.width, height = shrunk ? canvas.clientHeight : rect.height;
   if (width < 1 || height < 1) return;
@@ -980,7 +1000,7 @@ export function drawConstruction(
   /** What the curves lie over is drawn on the canvas behind their layer. */
   const below = (): CanvasRenderingContext2D => (layer ? stack.back() : front);
   // The grid and the axes are on the layer too, unless the strong fills of the Manim theme hide them.
-  const ruled = (isManim() && construction.objects.some((o) => o.style?.arrow || ['polygon', 'sector', 'graph_area'].includes(o.kind.type) || isInequality(o))) || paper ? null : layer;
+  const ruled = (isManim() && construction.objects.some((o) => o.style?.arrow || isFilled(o) || o.kind.type === 'graph_area' || isInequality(o))) || paper ? null : layer;
 
   if (tint && tint.strength > .002) drawTint(below(), tint, width, height, cx, cy, scale);
   const gridP = display.showGrid ? display.gridProgress ?? 1 : 0, { share = 0, reach = 0, floor } = display.ground ?? {};
@@ -1013,7 +1033,7 @@ export function drawConstruction(
       let line = pen.at(MOVING_LEVELS), down = false;
       for (let i = 0; i + 1 < laid.light.length; i += 2) {
         const x = laid.light[i], y = laid.light[i + 1];
-        if (!Number.isFinite(x)) { line = pen.at(y === 1 ? between : MOVING_LEVELS); down = false; continue; }
+        if (!Number.isFinite(x)) { line = pen.at(y < 0 ? Math.round(-y * MOVING_LEVELS) : y === 1 ? between : MOVING_LEVELS); down = false; continue; }
         if (down) line.lineTo(cx + x * scale, cy - y * scale);
         else line.moveTo(cx + x * scale, cy - y * scale);
         down = true;
@@ -1074,7 +1094,7 @@ export function drawConstruction(
     if (axesP > 0.002 && share < 1) {
       const there = Math.min(1, axesP * 1.6) * (1 - share), far = (Math.abs(view.x) + Math.abs(view.y) + width + height) * axesP;
       // Light runs at `lightSlope`: as time becomes absolute it lies down flat.
-      const rise = far * Math.min(1, lightSlope), run = far * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
+      const rise = far * Math.min(1, lightSlope), run = lightSlope && far * Math.min(1, 1 / Math.max(lightSlope, 1e-9)), context = below();
       context.beginPath();
       context.setLineDash([3, 7]);
       context.moveTo(cx - run, cy + rise);
@@ -1265,7 +1285,7 @@ export function drawConstruction(
     const fading = extras.fades?.has(object.id);
     if (object.hidden && !fading && !lit(object.id)) continue;
     if (silentCurves.has(object.id) && !fading) continue;
-    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || paper?.creases.has(object.id) || (paper && paper.shown < 1 && isCrease(object)) || object.kind.type === 'polygon' || object.kind.type === 'sector' || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
+    if (lit(object.id) || extras.levels?.has(object.id) || extras.timeline?.has(object.id) || extras.reveals.has(object.id) || fading || object.hidden || paper?.creases.has(object.id) || (paper && paper.shown < 1 && isCrease(object)) || object.kind.type === 'polygon' || isFilled(object) || object.kind.type === 'beam' || object.kind.type === 'flow' || !isDefaultStyle(object.style)) special.push(object);
     else {
       const tone = toneOf(object, pinned);
       const group = shared.get(tone);
@@ -1274,7 +1294,8 @@ export function drawConstruction(
   }
   // Fills go first, under every stroke, so a polygon never dulls a line or circle drawn across it.
   if (!hyperbolicShapes) drawRegions(below, construction, extras, width, height, view);
-  if (!paper?.folded) for (const object of special) if (object.kind.type === 'polygon' || object.kind.type === 'sector') drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
+  if (diagrams.size) for (const object of construction.objects) drawNearest(below(), object, lit(object.id), visibility(object, extras, lit(object.id)), revealProgress(extras, object.id), width, height, view);
+  if (!paper?.folded) for (const object of special) if (isFilled(object)) drawFill(below(), maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   drawAreas(below, construction, extras, width, height, view, lit);
   if (neck > 0) drawNeck(below(), cx, cy, neck * scale);
   for (const hole of holeShapes) if (!construction.objects.some((o) => o.id === hole.id && o.hidden)) {
@@ -1316,6 +1337,7 @@ export function drawConstruction(
     drawArrowhead(pen, maps, object, width, height, view, Math.min(1, alpha), progress);
   }
   if (extras.preview) drawPreview(pen, extras.preview, width, height, view);
+  for (const object of construction.objects) drawGrown(pen, maps, object, width, height, view, revealProgress(extras, object.id), lit(object.id), visibility(object, extras, lit(object.id)));
   const context = front;
   const dots: [Dot, GeometryObject, number][] = [];
   const light = glow();
@@ -1341,6 +1363,10 @@ export function drawConstruction(
   }
   if (calm() > .003) {
     drawAngles(context, construction, width, height, view, lit);
+    if (carried.size) for (const object of construction.objects) {
+      const start = extras.rounds?.get(object.id);
+      if (carried.has(object.id)) drawCarried(context, object, calm() * visibility(object, extras, lit(object.id)), extras.draw?.get(object.id) ?? (start === undefined ? 1 : Math.min(1, Math.max(0, (extras.now - start) / ROUND_MS))), revealProgress(extras, object.id), width, height, view);
+    }
     drawMeasures(context, construction, width, height, view, lit);
     if (paper) drawChecks(context, paper.checks, construction, extras, width, height, view, lit);
   }
@@ -1521,6 +1547,35 @@ export function drawSides(context: CanvasRenderingContext2D, runs: ArrayLike<num
       context.moveTo(x - dx * 8 - dy * 5, y - dy * 8 + dx * 5);
       context.lineTo(x, y);
       context.lineTo(x - dx * 8 + dy * 5, y - dy * 8 - dx * 5);
+    }
+    context.stroke();
+  }
+  context.restore();
+}
+
+/**
+ * Where a picture of spacetime ends or changes (see `edges` of `planes::horizon`): a horizon, the middle of a hole and the
+ * border of a diagram, each after a mark with its kind, and how strongly it is seen. `cut` leaves of a line what is on the screen.
+ */
+export function drawEdges(context: CanvasRenderingContext2D, runs: Float64Array, screen: (at: Vec2) => Vec2, cut: (run: Float64Array) => Float64Array): void {
+  const looks = [{ ink: inkRgb(), alpha: .6, width: 1.5, dash: [7, 6] }, { ink: legible(isManim() ? '210,75,46' : '240,122,140'), alpha: .9, width: 2.6, dash: [] }, { ink: inkRgb(), alpha: .34, width: 1.2, dash: [] }];
+  context.save();
+  context.lineCap = context.lineJoin = 'round';
+  for (let i = 0; i + 3 < runs.length;) {
+    const { ink, alpha, width, dash } = looks[runs[i + 1]], strength = runs[i + 2];
+    context.setLineDash(dash);
+    context.lineWidth = width;
+    context.strokeStyle = `rgba(${ink},${alpha * strength})`;
+    const start = i += 4;
+    while (i + 1 < runs.length && Number.isFinite(runs[i])) i += 2;
+    // A line goes on far beyond the screen, with thousands of dashes; those that are left stay where they are on it.
+    const run = cut(runs.slice(start, i)), begins = screen({ x: runs[start], y: runs[start + 1] }), enters = screen({ x: run[0], y: run[1] });
+    context.lineDashOffset = Math.hypot(enters.x - begins.x, enters.y - begins.y) % 13;
+    context.beginPath();
+    for (let k = 0, apart = false; k + 1 < run.length; k += 2) {
+      const at = screen({ x: run[k], y: run[k + 1] });
+      if (apart) context.moveTo(at.x, at.y); else if (Number.isFinite(at.x)) context.lineTo(at.x, at.y);
+      apart = !Number.isFinite(at.x);
     }
     context.stroke();
   }
@@ -2031,13 +2086,15 @@ export function hitTestArea(construction: Construction, x: number, y: number, wi
 
 function drawFill(context: CanvasRenderingContext2D, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, emphasised: boolean, alpha: number): void {
   const bloom = progress >= 1 ? 1 : Math.max(0, (progress - .55) / .45);
-  if (alpha <= .003 || bloom <= 0 || (object.kind.type !== 'polygon' && object.kind.type !== 'sector')) return;
+  if (alpha <= .003 || bloom <= 0 || !isFilled(object)) return;
   context.save();
   context.globalAlpha = Math.min(1, alpha);
   context.beginPath();
   traceCurve(context, maps, object, width, height, view, 1, null, true);
   context.fillStyle = `rgba(${inkOf(toned(object, emphasised), emphasised)},${fillAlpha(emphasised) * bloom})`;
-  context.fill();
+  // What is in reach of a car can have holes.
+  if (object.kind.type === 'built') context.fill('evenodd');
+  else context.fill();
   context.restore();
 }
 
@@ -2687,6 +2744,111 @@ function drawMeasures(context: CanvasRenderingContext2D, construction: Construct
   context.restore();
 }
 
+/** The regions of places nearest to some points, each in a colour, and the lines between them or between neighbours. New regions
+ *  grow out of their points until they meet, and the line between neighbours out of its middle. */
+function drawNearest(context: CanvasRenderingContext2D, object: GeometryObject, emphasised: boolean, alpha: number, shown: number, width: number, height: number, view: CanvasView): void {
+  const diagram = diagrams.get(object.id);
+  if (!diagram || alpha <= .003) return;
+  const manim = isManim(), grown = smoothStep(shown), links = !diagram.cells.length;
+  const trace = (run: Float64Array, x: number, y: number, share: number) => {
+    for (let i = 0; i < run.length; i += 2) {
+      const p = screenPoint({ x: x + (run[i] - x) * share, y: y + (run[i + 1] - y) * share }, width, height, view);
+      if (i) context.lineTo(p.x, p.y); else context.moveTo(p.x, p.y);
+    }
+  };
+  context.save();
+  context.globalAlpha = alpha * (manim ? .34 : .13) * Math.min(1, shown * 4);
+  diagram.cells.forEach((cell, k) => {
+    context.fillStyle = regionTone(k);
+    context.beginPath();
+    trace(cell.ring, cell.x, cell.y, grown);
+    context.closePath();
+    context.fill();
+  });
+  context.beginPath();
+  for (const run of diagram.runs) {
+    const last = run.length - 2, half = 2 * Math.floor(last / 4);
+    trace(run, last > 2 ? run[half] : (run[0] + run[last]) / 2, last > 2 ? run[half + 1] : (run[1] + run[last + 1]) / 2, links ? grown : 1);
+  }
+  context.lineCap = context.lineJoin = 'round';
+  const style = toned(object, emphasised), line = style?.width ?? (manim ? 2.6 : 1.5), strength = alpha * (links ? Math.min(1, shown * 4) : grown * grown);
+  context.strokeStyle = `rgb(${inkOf(style, emphasised)})`;
+  context.setLineDash(DASH_PATTERNS[style?.dash ?? 'solid'].map((v) => v * Math.max(line, 1.2)));
+  if (!manim) {
+    context.globalAlpha = strength * (emphasised ? .26 : .12);
+    context.lineWidth = line + 5;
+    context.stroke();
+  }
+  context.globalAlpha = strength;
+  context.lineWidth = line + (emphasised ? .8 : 0);
+  context.stroke();
+  context.restore();
+}
+
+/** How many of the arrows along the way round are drawn, and the most room one takes on the screen. */
+const CARRIED = 24, CARRIED_PX = 30;
+/** An arrow carried round a polygon: where it was on its way, faintly, and at the corner it comes back to how far it has
+ *  turned. While `round` goes from 0 to 1 it is on its way. */
+function drawCarried(context: CanvasRenderingContext2D, object: GeometryObject, alpha: number, round: number, shown: number, width: number, height: number, view: CanvasView): void {
+  const arrows = carried.get(object.id), n = arrows ? arrows.length / 4 : 0;
+  if (!arrows || n < 2 || alpha <= .003) return;
+  const place = (k: number) => screenPoint({ x: arrows[4 * k], y: arrows[4 * k + 1] }, width, height, view);
+  let length = 0;
+  for (let k = 1, a = place(0); k < n; k++) { const b = place(k); length += Math.hypot(b.x - a.x, b.y - a.y); a = b; }
+  const size = Math.min(CARRIED_PX, length / CARRIED * 1.1), manim = isManim(), ink = inkOf(object.style, false), bright = object.style?.color ? ink : accent();
+  const draw = (x: number, y: number, dx: number, dy: number, color: string, strength: number, line: number, long = size) => {
+    if (strength <= .003) return;
+    const head = Math.min(long * .42, 4 + line * 2), tip = { x: x + dx * long, y: y - dy * long };
+    context.globalAlpha = alpha * strength;
+    context.strokeStyle = context.fillStyle = `rgb(${color})`;
+    context.lineWidth = line;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(tip.x - dx * head * .8, tip.y + dy * head * .8);
+    context.stroke();
+    context.beginPath();
+    context.moveTo(tip.x, tip.y);
+    context.lineTo(tip.x - dx * head - dy * head * .45, tip.y + dy * head - dx * head * .45);
+    context.lineTo(tip.x - dx * head + dy * head * .45, tip.y + dy * head + dx * head * .45);
+    context.fill();
+  };
+  context.save();
+  context.lineCap = 'round';
+  alpha *= Math.min(1, shown * 5);
+  // One that is sent round again lets go of how it stood before it sets out.
+  const before = shown < 1 ? 0 : Math.max(0, 1 - round / .08), gone = smoothStep(round) * (n - 1), there = Math.max(before, Math.min(1, Math.max(0, (round - .9) / .1)));
+  for (let i = 1; i < CARRIED; i++) {
+    const k = Math.round(i * (n - 1) / CARRIED), p = place(k);
+    // Those it has passed stand out; on a new one the others come as it gets to them.
+    const passed = Math.max(before, Math.min(1, Math.max(0, (gone - k) / 3 + 1))), least = .35 * shown;
+    draw(p.x, p.y, arrows[4 * k + 2], arrows[4 * k + 3], ink, .42 * (least + (1 - least) * passed), manim ? 1.8 : 1.3);
+  }
+  const home = place(0), end = 4 * (n - 1), long = Math.min(CARRIED_PX, size * 1.5);
+  // By how much it has turned, as a wedge between how it left and how it is back.
+  const from = Math.atan2(arrows[3], arrows[2]), turn = (measureValues.get(object.id)?.value ?? 0) * Math.PI / 180;
+  const open = Math.sign(turn) * Math.min(Math.PI * 2, Math.abs(turn)) * there;
+  if (Math.abs(open) > 1e-3) {
+    context.globalAlpha = alpha * (manim ? .55 : .28);
+    context.fillStyle = `rgb(${manim ? MANIM_JADE : bright})`;
+    context.beginPath();
+    context.moveTo(home.x, home.y);
+    context.arc(home.x, home.y, long * .72, -from, -(from + open), open > 0);
+    context.closePath();
+    context.fill();
+  }
+  draw(home.x, home.y, arrows[2], arrows[3], ink, .95, manim ? 2.4 : 1.8, long);
+  const k = Math.min(n - 2, Math.floor(gone)), part = gone - k, a = place(k), b = place(k + 1);
+  const dx = arrows[4 * k + 2] * (1 - part) + arrows[4 * k + 6] * part, dy = arrows[4 * k + 3] * (1 - part) + arrows[4 * k + 7] * part, whole = Math.hypot(dx, dy) || 1;
+  const main = (x: number, y: number, dx: number, dy: number, strength: number) => {
+    // In Space it goes in a soft light of its own.
+    if (!manim) draw(x, y, dx, dy, bright, .22 * strength, 7, long);
+    draw(x, y, dx, dy, bright, strength, manim ? 3 : 2.2, long);
+  };
+  main(home.x, home.y, arrows[end + 2], arrows[end + 3], round < 1 ? before : 1);
+  if (round < 1) main(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part, dx / whole, dy / whole, 1 - before);
+  context.restore();
+}
+
 const SHADOW = legible('160,200,255');
 /** Where the 3D points stand over the Oxy plane: a dim ring, with the height when it is not on the plane. */
 function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView): void {
@@ -2707,6 +2869,14 @@ function drawShadows(context: CanvasRenderingContext2D, extras: Extras, width: n
   }
 }
 
+/** A point of a Laguerre plane is a circle of radius 0: when all radii grow it is this thin circle, and the dot its centre. */
+function drawGrown(pen: Pen, maps: SceneMaps, object: GeometryObject, width: number, height: number, view: CanvasView, progress: number, on: boolean, alpha: number): void {
+  if (!isPointObject(object) || !hyperbolicShapes?.has(object.id) || alpha <= .003) return;
+  pen.beginPath();
+  traceCurve(pen, maps, object, width, height, view, progress, null);
+  pen.stroke(strokeOf(on, { ...toned(object, on), width: isManim() ? 2 : 1.1 }), Math.min(1, alpha) * .6);
+}
+
 /** Fades out the objects that were just deleted. */
 function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: number, height: number, view: CanvasView, margin: number): void {
   const now = curveShapes();
@@ -2724,6 +2894,7 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         // Points exhale a ring as they go.
         const position = ghost.positions.get(object.id);
         if (!position) continue;
+        drawGrown(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
         for (const dot of dotsOf(ghost.positions, object, width, height, false, view, margin, alpha)) { drawDot(context, dot); setNameInk(context); drawPointName(context, dot, object, 1); context.globalAlpha = 1; }
         if (manim) continue;
         const p = screenPoint(position, width, height, view);
@@ -2741,6 +2912,8 @@ function drawGhosts(context: CanvasRenderingContext2D, extras: Extras, width: nu
         else drawCurve(canvasPen(context), maps, object, width, height, view, 1, false, alpha);
         drawLineMarks(context, object, alpha, false, width, height, view);
         drawCurveName(context, object, alpha, width, height, view);
+        drawCarried(context, object, alpha, 1, 1, width, height, view);
+        drawNearest(context, object, false, alpha, 1, width, height, view);
         if (object.style?.arrow && object.kind.type === 'segment') drawArrowhead(canvasPen(context), maps, object, width, height, view, Math.min(1, alpha));
       }
     }
@@ -2973,8 +3146,10 @@ export function namesMoving(now: number): boolean {
   return nameMoves.size + angleMoves.size > 0;
 }
 
-/** Where a name stands from its point, and the size of its letters. */
-const nameSpot = () => (isManim() ? { out: 12, px: 18 } : { out: 10, px: 11 });
+/** The points that cars stand on. */
+let parked: { of: Construction | null; points: ReadonlySet<number> } = { of: null, points: new Set() };
+/** Where a name stands from its point, and the size of its letters: clear of a car that stands there. */
+const nameSpot = (id = 0) => { const more = parked.points.has(id) ? 7 : 0; return isManim() ? { out: 12 + more, px: 18 } : { out: 10 + more, px: 11 }; };
 
 /** Where the names of curves stand on the figure. */
 let curveNames: ReadonlyMap<number, CurveName> = new Map();
@@ -3024,9 +3199,8 @@ function drawCurveName(context: CanvasRenderingContext2D, object: GeometryObject
 
 /** The object whose name is under the screen point `(x, y)`, of those that `among` allows. */
 export function hitTestName(construction: Construction, positions: PointPositions, x: number, y: number, width: number, height: number, view: CanvasView, among: (object: GeometryObject) => boolean = () => true): number | null {
-  const { out, px } = nameSpot();
   for (let i = construction.objects.length - 1; i >= 0; i--) {
-    const object = construction.objects[i];
+    const object = construction.objects[i], { out, px } = nameSpot(object.id);
     const written = curveNames.get(object.id);
     if (object.label && object.style?.name_shown && written && !object.hidden && among(object)) {
       const at = screenPoint(written, width, height, view);
@@ -3057,7 +3231,7 @@ function drawPointName(context: CanvasRenderingContext2D, dot: Dot, object: Geom
   if (shown <= .003) return;
   // The name comes with the growing dot, and goes when paper is over it: another point may have come to the same place.
   context.globalAlpha = dot.alpha * grow * shown * Math.max(0, ((covers.get(object.id) ?? 1) - .2) / .8);
-  const { out, px } = nameSpot(), x = dot.x + out + right, y = dot.y - out + down;
+  const { out, px } = nameSpot(object.id), x = dot.x + out + right, y = dot.y - out + down;
   if (isManim()) drawTexName(context, name, x, y, px);
   else context.fillText(name, x, y);
 }
@@ -3103,21 +3277,23 @@ function drawNames(context: CanvasRenderingContext2D, dots: [Dot, GeometryObject
   context.drawImage(nameSheet!, 0, 0, width, height);
 }
 
-const GREEK = /[\u0370-\u03ff]+/g;
-/** A name as TeX sets it: Latin letters and digits upright (KaTeX_Main), Greek letters in math italic (KaTeX_Math). */
+const SET_APART = /[\u0370-\u03ff]+|\u2032+/g;
+/** A name as TeX sets it: Latin letters and digits upright (KaTeX_Main), Greek letters in math italic (KaTeX_Math), and primes,
+ *  which are large in that face, small and raised. */
 export function drawTexName(context: CanvasRenderingContext2D, name: string, x: number, y: number, px: number): void {
   const upright = `${px}px KaTeX_Main, "Latin Modern Roman", serif`;
   const italic = `italic ${px}px KaTeX_Math, "Latin Modern Math", serif`;
   let at = x, from = 0;
-  const run = (text: string, font: string, last = false) => {
+  const run = (text: string, font: string, last = false, up = 0) => {
     if (!text) return;
     context.font = font;
-    context.fillText(text, at, y);
+    context.fillText(text, at, y - up);
     if (!last) at += context.measureText(text).width;
   };
-  for (const match of name.matchAll(GREEK)) {
+  for (const match of name.matchAll(SET_APART)) {
     run(name.slice(from, match.index), upright);
-    run(match[0], italic);
+    if (match[0][0] === '\u2032') run(match[0], `${px * .7}px KaTeX_Main, "Latin Modern Roman", serif`, false, px * .36);
+    else run(match[0], italic);
     from = match.index! + match[0].length;
   }
   run(name.slice(from), upright, true);
@@ -3201,7 +3377,7 @@ function traceCurve(
     // A curve of a curved space grows from its first end exactly as in the plane (a closed one draws its outline in the first
     // 55% of the time, then the fill blooms). The head sits between two vertices and is interpolated, so the growth is smooth
     // however few vertices the arc has, and the same glow rides it.
-    const closed = object.kind.type === 'polygon' || object.kind.type === 'sector';
+    const closed = isFilled(object);
     const segments = run.length / 2 - 1;
     const reach = animating ? Math.max(0, Math.min(1, closed ? progress / .55 : progress)) * segments : segments;
     const whole = Math.min(segments, Math.floor(reach));

@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -41,6 +41,8 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Isometries are Möbius maps', body: 'Reflections, rotations and translations are the maps of the disk ($z \\mapsto (az + b)/(\\bar b z + \\bar a)$, and conjugates) that keep the boundary. The engine builds every transformation from them.' },
       { title: 'Circles', body: 'A hyperbolic circle is an ordinary circle inside the disk, but its hyperbolic centre is not its drawn centre. Circumference $2\\pi \\sinh r$, area $2\\pi(\\cosh r - 1)$.' },
       { title: 'Area from angles', body: 'A polygon with $n$ corners has area $(n - 2)\\pi - \\textstyle\\sum$ (its angles): the angle sum is always less than a flat polygon\'s.' },
+      { title: 'Carry an arrow round', body: 'In the group Measure. The arrow is never turned on its way, so along a side it keeps its angle with the side. Back at the corner it has turned all the same, by the curvature times the area: here clockwise, by $180^\\circ / \\pi$ for each unit of area. Pick it to send it round again.' },
+      { title: 'The nearest region', body: 'In the group Polygon, Voronoi colours what is nearer to each point than to any other, and Delaunay joins the points whose regions touch. A region can reach the boundary along a whole arc, so points all round may have an edge in common with one in the middle that is far from all of them.' },
       { title: 'Parallels', body: 'Through a point off a line there are many lines that never meet it. Two of them are the limiting parallels that touch it at the boundary; lines that never meet at all have one common perpendicular.' },
       { title: 'Conics by foci', body: 'An ellipse keeps the sum of the distances to its foci, a hyperbola their difference, and a parabola is as far from its focus as from its line. Each is found along the rays from a focus, so a point on it is held by its direction from there; where it meets another curve is where that distance rule changes sign along the other curve.' },
       { title: 'A conic through five points', body: 'In the Klein disk lines are straight, so a conic there is an ordinary conic, and five points, no three on a line, give exactly one. What lies inside the disk is drawn. It may run out of the plane at up to four points at infinity.' },
@@ -65,6 +67,8 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Distance', body: 'The angle between two unit vectors, $\\arccos(u \\cdot v)$, in radians: the radius is 1.' },
       { title: 'Isometries are rotations', body: 'Reflections, rotations and translations are elements of $\\mathrm{O}(3)$. Turning the sphere to put a point at the centre is one of them, so all distances, angles and areas stay the same.' },
       { title: 'Area from angles', body: 'A polygon has area $\\textstyle\\sum$ (its angles) $- (n - 2)\\pi$ (Girard\'s theorem, the excess); the whole sphere has area $4\\pi$.' },
+      { title: 'Carry an arrow round', body: 'In the group Measure. The arrow is never turned on its way, so along a side it keeps its angle with the side. Back at the corner it has turned all the same, by the curvature times the area: round an eighth of the sphere by a right angle. Foucault\'s pendulum does this in the course of a day. Pick it to send it round again.' },
+      { title: 'The nearest region', body: 'In the group Polygon, Voronoi colours what is nearer to each point than to any other, and Delaunay joins the points whose regions touch. Here every region has an end: all of them together are the whole sphere, also what is behind it, and two points alone share it by halves along a great circle.' },
       { title: 'Poles and polars', body: 'Every point has an antipode and every great circle a pair of poles; the polar of a point is the great circle perpendicular to it.' },
       { title: 'Spherical space', body: 'Choose 3D space in the list of models: all points at distance 1 from the middle of a space of four dimensions. It is finite and has no edge. A straight line closes after $2\\pi$, a plane is a sphere of area $4\\pi$, and two planes always meet in a line. The picture is stereographic, so angles are true, and what is far away grows large and dissolves: Turn moves the whole space along itself and brings its far half near.' },
       { title: 'Volume', body: 'A ball of radius $r$ has volume $\\pi(2r - \\sin 2r)$, and with $r = \\pi$ it is the whole space, $2\\pi^2 \\approx 19.74$. The angles of a cube are above 90° and grow with it: with edges of 60° they are 120° and eight cubes fill the space, and the largest, with edges of 70.5°, fills half of it.' },
@@ -148,6 +152,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'Bisectors bend', body: 'The points as far from a as from b form a curve that is straight only for the Euclidean norm. Where the unit circle has a straight edge, a whole region can be equally far, and the curve drawn runs through its middle.' },
       { title: 'In a wind', body: 'Distance is the time of a journey at speed one, and with a steady wind it is shorter one way than the other. The places reached in the same time still make a copy of the unit circle, carried off by the wind. Perpendicular is the quickest way to the line, another one from each side of it, and a bisector holds the places reached at the same time from both points.' },
       { title: '$\\pi$ is not $\\pi$', body: 'Measured with its own norm, the circumference of a unit circle is between 6 (the hexagon) and 8 (the square and the diamond): $2\\pi$ only for the Euclidean circle.' },
+      { title: 'The nearest region', body: 'In the group Polygon, Voronoi colours what is nearer to each point than to any other by this norm, and Delaunay joins the points whose regions touch. What lies between two regions is not straight here: where the unit circle has corners it bends, and in a wind a point takes more of what lies before it.' },
     ],
     missing: 'No angles, rotations other than a half turn, reflections in a line, arcs, conics, constraints or 3D view. Area is that of the coordinates. GeoGebra export is not offered.',
     code: 'crates/pnm-core: norm.rs (norms, Birkhoff normals, bisectors), nconstruct.rs (constructions), shape.rs (shaping it by hand).',
@@ -185,6 +190,7 @@ export const KNOWLEDGE: Knowledge[] = [
       { title: 'The torus, flat or round', body: 'The same rectangle, measured in two ways. The flat torus cannot sit in space without stretching, so its picture in 3D keeps which point is where but not lengths. The round one is the torus of space, with a true size at every place: its outside is curved like a ball ($K > 0$) and its inside like a saddle ($K < 0$), and the two balance exactly, so that the curvature adds up to $0$, as on the flat one. The middle line of the rectangle is the outer rim.' },
       { title: 'The shortest way round', body: 'On a glued surface a segment takes the shortest way, which may leave through one side and enter through another. A straight line comes back again and again, so two lines can meet many times; Intersect makes the meeting nearest your click. A line is followed for about 30 units each way, or once round when it closes. Constraints count the shortest way too, so a distance may be kept through a side.' },
       { title: 'One-sided', body: 'On the strip and the bottle, going once across returns a figure as its mirror image: there is no consistent clockwise. A polygon has to close up without going round the surface, or its outline bounds no region.' },
+      { title: 'Carry an arrow round', body: 'In the group Measure. The arrow is never turned on its way, and back at the corner of the polygon it has turned by the curvature inside. Round a cosmic string that is just the angle that is missing there, although it has only been where the plane is flat. Pick it to send it round again.' },
       { title: 'Colour', body: 'Blue where the curvature is negative, orange where it is positive. The sum of the angles of a triangle differs from $\\pi$ by exactly the curvature inside it.' },
       { title: 'The mass', body: 'With all masses at $0$ this is the Euclidean plane, distances and angles too. The slider makes the chosen hole heavier, or all of them when none is chosen.' },
     ],
@@ -301,6 +307,21 @@ export const KNOWLEDGE: Knowledge[] = [
     code: 'crates/pnm-core: planes/moulton.rs. Falling lines are straight once the right half is stretched, and that is how they are computed.',
   },
   {
+    id: 'laguerre',
+    name: 'Laguerre',
+    model: 'The flat plane, where a circle is its centre and a radius $r$ with a sign, and a point has $r = 0$',
+    tools: 'Points, lines, parallels, circles, centres and intersections. Besides them one that turns a direction round, the circle touching three lines, and the common tangents of two circles.',
+    summary: 'Every circle and every line goes in a direction. A circle that goes round anticlockwise has $r > 0$, one that goes clockwise $r < 0$. A circle and a line touch when they go the same way where they meet, and two circles when $d = |r_1 - r_2|$, with $d$ between their centres. A point is a circle like any other. So all radii can grow by the same number, and whatever touches goes on touching. Edmond Laguerre described this geometry of direction in 1880.',
+    ideas: [
+      { title: 'Grow', body: 'The slider adds a number to every radius, and each line goes as far to its right. A circle that goes clockwise shrinks to a point first, and comes out of it anticlockwise. The dots stay where they are, each inside the thin circle it has grown to. A point that was on a circle now touches it.' },
+      { title: 'Three lines, one circle', body: 'Four circles touch the three sides of a triangle, one inside and three outside. When the sides have a direction only one of them goes along all three. Turn a side round, and it is another of the four.' },
+      { title: 'Common tangents', body: 'Two circles have two at most: one goes from the first to the second and one back. Between the places of touch they are $\\sqrt{d^2 - (r_1 - r_2)^2}$ long, and that stays when both grow.' },
+      { title: 'In space', body: 'In 3D a circle is a point over its middle, as high as its radius, and below the ground when it goes clockwise. The circle itself is where the cone of that point meets the ground. A line is a plane at 45° through it, and a circle touches the line when its point lies in the plane. So three planes meet in one point, and Grow lifts everything by the same height. The length above is the distance of events in the spacetime of Minkowski, with the radius as time.' },
+    ],
+    missing: 'No segments or polygons, and nothing is measured. No circle that touches three others. Intersections are those at Grow 0; with larger radii they are circles that touch both curves. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/laguerre.rs. The figure is worked out once, with points of radius 0, and growing only changes how it is drawn.',
+  },
+  {
     id: 'double_torus',
     name: 'Two-holed torus',
     model: 'An octagon whose opposite sides are glued',
@@ -342,6 +363,51 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No order, so no segments, rays, polygons, angles or areas. GeoGebra export is not offered.',
     code: 'crates/pnm-core: planes/padic.rs. Every number in it is a whole one mod a power of p.',
+  },
+  {
+    id: 'universe',
+    name: 'Expanding universe',
+    model: '$ds^2 = -dt^2 + a(t)^2\\,dx^2$: one direction of space, and time going up',
+    tools: 'Points, galaxies, light cones, lines, segments, rays, midpoints and intersections. Signals with their redshift, both horizons, distances and lengths.',
+    summary: 'A galaxy stays at its $x$, and is at rest. What grows is space: two galaxies that are $x$ apart in the picture are $a(t) \\cdot x$ apart at the time $t$. The curve of $a$ is yours to shape in the panel. Time begins at the foot, where space had no size.',
+    ideas: [
+      { title: 'Light', body: 'Light goes one unit of length in one unit of time, so in the picture it gets ever steeper as space grows. That is why the two sides of a light cone are bent.' },
+      { title: 'Redshift', body: 'Two signals are sent one after the other. While they are on their way space grows, and with it what is between them. They arrive $1 + z$ times as far apart as they were sent, and that is just how many times larger space has become: $1 + z = a(t_2)/a(t_1)$. Light waves are stretched the same way.' },
+      { title: 'Two horizons', body: 'Light has had only so much time. What is beyond the particle horizon has not been seen yet: with matter it is $3t$ away, with radiation $2t$, and not $1t$, for the way behind the light has grown too. If growth speeds up there is another one, the event horizon: what happens beyond it will never be seen.' },
+      { title: 'What falls freely', body: 'A line is the way of something that is left to itself. Thrown through space, it slows down against the galaxies and in the end is at rest among them. A distance is written $\\tau$ when it is a time, and $\\sigma$ when it is a length.' },
+    ],
+    missing: 'One direction of space only, and no angles, circles or areas. No point is earlier than $0.01$. Two events that are far apart may have no line that joins them. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/universe.rs, and planes/lorentz.rs for every spacetime of this kind.',
+  },
+  {
+    id: 'horizon',
+    name: 'Event horizon',
+    model: '$ds^2 = -dT^2 + (dr + \\beta\\,dT)^2$ with $\\beta = \\sqrt{2M/r}$: a line through the middle of a black hole, and time going up',
+    tools: 'Points, falling bodies, hovering clocks, light cones, lines, segments, rays, midpoints and intersections. Signals with their redshift, distances and lengths.',
+    summary: 'The hole is in the middle, where $r = 0$, and space flows into it with the speed $\\beta$. Light goes through space with the speed 1, as always. So near the hole its cones lean inwards, and at $r = 2M$, the dashed line, light that is sent outwards only just stays where it is. Farther in everything goes to the middle, whatever it does. $T$ is the time on the clocks of those who fall from rest far away.',
+    ideas: [
+      { title: 'Falling in', body: 'One who falls notices nothing at the horizon. From there to the middle it takes $4M/3$ of his own time, and no rocket makes it longer than $\\pi M$.' },
+      { title: 'What others see', body: 'One who hovers outside sees the signals of one who falls come more and more slowly, and redder. The last ones, sent just before the horizon, take for ever, and those from inside never arrive. Between two who hover at $r_1$ and $r_2$ light is stretched too: $1 + z = \\sqrt{(1 - 2M/r_2)/(1 - 2M/r_1)}$.' },
+      { title: 'The diagram of Penrose', body: 'The other view shows all of space and time at once, with light at 45° everywhere. Outside is a square on its corner, and inside is the triangle above it. Its upper side is the middle of the hole: no longer a place but a moment, which comes for everyone in there.' },
+      { title: 'Without a mass', body: 'At $M = 0$ there is no hole, and this is exactly the plane of Minkowski.' },
+    ],
+    missing: 'One direction of space only, and no angles, circles or areas. The white hole and the other universe of the full solution are left out, for a star that falls together makes neither. No point is nearer to the middle than $0.01$, and nothing joins the two sides of the hole. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/horizon.rs, and planes/lorentz.rs for every spacetime of this kind.',
+  },
+  {
+    id: 'car',
+    name: 'Car',
+    model: 'Places with a heading, and ways that turn no more sharply than a circle of radius $r$',
+    tools: 'Points, cars, the shortest way from one car to another, what is in reach of a car, points on a way, and lengths.',
+    summary: 'A car stands on a point, the middle of its rear axle, and looks in some direction. It goes straight on or turns, but never sideways, and never more sharply than on its turning circle. So how far two cars are from each other depends on where they look, and the place beside a car is a long way off. Drag a car by its point, and pull its front to turn it.',
+    ideas: [
+      { title: 'Forwards only', body: 'The shortest way has at most three stretches, as Dubins found in 1957: an arc, a straight stretch and an arc, or three arcs. Back is not as far as there. To turn round on the spot takes $7\\pi r/3$.' },
+      { title: 'With reverse', body: 'Reeds and Shepp found in 1990 that five stretches with two changes of gear are enough. It is never longer than forwards only, and back is as far as there. To turn round on the spot now takes only $\\pi r$: three arcs of 60°, as in a narrow street.' },
+      { title: 'What is in reach', body: 'Forwards only a car comes last to what is right beside it, inside of its turning circles, for it has to go away first. With reverse it gets everywhere, but slowly to the side: a short drive of the length $s$ goes only about $s^2/4r$ sideways.' },
+      { title: 'In space', body: 'In 3D the heading is the height. A turn climbs or falls as steeply as the turning circle allows, and straight on is level. At each place only the directions in one plane are open, and still a car gets everywhere: this is what makes the geometry a sub-Riemannian one.' },
+    ],
+    missing: 'No lines, circles, angles, areas or intersections, and nothing stands in the way of a car. A way jumps when another kind of way becomes the shortest. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/car, with the ways in ways.rs and the regions in reach.rs.',
   },
   {
     id: 'origami',

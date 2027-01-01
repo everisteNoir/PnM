@@ -9,7 +9,8 @@
 //! The chart of the ring is a rectangle with its sides glued. Lines and circles are kept as they run on over the sides,
 //! and are brought back into the rectangle where a point of them is asked for or they are drawn.
 
-use crate::conformal::{dot, left, turned, Field, Join, Node, Shape};
+use crate::carry::{spread, Sides};
+use crate::conformal::{dot, left, turn_between, turned, Field, Join, Node, Shape};
 use crate::geometry::{GeometryConfig, GeometryFamily, SurfaceKind};
 use crate::measure::{lower_side, Dimension, Measurement, Quantity, DIMENSION_OFFSET_PX};
 use crate::{Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2};
@@ -846,7 +847,7 @@ impl Construction {
 
     /// What the lengths are stretched by: the surface, or the holes as the document has them. Their centres are free
     /// points, so they do not depend on the metric.
-    fn field(&self) -> Field {
+    pub(crate) fn field(&self) -> Field {
         if let Some(surface) = self.geometry.surface {
             let neck = surface.kind == SurfaceKind::Wormhole && surface.size > 0.0;
             return Field {
@@ -1343,6 +1344,43 @@ impl Construction {
             })
             .collect();
         self.riemann_tints(&places)
+    }
+
+    /// How long the way round a polygon is.
+    pub(crate) fn riemann_round(&self, polygon: ObjectId) -> Option<f64> {
+        let solved = self.riemann_solution();
+        Some(
+            solved
+                .polygons
+                .get(&polygon)?
+                .iter()
+                .map(|j| j.length)
+                .sum(),
+        )
+    }
+
+    /// The sides of a polygon for an arrow to be carried along, with by how much they turn in the drawing, and whether they
+    /// go round clockwise.
+    pub(crate) fn riemann_ways(&self, polygon: ObjectId) -> Option<(Sides, (f64, bool))> {
+        let solved = self.riemann_solution();
+        let (field, sides) = (&solved.field, solved.polygons.get(&polygon)?);
+        let runs = outline(sides)?;
+        let turn = runs
+            .iter()
+            .flat_map(|run| run.windows(2))
+            .map(|w| turn_between(w[0].way, w[1].way))
+            .sum();
+        let round: f64 = runs
+            .iter()
+            .flat_map(|run| run.windows(2))
+            .map(|w| w[0].at.x * w[1].at.y - w[0].at.y * w[1].at.x)
+            .sum();
+        let lengths: Vec<f64> = sides.iter().map(|j| j.length).collect();
+        let ways = spread(&lengths, |side, s| {
+            let node = field.along(&sides[side].nodes, s);
+            (field.wrap(node.at), node.way)
+        });
+        Some((ways, (turn, round < 0.0)))
     }
 
     pub(crate) fn riemann_angles(&self) -> Vec<(ObjectId, Vec2, f64, f64, f64)> {

@@ -320,7 +320,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 
 /* ---- Phase 3: import report, drop target, tool parameters ---- */
 .stage.drag-over::after { content: 'Drop a .ggb or .json file to open it'; position: absolute; inset: 14px; display: grid; place-items: center; border: 1px dashed rgba(255,255,255,.55); border-radius: 18px; background: rgba(0,0,0,.55); color: #fff; font-size: 15px; letter-spacing: .02em; pointer-events: none; z-index: 20; animation: fade-up .4s var(--ease) both; }
-.menu small { margin-left: auto; opacity: .5; font-size: 10.5px; }
+.menu small { margin-left: auto; flex: none; white-space: nowrap; opacity: .5; font-size: 10.5px; }
 .hint .param { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; color: rgba(255,255,255,.7); }
 .hint .param input { width: 64px; padding: 2px 6px; color: #fff; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.25); border-radius: 8px; font: inherit; }
 .report { border-radius: 16px; position: absolute; left: 14px; bottom: 74px; width: min(420px, calc(100vw - 28px)); max-height: 46vh; overflow: auto; padding: 14px 16px; z-index: 15; animation: fade-up .5s var(--ease) both; font-size: 12.5px; line-height: 1.45; }
@@ -342,6 +342,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px
 .flyout { bottom: auto; top: calc(100% + 14px); transform-origin: top center; animation-name: flyout-down; }
 @keyframes flyout-down { from { opacity: 0; transform: translateY(-10px) scale(.94); } to { opacity: 1; transform: none; } }
 .hint { bottom: auto; top: 84px; }
+/* What an example shows takes a few lines: not one as wide as the screen. */
+.hint > span:not(.turning, .formula) { display: inline-block; max-width: min(100%, 620px); line-height: 1.5; text-wrap: balance; }
+.hint > span.told { padding: 7px 14px; border-radius: 16px; color: var(--text); text-shadow: none; background: var(--glass-solid); border: 1px solid var(--line); }
 @media (max-width: 760px) {
   .dock { top: 64px; bottom: auto; }
   .hint { top: 126px; }
@@ -501,8 +504,10 @@ html, body { touch-action: manipulation; }
 .finish-chip.in-space { bottom: calc(var(--above-bend, 28px) + 56px); }
 .unfold-bar.finish-chip { width: min(330px, calc(100vw - 32px)); box-sizing: border-box; padding: 8px 20px; border-radius: 18px; }
 .unfold-bar .time-slider { flex: 1; }
-.finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; }
-.finish-chip button:first-child:not(:last-child) { color: #000; background: #fff; }
+.finish-chip button { min-height: 40px; padding: 0 18px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .08); font: inherit; font-size: 13px; white-space: nowrap; }
+.finish-chip:not(.many) button:first-child:not(:last-child), .finish-chip.many .ready { color: #000; background: #fff; }
+/* With four buttons it still fits a phone. */
+@media (max-width: 420px) { .finish-chip.many { gap: 4px; } .finish-chip.many button { padding: 0 11px; font-size: 12.5px; } }
 .unfold-bar.finish-chip .bend-marks button { min-height: 0; padding: 2px 4px; color: var(--muted); background: none; font-size: 10.5px; }
 .unfold-bar.finish-chip .bend-marks button.current { color: #fff; }
 .zoom-pill button.on { background: rgba(255, 255, 255, .12); }
@@ -525,6 +530,8 @@ html, body { touch-action: manipulation; }
   .finish-chip { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 108px); }
   /* Four lines of it end below the panels. */
   .hint { top: auto; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 54px); max-width: calc(100vw - 24px); line-height: 1.35; }
+  /* Under the toolbar, where there is room for more than one line. */
+  .hint > span.told { position: fixed; top: 122px; left: 12px; right: 12px; max-width: none; width: fit-content; margin: 0 auto; }
   .hint .formula, .hint .formula .param { width: 100%; margin-left: 0; }
   .hint .formula .param { flex: 1; min-width: 0; white-space: nowrap; }
   .hint .formula .param input[type=text] { flex: 1; min-width: 0; }
@@ -833,6 +840,10 @@ button:focus-visible { outline-color: var(--accent); }
 .outlines button { font-size: 11px; color: var(--muted); padding: 4px 10px; border-radius: 6px; text-align: left; transition: color .18s, background .18s; }
 .outlines button:hover { color: #fff; }
 .outlines button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+.views { display: flex; justify-content: center; gap: 3px; }
+.views button { font-size: 11px; color: var(--muted); padding: 4px 12px; border-radius: 6px; transition: color .18s, background .18s; }
+.views button:hover:not(:disabled) { color: #fff; }
+.views button.current { color: #fff; background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
 /* The panel folded: one pill where it stands, which keeps showing K while the plane bends. */
 .bend-fold i { width: 6px; height: 6px; border: solid currentColor; border-width: 1px 0 0 1px; rotate: 45deg; translate: 0 2px; }
 .bend-fold { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; border-radius: 6px; color: var(--muted); }

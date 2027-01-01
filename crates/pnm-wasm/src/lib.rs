@@ -1541,6 +1541,13 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Turns the direction of a circle or line of the plane of Laguerre round.
+    pub fn turn_round(&mut self, id: u32) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| c.turn_round(oid(id)))
+            .map_err(js_error)
+    }
+
     /// Pulls such an object by a place on it: `[fromX, fromY, toX, toY]` from where it was taken hold of at the beginning of
     /// the drag, within `reach`, to where the pointer is now. One drag is one undo step.
     pub fn pull_built(&mut self, id: u32, way: &[f64], reach: f64) -> Result<(), JsValue> {
@@ -2480,6 +2487,57 @@ impl PnmEngine {
         self.construction.measure_name(oid(id))
     }
 
+    /// Whether a figure of this geometry can be tried in other positions.
+    pub fn can_try(&self) -> bool {
+        self.construction.can_try()
+    }
+
+    /// What held in many positions of the figure and not by how it is made: `[{ relation, objects }]`, with `line`, `point` or
+    /// `circle` for what the objects have in common.
+    pub fn always_true(&self) -> Result<String, JsValue> {
+        let found = self.construction.always_true().unwrap_or_default();
+        serde_json::to_string(&found).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The regions of places nearest to some points, or with `links` lines between those whose regions touch.
+    pub fn add_nearest(&mut self, points: Vec<u32>, links: bool) -> Result<u32, JsValue> {
+        let ids: Vec<_> = points.into_iter().map(oid).collect();
+        self.create(|c| c.add_nearest(ids, links))
+    }
+
+    /// Every diagram of nearest places: `id, cells, [point, x, y, n, [x, y] * n] * cells, runs, [n, [x, y] * n] * runs`.
+    pub fn nearest_regions(&self) -> Vec<f64> {
+        let flat = |run: &[pnm_core::Vec2], out: &mut Vec<f64>| {
+            out.push(run.len() as f64);
+            out.extend(run.iter().flat_map(|p| [p.x, p.y]));
+        };
+        let mut out = Vec::new();
+        for (id, regions) in self.construction.nearest_regions(self.view()) {
+            out.extend([f64::from(id.0), regions.cells.len() as f64]);
+            for (point, at, ring) in &regions.cells {
+                out.extend([f64::from(point.0), at.x, at.y]);
+                flat(ring, &mut out);
+            }
+            out.push(regions.runs.len() as f64);
+            regions.runs.iter().for_each(|run| flat(run, &mut out));
+        }
+        out
+    }
+
+    /// Every arrow carried round a polygon, per measurement: `id, n, [x, y, dx, dy] * n`, where it is on its way and where
+    /// it points.
+    pub fn carried_arrows(&self) -> Vec<f64> {
+        self.construction
+            .carried_arrows(self.view())
+            .into_iter()
+            .flat_map(|(id, arrows)| {
+                [f64::from(id.0), (arrows.len() / 4) as f64]
+                    .into_iter()
+                    .chain(arrows)
+            })
+            .collect()
+    }
+
     /// Every measurement as a flat list, per measurement: `id, value, x, y, n, [x, y] * n, m0, [x, y] * m0, m1, [x, y] * m1`.
     /// The value is NaN when currently undefined and `(x, y)` is where its label belongs. `n` is the
     /// number of points of its dimension line (0 when it has none), followed by the two gauge lines
@@ -3352,10 +3410,12 @@ impl PnmEngine {
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.has_own_plane()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);
             let direction = pnm_core::space::Vec3::new(*dx, *dy, *dz);
-            return self
-                .construction
-                .plane_under(origin, direction)
-                .map_or_else(Vec::new, |p| vec![p.x, p.y]);
+            let c = &self.construction;
+            let found = match near {
+                [x, y] => c.plane_under_held(origin, direction, Vec2::new(*x, *y)),
+                _ => c.plane_under(origin, direction),
+            };
+            return found.map_or_else(Vec::new, |p| vec![p.x, p.y]);
         }
         if let ([ox, oy, oz, dx, dy, dz], true) = (ray, self.construction.is_finite_plane()) {
             let origin = pnm_core::space::Vec3::new(*ox, *oy, *oz);

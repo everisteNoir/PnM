@@ -75,9 +75,7 @@ pub(crate) fn figure(
             runs.retain(|run| run.len() > 1);
             (!runs.is_empty()).then(|| Item::polyline(None, runs))
         } else if let Some(at) = positions.get(&object.id) {
-            let label = object.label.clone();
-            let label = label.unwrap_or_else(|| format!("P{}", object.id.0));
-            stand(*at).map(|place| Item::point(Some(label), place))
+            stand(*at).map(|place| Item::point(object.drawn_name(), place))
         } else if let (Some((value, at)), ObjectKind::Measure { quantity, .. }) =
             (measured.get(&object.id), &object.kind)
         {
@@ -99,6 +97,6 @@ pub(crate) fn figure(
         out.extend(item.map(|item| dressed(object, item)));
     }
     // A point stands over the lines through its place.
-    out.sort_by_key(|item| item.label.is_some());
+    out.sort_by_key(|item| matches!(item.kind, ItemKind::Point { .. } | ItemKind::Label { .. }));
     out
 }

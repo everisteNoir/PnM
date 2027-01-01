@@ -852,6 +852,7 @@ impl Construction {
                     | ObjectKind::Sector { .. }
                     | ObjectKind::Semicircle { .. }
                     | ObjectKind::Measure { .. }
+                    | ObjectKind::Nearest { .. }
                     | ObjectKind::Locus { .. }
                     | ObjectKind::Ellipse { .. }
                     | ObjectKind::Hyperbola { .. }

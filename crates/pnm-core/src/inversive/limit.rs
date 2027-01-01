@@ -6,7 +6,8 @@
 //! height over the plane, `1 / D`, is how large things are there. Where that is too small to be seen the search ends, and
 //! what is under it is a point of the limit set.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::{
     conj, product, sphere_run, times, Cycle, Mobius, Pencil, Spot, Track, EQUATOR, LEAST_CIRCLE_PX,
@@ -158,9 +159,42 @@ fn fixed(m: Mobius) -> Option<[Spot; 2]> {
     Some([of(half + root)?, of(half - root)?])
 }
 
+/// A hasher for small whole numbers. Tens of thousands of them are looked up for every picture, so it has to be quick, and
+/// nobody chooses them to be alike.
+#[derive(Default)]
+struct Quick(u64);
+
+impl Hasher for Quick {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let (whole, rest) = bytes.as_chunks::<8>();
+        for eight in whole {
+            self.write_i64(i64::from_le_bytes(*eight));
+        }
+        for byte in rest {
+            self.write_i64(i64::from(*byte));
+        }
+    }
+
+    fn write_i64(&mut self, number: i64) {
+        let mixed = (self.0 ^ number as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = mixed ^ (mixed >> 32);
+    }
+}
+
+type QuickState = BuildHasherDefault<Quick>;
+
 /// Which places, or circles, there have been.
 #[derive(Default)]
-struct Seen(HashMap<i64, Vec<[f64; 4]>>);
+struct Seen {
+    /// The last one of each bin.
+    bins: HashMap<i64, usize, QuickState>,
+    /// Each with the one before it in its bin.
+    all: Vec<([f64; 4], usize)>,
+}
 
 impl Seen {
     fn is_new(&mut self, v: [f64; 4]) -> bool {
@@ -168,15 +202,38 @@ impl Seen {
         let at = sum / (16.0 * ONE);
         let bin = at.floor();
         let beside = bin + if at - bin < 0.5 { -1.0 } else { 1.0 };
-        let close = |w: &[f64; 4]| v.iter().zip(w).all(|(a, b)| (a - b).abs() <= ONE);
-        let known = [bin, beside].iter().any(|bin| {
-            let there = self.0.get(&(*bin as i64));
-            there.is_some_and(|there| there.iter().any(close))
-        });
-        if !known {
-            self.0.entry(bin as i64).or_default().push(v);
+        for bin in [bin, beside] {
+            let mut next = self.bins.get(&(bin as i64)).copied().unwrap_or(NONE);
+            while next != NONE {
+                let (w, before) = self.all[next];
+                if v.iter().zip(w).all(|(a, b)| (a - b).abs() <= ONE) {
+                    return false;
+                }
+                next = before;
+            }
         }
-        !known
+        let before = self.bins.insert(bin as i64, self.all.len());
+        self.all.push((v, before.unwrap_or(NONE)));
+        true
+    }
+}
+
+/// Which strokes of the limit set there have been, by the squares as wide as a point of it that their ends are in. Many maps lead
+/// to the same one.
+struct Strokes<const N: usize> {
+    width: f64,
+    had: HashSet<[[i64; N]; 2], QuickState>,
+}
+
+impl<const N: usize> Strokes<N> {
+    fn new(width: f64) -> Self {
+        let had = HashSet::default();
+        Self { width, had }
+    }
+
+    fn is_new(&mut self, from: [f64; N], to: [f64; N]) -> bool {
+        let square = |at: [f64; N]| at.map(|v| (v / self.width).round() as i64);
+        self.had.insert([square(from), square(to)])
     }
 }
 
@@ -391,13 +448,19 @@ impl Group {
         });
         // Farther out the search has ended too early to say where the points are.
         let (half, far) = (DOT_PX / pixels, FAR.max(FAR_PX / pixels));
+        let mut strokes = Strokes::new(2.0 * half);
         for (at, end) in &found.limit {
             let Some(p) = within(*at, far) else {
                 continue;
             };
-            match end.and_then(|end| within(end, far)) {
-                Some(q) if q.distance(p) > half => add(&[p.x, p.y, q.x, q.y]),
-                _ => add(&[p.x - half, p.y, p.x + half, p.y]),
+            let end = end.and_then(|end| within(end, far));
+            let end = end.filter(|q| q.distance(p) > half);
+            let q = end.unwrap_or(p);
+            if strokes.is_new([p.x, p.y], [q.x, q.y]) {
+                match end {
+                    Some(q) => add(&[p.x, p.y, q.x, q.y]),
+                    None => add(&[p.x - half, p.y, p.x + half, p.y]),
+                }
             }
         }
         out
@@ -420,12 +483,17 @@ impl Group {
                 out.push((0..=8).map(corner).collect());
             }
         });
+        let mut strokes = Strokes::new(2.0 * DOT);
         for (at, end) in &found.limit {
             let p = at.on_sphere();
             let end = end.map(Spot::on_sphere).filter(|q| {
                 let way = q.sub(p).length();
                 way > DOT
             });
+            let q = end.unwrap_or(p);
+            if !strokes.is_new([p.x, p.y, p.z], [q.x, q.y, q.z]) {
+                continue;
+            }
             out.push(match end {
                 Some(q) => vec![p, q],
                 None => {
@@ -647,6 +715,29 @@ mod tests {
         for (i, copy) in copies.iter().enumerate() {
             assert!(known.iter().any(|c| same(*copy, *c)));
             assert!(!copies[..i].iter().any(|c| same(*copy, *c)));
+        }
+    }
+
+    #[test]
+    fn strokes_that_fall_on_each_other_are_drawn_once() {
+        // Mirrors that cross, but at no part of a full turn, have images over images.
+        let corners = [(1.2, 1.2), (-1.2, 1.2), (-1.2, -1.2), (1.2, -1.2)];
+        let group = mirrors(&corners.map(|(x, y)| circle(x, y, 1.3)));
+        let pixels = 60.0;
+        let drawn = group.draw(
+            Mobius::IDENTITY,
+            &Pencil {
+                pixels,
+                tolerance: 0.25,
+            },
+        );
+        let points = drawn.iter().filter(|v| !v.is_nan()).count() / 2;
+        let limit = found(&group, pixels).limit;
+        assert!(points < limit.len(), "{points} of {}", limit.len());
+        // And nothing is left out.
+        for p in limit.iter().filter_map(|(at, _)| at.at()) {
+            let near = |q: &[f64]| (q[0] - p.x).hypot(q[1] - p.y) * pixels < 3.0;
+            assert!(p.length() > 20.0 || drawn.windows(2).any(near), "{p:?}");
         }
     }
 

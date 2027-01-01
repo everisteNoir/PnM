@@ -99,6 +99,13 @@ export const FADING_SOLIDS = 2 ** 30;
 /** What is under the pointer on the globe: screen position, the direction from its centre, the nearest point and curve of the figure, and the plane position of the spot. */
 export interface GlobeHit { x: number; y: number; at?: number[] | null; point: number | null; curve: number | null; world: { x: number; y: number } | null }
 interface Screen { x: number; y: number; depth: number; }
+/** The part of a facet on the near half of a ball about the origin, so that a filled figure ends where the ball does. */
+const nearPart = (pts: Screen[]): Screen[] => (pts.every((p) => p.depth <= 0) ? pts : pts.flatMap((p, i) => {
+  const q = pts[(i + 1) % pts.length], own = p.depth <= 0 ? [p] : [];
+  if (p.depth <= 0 === q.depth <= 0) return own;
+  const t = p.depth / (p.depth - q.depth);
+  return [...own, { ...p, x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, depth: 0 }];
+}));
 interface Drawable { kind: 'point' | 'line' | 'polygon'; pts: Screen[]; /** A point of a curve of a finite plane. */ hollow?: boolean; /** How large its stroke or dot is beside the usual one. */ size?: number; /** Lines drawn in one stroke with this one, itself included, each with its own strength. */ strands?: { pts: Screen[]; dim: number; phase?: number }[]; depth: number; fade: number; open?: [boolean, boolean]; id?: number; color?: string; opacity: number; label?: string; textOnly?: boolean; dashed?: boolean; dashes?: number[]; bare?: boolean; own?: Drawable; dashPhase?: number; thin?: boolean; head?: boolean; dim?: number; ball?: { x: number; y: number; r: number }; unseen?: boolean; /** A piece of a cone, which is seen through. */ clear?: boolean; /** A face of a round solid. */ turned?: boolean; /** A line of the round solid of this number: its own faces do not hide it. */ self?: number; rings?: Screen[][]; skin?: boolean; shades?: number[]; fades?: number[]; /** The faces of a body that are laid down together. */ mesh?: Mesh; /** A part of a sheet of paper, which nothing is seen through. */ paper?: boolean; /** Its colour in pictures on white. */ pale?: string; shows?: number; /** That part is a fan of triangles about its first corner. */ fan?: boolean; }
 
 const DASHES = [6, 5];
@@ -487,6 +494,7 @@ export class Viewer3D {
   setData(data: SpaceData, animate = true, still = false): void {
     const before = this.data;
     this.data = data;
+    this.dense = data.items.reduce((runs, { kind }) => runs + (kind.type === 'polyline' ? kind.data.runs.length : 0), 0) > 48;
     this.cone = data.items.some((item) => item.body === 'cone');
     this.turned = data.items.some((item) => item.body === 'turned');
     this.onPaper = data.items.some((item) => item.paper);
@@ -980,6 +988,8 @@ export class Viewer3D {
 
   /** The scene size to fit whatever is shown, while one surface turns into another; `null` fits the scene. */
   held: number | null = null;
+  /** Keeps the size of the scene while something on a sheet is dragged, or the place under the pointer would run away from it. */
+  keepSize(on: boolean): void { this.held = on ? this.extent : null; }
   /** Whether the view always fits what is shown, as while a solid is folded. */
   snug = false;
   /** How much of the canvas a panel covers at the bottom, and the tools at the top while it does: the scene is shown in the middle of the rest. */
@@ -1524,7 +1534,7 @@ export class Viewer3D {
     const out: Drawable[] = [];
     for (const d of list) {
       if (d.ball || d.kind === 'point') { out.push(d); continue; }
-      if (d.kind === 'polygon') { if (d.depth <= 0) out.push(d); continue; }
+      if (d.kind === 'polygon') { const pts = nearPart(d.pts); if (pts.length > 2) out.push(pts === d.pts ? d : { ...d, pts }); continue; }
       const grid = !!d.thin; // the globe's own grid is hidden behind it, not dashed
       let run: Screen[] = [];
       let far = d.pts[0].depth > 0;
@@ -1945,7 +1955,7 @@ export class Viewer3D {
     if (occlude) list = this.dimBehindFaces(list);
     if (this.turned && !manim && (bundle || !animated)) list = roundFaces(list);
     if (bundle && !manim && !this.panes) list = this.mergedFigures(list);
-    if (bundle && (this.veil || this.sheet || this.onPaper)) list = this.bundled(list);
+    if (bundle && (this.veil || this.sheet || this.onPaper || this.dense)) list = this.bundled(list);
     list.forEach(visit);
   }
 
@@ -2193,6 +2203,8 @@ export class Viewer3D {
   /** Where the lines of an endless surface are drawn: they are long, and the graphics card strokes them many times faster
    *  than the 2D canvas. Made when first needed; null where there is no WebGL 2 (then the 2D canvas draws them). */
   private curveLayer: CurveLayer | null | undefined;
+  /** Whether the scene has so many lines that drawing each by itself would hold it up. */
+  private dense = false;
 
   /** The grid of a surface that goes on forever, under the figure on it. */
   private drawNet(ctx: CanvasRenderingContext2D, layer: CurveLayer | null): void {
@@ -2265,7 +2277,7 @@ export class Viewer3D {
     this.gridP = Math.max(0, Math.min(1, floor));
     if (floor > 0 && floor < 1) moving = true;
     this.axesP = ease(this.axesP, this.axes);
-    const layered = this.veil || this.sheet || this.copies.length || this.onPaper;
+    const layered = this.veil || this.sheet || this.copies.length || this.onPaper || this.dense;
     if (layered) this.makeCurveLayer();
     const layer = layered && this.curveLayer && !this.curveLayer.lost ? this.curveLayer : null;
     layer?.begin(width, height, dpr);
@@ -2544,7 +2556,14 @@ export class Viewer3D {
           const px = manim ? 16 : 11, laid = d.label?.includes('$') ? laidText(d.id!, d.label, ctx.font, px, 17, manim ? px : px * BESIDE_SANS) : null;
           if (laid) { if (laid.ready) paint(ctx, laid, p.x - laid.w / 2, p.y - laid.h / 2, ctx.font); return; }
           ctx.textAlign = 'center';
-          (d.label ?? '').split('\n').forEach((line, row, all) => ctx.fillText(line, p.x, p.y + (row - (all.length - 1) / 2) * 17));
+          // The line that is measured may run behind them; it is not to be seen between two words either.
+          ctx.strokeStyle = `rgba(${behind(manim ? '17,17,17' : '6,9,15')},.85)`;
+          ctx.lineWidth = manim ? 9 : 7;
+          (d.label ?? '').split('\n').forEach((line, row, all) => {
+            const y = p.y + (row - (all.length - 1) / 2) * 17;
+            ctx.strokeText(line, p.x, y);
+            ctx.fillText(line, p.x, y);
+          });
           ctx.textAlign = 'start';
           return;
         }

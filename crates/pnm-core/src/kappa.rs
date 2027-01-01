@@ -165,6 +165,14 @@ impl Kappa {
         self.from(a, u * (2.0 * self.tn(t / 2.0)))
     }
 
+    /// The point `t` from `a` going the way `u`, and the direction of the way there.
+    pub(crate) fn going(self, a: Vec2, u: Vec2, t: f64) -> (Vec2, Vec2) {
+        let w = u * (2.0 * self.tn(t / 2.0));
+        let d = Vec2::new(1.0, 0.0) + times(conj(a), w) * (-self.0 / 4.0);
+        let way = times(u, times(conj(d), conj(d)));
+        (self.from(a, w), way * (1.0 / way.length()))
+    }
+
     /// The direction at `a` of the shortest way to `b`, and its length; `None` when they are one point or
     /// opposite ones.
     pub(crate) fn way(self, a: Vec2, b: Vec2) -> Option<(Vec2, f64)> {
@@ -729,7 +737,7 @@ impl Construction {
         self.geometry.family == GeometryFamily::Curvature
     }
 
-    fn kappa(&self) -> Kappa {
+    pub(crate) fn kappa(&self) -> Kappa {
         Kappa(self.geometry.curvature.unwrap_or(0.0))
     }
 
@@ -791,6 +799,7 @@ impl Construction {
                 | ObjectKind::Translate { .. }
                 | ObjectKind::PointOn { .. }
                 | ObjectKind::Measure { .. }
+                | ObjectKind::Nearest { .. }
         )
     }
 
@@ -1247,6 +1256,8 @@ impl Construction {
                 | Quantity::CrossRatio
                 | Quantity::ParallelAngle
                 | Quantity::Corner
+                | Quantity::Turn
+                | Quantity::Redshift
                 | Quantity::Dot
                 | Quantity::Quadrance
                 | Quantity::Ratio => (None, None),

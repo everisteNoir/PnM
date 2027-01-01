@@ -6,7 +6,7 @@ It is a distance, but one that we do not know from paper. No side of a triangle 
 
 ## The picture
 
-The plane is a square of `p × p` squares, one for each last digit of `x` and of `y`. Each of them is again `p × p` squares, for the digit before the last, and so on, as deep as one zooms in. Two points are `1/pᵏ` apart when the smallest square that has both is `k` levels deep. For an odd `p` the digits are laid out from `−(p − 1)/2` to `(p − 1)/2`, so that 0 is in the middle; for 2 it is at the lower left corner.
+The plane is a square of `p × p` squares, one for each last digit of `x` and of `y`. Each of them is again `p × p` squares, for the digit before the last, and so on, as deep as one zooms in. The smaller ones come in as one gets closer, and fade away again as one goes back. Two points are `1/pᵏ` apart when the smallest square that has both is `k` levels deep. For an odd `p` the digits are laid out from `−(p − 1)/2` to `(p − 1)/2`, so that 0 is in the middle; for 2 it is at the lower left corner.
 
 The squares of the first level stand as the points of the [finite plane](../FINITE.md) do, and a figure seen by its last digits alone is a figure there.
 
@@ -40,6 +40,8 @@ In the order of picking, as objects of the engine:
 
 Each number has the count of its digits that are known. Dividing by `p` costs one, so the meeting of two lines whose directions are close is known to fewer digits than the points. The engine says how many, and never draws or measures more: two points that agree in all digits that are known of them have no distance.
 
+**Duplicate** adds the same small multiple of a power of `p` to all numbers of the figure. That changes no distance, so the copy is as large as the figure; it lands where the two can be told apart on the screen, and never on a point that is there.
+
 ## Setting: p
 
 `{"padic": {"p": 3}}`, one of 2, 3, 5 and 7, and 3 to begin with. A free point keeps its two numbers, the ones closest to 0 that have its digits, and is drawn where these are to the other base. Nothing lies between two primes, so the figure goes from one picture to the other in one step.
@@ -52,7 +54,6 @@ The height is the count of digits. Every square has a node over its middle, tied
 
 - No order, so no segments, rays, polygons, angles or areas.
 - No circle with a line or another circle in common: they share whole squares and not single points.
-- A copy of a figure is laid on the figure itself, for a step across the paper is no step in this plane.
 - GeoGebra export is not offered. SVG, PDF, TikZ and PNG show the squares down to 12 pixels.
 
 ## What the app can ask
@@ -61,8 +62,9 @@ The height is the count of digits. Every square has a node over its middle, tied
 
 | What | With | Answer |
 |---|---|---|
-| `grid` | `x0, y0, x1, y1, step` | The outlines of the squares of the plane in that window, the largest first, of every level whose squares are no smaller than a quarter of `step`. Each begins with NaN and then 1 for a square of the deepest of these levels, which fades in, else 0 |
-| `squares` | `id, pixels per unit, x0, y0, x1, y1` | The squares of a line in that window, as small as 3 pixels, as `x, y, half, level`: the middle, half the side, and how deep it is; of a circle its square; of a triangle its one or two, the larger first. `curves` has the same for the whole plane as outlines, with no more than 800 of a line, so for what is zoomed in ask here |
+| `grid` | `x0, y0, x1, y1, pixels per unit` | The outlines of the squares of the plane in that window, the largest first, of every level whose squares have at least 12 pixels. Each begins with NaN and then minus its strength: squares come in from 12 pixels on and are there in full at 24 |
+| `squares` | `pixels per unit, x0, y0, x1, y1` | Every line in that window: its `id`, how many places follow, and these. They are the outlines of its squares, each after NaN and minus its strength: the smallest ones, which come in from 2 pixels on, and while they do, the ones they are in. `curves` has the same for the whole plane, with no more than 800 squares of a line, so for what is zoomed in ask here |
+| `squares` | `id, pixels per unit, x0, y0, x1, y1` | The squares of one line in that window, as small as 3 pixels, as `x, y, half, level`: the middle, half the side, and how deep it is; of a circle its square; of a triangle its one or two, the larger first |
 | `place` | `x, y, pixels per unit` | The point that a place of the picture means: the digits that can be seen there, and then 0. Ask this before a point is added or dragged, so that it has simple numbers |
 | `preview` | `kind, x0, y0, x1, y1` | The line (`kind` 1) through two places that are not in the figure yet, or the circle (3), as outlines with NaN, NaN between them |
 | `number` | `id` of a point | How many digits are known, and then `x, y` for each of them, the last one first |

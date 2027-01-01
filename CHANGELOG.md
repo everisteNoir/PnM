@@ -6,24 +6,49 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **Always true**, in the panel of the objects: the figure is tried in 24 other positions, and what held in all of them is listed, such as three heights through
+  one point, three centres on one line or six points on one circle. What is so by how the figure is made is left out. Pick one to see it. It is a trial and not a
+  proof, in the Euclidean and the hyperbolic plane and on the sphere.
+- **Regions nearest to each point** (Voronoi) and **Triangles between neighbours** (Delaunay), under Polygon: choose any number of points and press Enter, or select
+  them first and take the tool. They go by the distance of the geometry in use: the Euclidean and the hyperbolic plane, the sphere, planes between them, the normed
+  planes, also in a wind, and the Hilbert geometries. They are in the globe and in exports too.
 - **A map of the geometries.** Beside the list there is now a **Map**: the nine planes stand in the middle, and a frame round each larger kind, Riemann,
   Finsler and Lorentz, shows what belongs to what. In every tile the same triangle stands in its circle, built by the engine in that geometry. Point at
   one and those it is related to light up, with a line that says why. What is planned is there too, dimmed.
 - **Affine.** Euclid without ruler and angles. Drag one of the two arrows and the whole figure follows, as if it were seen at a slant: circles and
   ellipses are one, and what is parallel, a middle or a ratio on a line stays. Tools for the ratio of lengths on one line or on parallels and of areas,
-  for the affine map that takes three points to three others, and for the ellipse of Steiner in a triangle.
+  for the affine map that takes three points to three others, and for the ellipse of Steiner in a triangle. Exports that show a grid have it at the
+  same slant. The coordinates of a point are counted along the arrows, so they stay while an arrow is dragged.
 - **Moulton.** Falling lines break at the axis. Two points still have one line, but the theorem of Desargues fails. The slider **Bend** goes from
   straight lines to ones three times as steep. See `docs/planes/moulton.md`.
 - **Two-holed torus.** An octagon whose opposite sides are glued. The slider **Flat** says how much of its curvature lies in the one corner: none, and it
   is a piece of the hyperbolic plane; all, and it is flat with an angle of 6π there. In 3D it folds into the surface with two holes. See
   `docs/planes/double_torus.md`.
 - **Tropical.** The larger of two numbers takes the place of their sum. A line is three rays from one point, two lines always meet once, and five points
-  have one conic. Conics and cubics can be pulled by an edge or a vertex, the slider **Thin** goes there from ordinary lines on logarithmic paper, and in
-  3D the curve is the edge of a roof. See `docs/planes/tropical.md`.
+  have one conic. Conics and cubics can be pulled by an edge or a vertex, and points on them go along without a jump; the slider **Thin** goes there
+  from ordinary lines on logarithmic paper, and in 3D the curve is the edge of a roof. See `docs/planes/tropical.md`.
 - **p-adic.** Two numbers are close when their last digits agree. Every triangle has two equal sides, every point of a circle is its centre, and two
-  lines can miss each other though they are not parallel. For p = 2, 3, 5 or 7, and in 3D the tree of digits. See `docs/planes/padic.md`.
+  lines can miss each other though they are not parallel. The plane is made of squares in squares, and zoomed in, up to 64 times, smaller and smaller
+  ones come in. A duplicate is as large as its original and lands beside it. For p = 2, 3, 5 or 7, and in 3D the tree of digits. See
+  `docs/planes/padic.md`.
+- **Carry an arrow round.** In the hyperbolic plane, on the sphere and in every curved Riemann space the group Measure has a tool that carries an arrow
+  round a polygon without ever turning it. It comes back turned all the same, by just the curvature inside, and the picture shows it on its way.
+- **Expanding universe.** A new folder, **Lorentz**, for geometries of space and time. Galaxies stand still and yet drift apart, for space grows under them,
+  and you shape by hand how fast. Light cones, signals between two galaxies with their redshift, and both horizons: how far one sees, and what will never
+  be seen. In 3D the universe is rolled up and as wide as it is at each time. See `docs/planes/universe.md`.
+- **Event horizon.** A black hole stands in the middle and space flows into it, so that light cones lean inwards and past the horizon nothing comes out. A
+  body falls in, a clock hovers outside, and the signals between them come ever more slowly until they stop. The slider **Mass** goes down to 0, which is
+  Minkowski's plane, and **Penrose** turns the picture into the diagram in which light goes at 45° everywhere. In 3D the cones stand round the hole. See
+  `docs/planes/horizon.md`.
+- **Laguerre.** Circles and lines go in a direction, and a point is a circle of radius 0. The slider **Grow** lets all radii grow together, and what touches
+  goes on touching. Three lines have exactly one circle that goes along all of them, two circles have at most two common tangents, and a tool turns a
+  direction round. In 3D a circle is a point as high as its radius. See `docs/planes/laguerre.md`.
+- **Car.** A new folder, **Sub-Riemannian**, for geometries where only some ways are open. A place is a car with a heading, which never goes sideways and turns no
+  more sharply than on its **turning circle**. Move cars and turn them by hand: the shortest way from one to another follows, forwards only or with
+  reverse, and so does the region that is in reach. In 3D the heading is the height. With no turning circle it is Euclid. See `docs/planes/car.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
-  pile up. See `docs/planes/limit_set.md`.
+  pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. **Add a map** puts a
+  Möbius map among the mirrors, or takes maps alone. See `docs/planes/limit_set.md`.
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool
   for each of the seven axioms, **O1** to **O7**, on the keys F and 2 to 7: drag what is to land to where it lands, or tap the one and then the other,
   and the paper is folded under the hand. Every fold there is gets found, up to three; each can be tried before it is taken. So paper can cut an
@@ -276,6 +301,9 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **Examples** are in the same folders as the geometries, each with the icon and the name of its own; the folder of the geometry you are in is open. An example
+  says what it shows and what to drag when it opens.
+- The command palette (`Ctrl K`) finds every geometry and every example by name.
 - **The list of geometries is in new folders:** Riemann goes from place to place and Finsler from direction to direction, then come those
   without lengths, those of other numbers, and the constructions. In each folder they go from the nearest to Euclid outwards. What was called
   Hexagonal is now **Shaped norm**. Old drawings open as before.
@@ -352,6 +380,9 @@ All notable changes to PnM are documented here.
 
 ### Performance
 
+- Scenes in space with very many lines are drawn on the graphics card, in one stroke for all lines that look alike: the limit set, the packing of circles, and
+  the finite and the p-adic planes.
+- A limit set whose mirrors overlap is worked out faster, and what falls on the same pixel is drawn once.
 - **Folding paper is lighter.** What of the figure lies on which part of the paper is found once and kept until the drawing changes, and creases that
   are hidden are not worked out. The engine takes about a quarter of the time for each frame of a fold, and the picture is the same.
 - **Dragging K and choosing a geometry are smoother in Firefox.** Every grid is drawn by the graphics card now, with the wave it comes and goes
@@ -380,9 +411,14 @@ All notable changes to PnM are documented here.
 
 ### Fixed
 
+- Numbers in space can be read where a line runs behind them, and in the tree of the p-adic plane a distance stands where the branches part.
+- On the Manim globe a filled figure that reaches behind the ball ended in teeth. It now ends where the ball does.
 - The area of a circle that goes round a black hole was a number far too large. It is now that of the ring between the circle and the hole, whose inner edge
   is drawn too.
 - With a panel open, the surfaces of the 3D view lay lower than the lines on them.
+- In the Manim theme the prime of a name such as A′ is small and raised; it was as large as a letter.
+- A name hidden in the plane is hidden on the Riemann sphere too.
+- Conics through five points or given by an equation were missing in exports.
 - Menus give the key that fits the view, **0**: **F** takes a tool. It works in 3D too.
 - On a sheet of paper the menu no longer offers **Functions & equations**, which are not drawn there.
 - The row **Examples** of the menu had a switch beside its number, which switched nothing.

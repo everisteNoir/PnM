@@ -14,18 +14,19 @@ export type MapId = NineId | EntryId | PlannedId;
 
 export const cellNamed = (id: NineId): CkCell => CK_CELLS[NINE.indexOf(id)];
 export const nineOf = (cell: CkCell | null): NineId | null => (cell ? NINE[CK_CELLS.indexOf(cell)] : null);
+/** Every geometry that there is, by the name it has in plain letters. */
+export const PLACES: { id: MapId; name: string }[] = [
+  ...NINE.map((id) => ({ id, name: cellNamed(id).name })),
+  ...FOLDERS.flatMap(({ parts }) => parts.flatMap(({ rows }) => rows.map(({ id, name }) => ({ id, name: id === 'lp' ? 'ℓp' : name })))),
+];
 
 /** What is not open yet. `later` are those that nobody works on so far. */
 export interface Planned { id: PlannedId; name: string; says: string; icon: string; later?: true }
 export const PLANNED: Planned[] = [
   { id: 'closed', name: 'Closed spaces', says: 'See yourself from behind, in space', icon: '<path d="M4 8.500 12 4l8 4.500v7L12 20l-8-4.500Z" /><path d="M8.500 11 12 9l3.500 2v3L12 16l-3.500-2Z" /><path d="M4 8.500 8.500 11M20 8.500 15.500 11M12 20v-4" />' },
   { id: 'refraction', name: 'Refraction', says: 'Light bends at water and glass', icon: '<path d="M3 12h18" opacity=".6" /><path d="M5 3.500 12 12l3.500 8.500" /><path d="M12 5v14" stroke-dasharray="1.500 2.200" opacity=".6" />' },
-  { id: 'universe', name: 'Expanding universe', says: 'Galaxies at rest drift apart', icon: '<path d="M9.500 20.500c0-6-1-11-6-17M14.500 20.500c0-6 1-11 6-17M12 20.500v-17" /><ellipse cx="12" cy="20.500" rx="2.500" ry=".8" /><path d="M3.500 3.500c0 1.600 17 1.600 17 0" />' },
-  { id: 'horizon', name: 'Event horizon', says: 'Light cones tip over as you fall in', icon: '<path d="M9 3.500v17" stroke-dasharray="2 2" /><path d="M14 16l3-6.500 3 6.500M9 16l1-6.500 4 5M3.500 15l2-6 2 2" />' },
   { id: 'rotating', name: 'Rotating black hole', says: 'Quicker with the spin than against it', icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><path d="M12 4.500a7.500 7.500 0 1 1-6.500 3.700M12 4.500 9.500 3M12 4.500 9.800 6.500" />' },
-  { id: 'car', name: 'Car', says: 'You cannot park sideways', icon: '<rect x="6" y="9" width="12" height="6" rx="2" transform="rotate(-20 12 12)" /><path d="M4 20.500c4 0 4-4 8-4.500" stroke-dasharray="2 2" />' },
   { id: 'heisenberg', name: 'Heisenberg', says: 'A loop lifts you by the area in it', icon: '<path d="M12 20.500c-10-2-7-7 0-6.500s8 5 1 5.500" /><path d="M13 19.500c7-3 8-8 3-11.500S10 4 12 3.500" />' },
-  { id: 'laguerre', name: 'Laguerre', says: 'Circles and lines with a direction', icon: '<circle cx="8.500" cy="13" r="5" /><circle cx="17.500" cy="9" r="3" /><path d="M8.500 8 6.800 6.600M8.500 8 6.900 9.400" /><path d="M3 19.500 21 15" opacity=".6" />' },
   { id: 'sphere_line', name: '$S^2 \\times \\mathbb R$', says: 'A sphere at every height', icon: '<ellipse cx="12" cy="6" rx="5" ry="2.500" /><ellipse cx="12" cy="18" rx="5" ry="2.500" /><path d="M7 6v12M17 6v12" />', later: true },
   { id: 'hyperbolic_line', name: '$H^2 \\times \\mathbb R$', says: 'A hyperbolic plane at every height', icon: '<path d="M4 6c5 3 11 3 16 0M4 18c5-3 11-3 16 0M4 6v12M20 6v12M12 8.300v7.400" />', later: true },
   { id: 'nil', name: 'Nil', says: 'A space that twists as you go', icon: '<path d="M6 20V6M12 20V6M18 20V6" opacity=".5" /><path d="M3.500 17.500 20.500 13M3.500 12 20.500 7.500" />', later: true },
@@ -40,8 +41,8 @@ export const FRAMES: Frame[] = [
   { id: 'riemann', ...folder('riemann'), of: RIEMANN },
   { id: 'finsler', ...folder('finsler'), of: [...RIEMANN, 'lp', 'hexagonal', 'hilbert', 'rotating'] },
   { id: 'galilei', name: '', says: 'one time for everybody', of: ['co_minkowski', 'galilean', 'co_euclidean'], bare: true },
-  { id: 'lorentz', name: 'Lorentz', says: 'space and time, for each place', of: ['universe', 'horizon', 'de_sitter', 'minkowski', 'anti_de_sitter'] },
-  { id: 'subriemann', name: 'Sub-Riemannian', says: 'only some ways to go', of: ['car', 'heisenberg'] },
+  { id: 'lorentz', ...folder('lorentz'), of: ['universe', 'horizon', 'de_sitter', 'minkowski', 'anti_de_sitter'] },
+  { id: 'subriemann', ...folder('subriemann'), of: ['car', 'heisenberg'] },
   { id: 'unmeasured', ...folder('unmeasured'), of: ['affine', 'projective', 'moulton', 'inversive', 'laguerre'] },
   { id: 'numbers', ...folder('numbers'), of: ['finite', 'tropical', 'padic'] },
   { id: 'constructions', ...folder('constructions'), of: ['origami'] },

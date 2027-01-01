@@ -301,6 +301,15 @@ pub(crate) fn scene(construction: &Construction) -> Scene {
             } else {
                 (position, on_rim.is_some() || ideal_ids.contains(&object.id))
             };
+            // In a plane of Laguerre a point can have grown to a circle.
+            if let Some(run) = curves.get(&object.id) {
+                let runs = run.split(|p| !p.x.is_finite()).map(<[Vec2]>::to_vec);
+                scene.paths.push(ScenePath {
+                    runs: runs.collect(),
+                    filled: false,
+                    style: style(),
+                });
+            }
             let mut places = vec![position];
             // Opposite rim points of the projective disk are one point, so it is drawn at both.
             if disk && ideal {

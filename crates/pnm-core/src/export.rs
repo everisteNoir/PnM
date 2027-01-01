@@ -7,6 +7,7 @@
 use crate::export_folded::FoldedPaper;
 use crate::fold_arrows::FoldArrows;
 use crate::geometry::GeometryFamily;
+use crate::planes::PlaneConfig;
 use crate::tex::latex_line;
 use crate::typeset::{SceneShape, Stroke, Typeset};
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
@@ -399,6 +400,8 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
             | ObjectKind::CircleThroughThree { .. }
             | ObjectKind::Hyperbola { .. }
             | ObjectKind::Parabola { .. }
+            | ObjectKind::ConicFive { .. }
+            | ObjectKind::ConicMatrix { .. }
             | ObjectKind::Locus { .. }
             | ObjectKind::Envelope { .. }
             | ObjectKind::Parametric { .. } => {
@@ -820,6 +823,20 @@ fn scene_for(construction: &Construction, options: &ExportOptions) -> Result<Sce
         if let Some(arrows) = &options.arrows {
             crate::fold_arrows::add(c, arrows, options.theme, &mut scene);
         }
+        if let (true, Some(PlaneConfig::Affine(plane))) = (options.grid, c.geometry.plane) {
+            // The grid of an affine plane goes along its arrows: it is strokes of the picture, under all the others.
+            let span = scene.width().max(scene.height());
+            let step = grid_step(span / plane.u.length().min(plane.v.length()));
+            let ruling = SceneTexture {
+                strokes: plane.ruling(scene.min, scene.max, step),
+                style: Style {
+                    color: Some(palette(options.theme).grid.into()),
+                    width: Some(1.0),
+                    ..Style::default()
+                },
+            };
+            scene.textures.insert(0, ruling);
+        }
         Ok(scene)
     };
     if options.theme != Theme::Manim {
@@ -906,7 +923,7 @@ fn escape_xml(text: &str) -> String {
     out
 }
 
-/// Only the Euclidean plane and spacetime have a coordinate grid and axes, on screen and on paper.
+/// Only the Euclidean plane and spacetime have a square grid and axes, on screen and on paper.
 fn options_for(construction: &Construction, options: &ExportOptions) -> ExportOptions {
     let flat = matches!(
         construction.geometry.family,
@@ -1928,6 +1945,25 @@ mod tests {
         assert!(svg.contains("A&lt;&amp;&gt;"));
         assert!(!svg.contains("A<&>"));
         assert!(svg.contains("<polygon") && svg.contains("<line") && svg.contains("<circle"));
+    }
+
+    #[test]
+    fn a_conic_is_exported_however_it_was_made() {
+        let mut c = Construction::new();
+        let places = [(3.0, 0.0), (0.0, 2.0), (-3.0, 0.0), (0.0, -2.0), (1.8, 1.6)];
+        let points = places.map(|(x, y)| c.add_point(Vec2::new(x, y)).unwrap());
+        // Both are x² / 9 + y² / 4 = 1.
+        c.add_conic_through(&points).unwrap();
+        c.add_conic_equation([4.0, 0.0, 9.0, 0.0, 0.0, -36.0])
+            .unwrap();
+        let paths = build_scene(&c).unwrap().paths;
+        assert_eq!(paths.len(), 2);
+        for p in paths.iter().flat_map(|path| path.runs.iter().flatten()) {
+            assert!(
+                (p.x * p.x / 9.0 + p.y * p.y / 4.0 - 1.0).abs() < 1e-6,
+                "{p:?}"
+            );
+        }
     }
 
     #[test]

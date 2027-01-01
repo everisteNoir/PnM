@@ -62,6 +62,14 @@ pub enum GeometryFamily {
     Tropical,
     /// The plane whose points have p-adic coordinates (see `planes::padic`).
     Padic,
+    /// Space and time in which all lengths grow with time (see `planes::universe`).
+    Universe,
+    /// Space and time about a black hole (see `planes::horizon`).
+    Horizon,
+    /// Circles and lines with a direction, and which of them touch (see `planes::laguerre`).
+    Laguerre,
+    /// The plane of a car that has a turning circle (see `planes::car`).
+    Car,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

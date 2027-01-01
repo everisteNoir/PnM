@@ -126,10 +126,14 @@ export interface AngleObject { id: number; label?: string; hidden?: boolean; sty
 export interface LineAngleObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'line_angle'; data: { first: number; second: number } }; }
 /** What only one of the geometries with a module of its own can build: `what`, made of the objects `of`. */
 export interface BuiltObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'built'; data: { what: BuiltKind; of: number[]; numbers?: number[] } }; }
-export type BuiltKind = 'affine_image' | 'tropical_curve' | 'padic_triangle';
+export type BuiltKind = 'affine_image' | 'tropical_curve' | 'padic_triangle' | 'galaxy' | 'particle_horizon' | 'event_horizon' | 'signals' | 'faller' | 'hovering' | 'turned_line' | 'turned_circle' | 'touching_circle' | 'common_tangent' | 'car' | 'drive' | 'in_reach';
 /** Which of these are points. */
 const BUILT_POINTS: ReadonlySet<BuiltKind> = new Set(['affine_image']);
-export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'corner' | 'dot' | 'quadrance' | 'ratio'; targets: number[] } }; }
+/** Whether an object is a region with an inside. */
+export const isFilled = ({ kind }: GeometryObject): boolean => kind.type === 'polygon' || kind.type === 'sector' || (kind.type === 'built' && (kind.data.what === 'car' || kind.data.what === 'in_reach'));
+/** The regions of places nearest to some points, or the lines between those whose regions touch. */
+export interface NearestObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'nearest'; data: { points: number[]; links?: boolean } }; }
+export interface MeasureObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'measure'; data: { quantity: 'distance' | 'length' | 'perimeter' | 'area' | 'radius' | 'slope' | 'cross_ratio' | 'parallel_angle' | 'corner' | 'dot' | 'quadrance' | 'ratio' | 'turn' | 'redshift'; targets: number[] } }; }
 export interface TraceObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'locus'; data: { tracer: number; mover: number } } | { type: 'envelope'; data: { path: number; mover: number } }; }
 export interface TangentAtObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'tangent_at'; data: { point: number } }; }
 export interface ImplicitObject { id: number; label?: string; hidden?: boolean; style?: ObjectStyle; kind: { type: 'implicit'; data: { expression: string; /** The objects its names mean. */ refs?: [string, number][] } }; }
@@ -149,7 +153,7 @@ export interface CircleCompassObject { id: number; label?: string; hidden?: bool
 /** A part of a line that is folded for good, between the lines `from` and `to` that cross it (`null` for its end). */
 export interface FoldedPart { way: 'mountain' | 'valley'; /** How far it is folded when all is, in degrees; half a turn without it. */ angle?: number; from?: number | null; to?: number | null }
 export type GeometryObject = { layer?: number; folds?: FoldedPart[] } & (
-  | BuiltObject | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
+  | BuiltObject | NearestObject | TextObject | ParametricObject | PerspectivityObject | InvolutionObject | LimitingParallelObject | HorocycleObject | HypercycleObject | CommonPerpendicularObject | PointOnObject | ArcObject | SectorObject | SemicircleObject | ConicObject | AngleObject | LineAngleObject | MeasureObject | TraceObject | TangentAtObject | FunctionObject | ImplicitObject | GraphAreaObject | CircleCompassObject
   | CircleRadiusObject
   | TangentObject
   | PerpendicularBisectorObject
@@ -196,14 +200,18 @@ export function isPointObject(object: GeometryObject): boolean {
 /** How far, in pixels each way, a name may be put from its usual place (`MAX_NAME_OFFSET` in the engine). */
 export const NAME_REACH = 120;
 
-const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'limit_set', 'graph_area']);
+const UNNAMED_KINDS = new Set(['polygon', 'angle', 'line_angle', 'measure', 'text', 'hole', 'beam', 'flow', 'steiner_chain', 'gasket', 'limit_set', 'nearest', 'graph_area']);
 
 /** A curve whose name can stand beside it on the figure (`is_named_curve` in the engine). */
 export const isNamedCurve = (object: GeometryObject): boolean => !isPointObject(object) && !UNNAMED_KINDS.has(object.kind.type);
 
+/** What only one geometry builds and is a line or circle all the same, by the kind that it is coloured and listed like. */
+const BUILT_LIKE: Partial<Record<BuiltKind, GeometryObject['kind']['type']>> = { turned_line: 'line', turned_circle: 'circle', touching_circle: 'apollonius', common_tangent: 'tangent' };
+/** The kind of an object, or the one that it is like. */
+export const likeKind = ({ kind }: { kind: { type: string; data?: unknown } }): string => (kind.type === 'built' ? BUILT_LIKE[(kind.data as BuiltObject['kind']['data']).what] : undefined) ?? kind.type;
 const STRAIGHT_KINDS = new Set(['line', 'segment', 'ray', 'perpendicular', 'parallel', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'limiting_parallel', 'common_perpendicular', 'polar', 'conic_polar', 'null_line', 'paper_edge', 'fold', 'fold_layer']);
 /** A line, a segment or a ray, on whose middle marks can stand (`is_straight` in the engine), and an angle, which has marks of its own. */
-export const isStraight = (object: GeometryObject): boolean => STRAIGHT_KINDS.has(object.kind.type);
+export const isStraight = (object: GeometryObject): boolean => STRAIGHT_KINDS.has(likeKind(object));
 export const isAngle = (object: GeometryObject): boolean => object.kind.type === 'angle' || object.kind.type === 'line_angle';
 
 /** An inequality is kept as an equation is, only without the `=` that makes one. */
@@ -265,7 +273,7 @@ export interface Construction {
   metadata?: { title?: string; generator?: string; source?: { format: string; file_name?: string; skipped?: unknown[] } };
   objects: GeometryObject[];
   /** Absent means Euclidean. */
-  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic'; model: string; /** The sheet of an origami document. */ paper?: PaperConfig; /** The prime a finite plane counts by, from 3 to 23. */ finite?: { p: number }; /** The settings of a geometry with a module of its own (see planes.ts), under its name. */ plane?: { affine?: AffineFrame } & Record<string, Record<string, number | Vec2>>; /** The solid whose surface the plane is, and the length, width and height of a box. */ polyhedron?: { kind: PolyhedronKind; size?: [number, number, number] }; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** Whether cosmic strings stand in a Riemannian plane, and not black holes. */ strings?: boolean; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring' | 'wheel'; size: number; /** The outline of a potter's wheel. */ outline?: Vec2[] }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean }; /** Whether a spherical document is shown in 3D as space, the 3-sphere, rather than as the globe. */ space?: boolean };
+  geometry?: { family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car'; model: string; /** The sheet of an origami document. */ paper?: PaperConfig; /** The prime a finite plane counts by, from 3 to 23. */ finite?: { p: number }; /** The settings of a geometry with a module of its own (see planes.ts), under its name. */ plane?: { affine?: AffineFrame } & Record<string, Record<string, number | Vec2 | Vec2[]>>; /** The solid whose surface the plane is, and the length, width and height of a box. */ polyhedron?: { kind: PolyhedronKind; size?: [number, number, number] }; /** How the picture of an inversive plane is moved: how far along its flow, of which kind, and the turn of the Riemann sphere. */ motion?: { flow: number; kind?: FlowKind; ball?: number[] }; /** The norm of a normed plane: ℓp with `q = 1/p` (absent is 0, ℓ∞), the regular hexagon, or a shaped unit circle; and the wind that carries that off, if there is one. */ gauge?: { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: Vec2 }; /** Whether cosmic strings stand in a Riemannian plane, and not black holes. */ strings?: boolean; /** The domain of a Hilbert geometry, and whether it measures Funk's distance. */ domain?: { kind: DomainKind; funk?: boolean; corners?: { x: number; y: number }[] }; /** The chosen curvature of a bent plane and the unit it is counted in; absent means the family's own value. */ curvature?: number; unit?: number; /** The two numbers of a Cayley–Klein plane: the curvature of distances and the kind of angle. */ signature?: { k1: number; k2: number }; /** The curved surface of a Riemannian plane; without one it is the plane of the black holes. */ surface?: { kind: 'wormhole' | 'saddle' | 'ring' | 'wheel'; size: number; /** The outline of a potter's wheel. */ outline?: Vec2[] }; /** The kaleidoscope the figure is repeated in. */ symmetry?: { p: number; q: number; turns?: boolean; /** Without its tiles. */ plain?: boolean }; /** Whether a spherical document is shown in 3D as space, the 3-sphere, rather than as the globe. */ space?: boolean };
   constraints?: { type: string; data: Record<string, number> }[];
   /** Drawing layers that are hidden or locked, one bit per layer. */
   hidden_layers?: number;
@@ -276,9 +284,9 @@ export type Tool =
   | 'select' | 'point' | 'line' | 'circle' | 'segment' | 'ray' | 'midpoint' | 'intersection' | 'perpendicular' | 'parallel'
   | 'circle_radius' | 'tangent' | 'point_on' | 'arc' | 'sector' | 'semicircle' | 'function' | 'ellipse' | 'hyperbola' | 'parabola' | 'conic_five' | 'conic_tangents' | 'tangent_at' | 'locus' | 'envelope' | 'angle' | 'angle_lines' | 'vector'
   | 'text' | 'perspectivity' | 'involution' | 'tangent_line' | 'horocycle' | 'hypercycle' | 'measure_parallel_angle'
-  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio' | 'measure_quadrance' | 'measure_ratio' | 'measure_compare' | 'affine_map' | 'steiner_ellipse' | 'tropical_conic' | 'tropical_cubic' | 'padic_triangle'
+  | 'measure_distance' | 'measure_length' | 'measure_perimeter' | 'measure_area' | 'measure_radius' | 'measure_slope' | 'measure_cross_ratio' | 'measure_quadrance' | 'measure_ratio' | 'measure_compare' | 'measure_turn' | 'affine_map' | 'steiner_ellipse' | 'tropical_conic' | 'tropical_cubic' | 'padic_triangle' | 'galaxy' | 'particle_horizon' | 'event_horizon' | 'signals' | 'faller' | 'hovering' | 'turn_round' | 'touching_circle' | 'common_tangents' | 'car' | 'drive' | 'in_reach'
   | 'inversion' | 'circumcentre' | 'incentre' | 'orthocentre' | 'centroid'
-  | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
+  | 'nearest_regions' | 'neighbours' | 'harmonic' | 'quadrangle' | 'projective_map' | 'infinity_point'
   | 'constrain_on_ellipse' | 'constrain_on_hyperbola' | 'constrain_on_parabola' | 'constrain_on_conic'
   | 'constrain_fixed' | 'constrain_horizontal' | 'constrain_vertical' | 'constrain_distance' | 'constrain_parallel' | 'constrain_perpendicular' | 'constrain_equal'
   | 'perpendicular_bisector' | 'angle_bisector' | 'circle_three' | 'polygon' | 'reflect' | 'rotate' | 'translate' | 'dilate'
@@ -367,6 +375,14 @@ export interface PnmEngine {
   add_line_angle(first: number, second: number): number;
   add_measure(quantity: string, targets: number[] | Uint32Array): number;
   /** Flat list, see `readMeasurements` in measure.ts; the value is NaN while undefined. */
+  /** Whether a figure of this geometry can be tried in other positions, and what held in all of them: `[{ relation, objects }]`. */
+  can_try(): boolean;
+  always_true(): string;
+  add_nearest(points: number[] | Uint32Array, links: boolean): number;
+  /** Per diagram of nearest places: `id, cells, [point, x, y, n, [x, y] * n] * cells, runs, [n, [x, y] * n] * runs`. */
+  nearest_regions(): Float64Array;
+  /** Per arrow carried round a polygon: `id, n, [x, y, dx, dy] * n`. */
+  carried_arrows(): Float64Array;
   measurements(pixelsPerUnit: number): Float64Array;
   /** What is written before the number of a measurement. */
   measure_name(id: number): string;
@@ -552,7 +568,7 @@ export interface PnmEngine {
   dependency_pairs(): Uint32Array;
   point_positions(): Float64Array;
   straight_geometries(): Float64Array;
-  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic'): void;
+  new_document(family: 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car'): void;
   /** Gives a normed plane another norm; returns how many lengths could not be kept. */
   /** `share` below 1 is that part of the way from the norm it had. */
   set_gauge(kind: 'lp' | 'hexagon', q: number, share: number): number;
@@ -701,6 +717,8 @@ export interface PnmEngine {
   ask_plane(what: string, numbers: Float64Array): Float64Array;
   /** Gives such an object other numbers, as many as it has; one drag of a slider is one undo step. */
   set_numbers(id: number, numbers: Float64Array): void;
+  /** Turns the direction of a circle or line of a Laguerre plane round. */
+  turn_round(id: number): void;
   /** Pulls such an object by a place on it, `[fromX, fromY, toX, toY]` since the drag began. */
   pull_built(id: number, way: Float64Array, reach: number): void;
   /** Adds objects that only such a geometry has, a JSON list of their kinds. */
@@ -796,7 +814,7 @@ export interface PnmEngine {
   /** Bends the plane to curvature `k`; what has no meaning there stops it, unless `remove` deletes it. */
   bend(k: number, elliptic: boolean, remove: boolean): BendReport;
   /** Takes the flat plane to another metric or other sides; what stands in the way stops it, unless `remove`. */
-  switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'finite' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic', remove: boolean): BendReport;
+  switch_plane(plane: 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'finite' | 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre' | 'car', remove: boolean): BendReport;
   /** At the ends of the Time slider: keeps a Cayley–Klein plane as the ordinary one it is there, or an ordinary one as a Cayley–Klein plane. */
   cross_time(elliptic: boolean, remove: boolean): BendReport;
   /** Cayley–Klein planes: chooses the signature (one drag is one undo step); reads it (`[k1, k2]`, empty elsewhere). */

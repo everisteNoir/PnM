@@ -3,7 +3,7 @@
 use super::Plane;
 use crate::elliptic::{PEN_DOWN, PEN_UP, RING};
 use crate::marks::angle_mark;
-use crate::measure::DIMENSION_OFFSET_PX;
+use crate::measure::{Quantity, DIMENSION_OFFSET_PX};
 use crate::quotient::fill;
 use crate::space::{Item, ItemKind, Vec3};
 use crate::surfaces::{ANGLE_ARC, ANGLE_WORDS, DIMENSION_OFFSET};
@@ -209,10 +209,18 @@ impl Raised<'_> {
                     .collect();
                 out.push(line(object, &runs, 0.7));
             }
-            let value = m
-                .value
-                .map_or("undefined".into(), crate::sconstruct::measure_number);
-            let text = format!("{} = {value}", quantity.symbol());
+            // No signal arrives, so there is nothing to say.
+            if *quantity == Quantity::Redshift && m.value.is_none() {
+                continue;
+            }
+            let text = if plane.is_spacetime() && *quantity != Quantity::Redshift {
+                crate::export_marks::interval_text(m.value.unwrap_or(f64::NAN))
+            } else {
+                let value = m
+                    .value
+                    .map_or("undefined".into(), crate::sconstruct::measure_number);
+                format!("{} = {value}", quantity.symbol())
+            };
             out.extend(words(object, text, m.anchor));
         }
         let (texts, live) = (c.text_positions(), c.live_texts());
@@ -230,9 +238,7 @@ impl Raised<'_> {
             let Some((at, _)) = place else {
                 continue;
             };
-            let name = object.label.clone();
-            let name = name.unwrap_or_else(|| format!("P{}", object.id.0));
-            let mut point = Item::point(Some(name), at);
+            let mut point = Item::point(object.drawn_name(), at);
             point.id = Some(object.id.0);
             point.color = object.style.as_ref().and_then(|s| s.color.clone());
             out.push(point);

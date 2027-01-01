@@ -19,6 +19,8 @@ Three mirrors that touch one another do *not* give the packing: there is always 
 
 Picked: the mirrors, that is circles, lines or parts of them, and for each Möbius map its three points and their three images; then what is to be repeated, if anything: points, circles, lines, segments and polygons. The mirrors themselves are a good figure. Without one there is only the limit set.
 
+In the app the mirrors come first, and with **Done** or Enter they repeat themselves. **Repeat a figure**, beside it, is for something else: what is picked from then on, up to 8 objects, is repeated in their place. **Add a map** takes the next six points for a Möbius map: three points, and where each of them goes, which can be one of the three as well. It can come before any mirror, for maps alone make a group too. Together there are up to 8.
+
 As an object of the engine, added by `add_inversive`:
 
 ```json

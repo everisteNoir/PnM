@@ -91,7 +91,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'parabola': return `Parabola ${object.id}`;
     case 'tangent_at': return `Tangent ${object.id}`;
     case 'angle': case 'line_angle': return `Angle ${object.id}`;
-    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'Vertex check' : 'Measurement'} ${object.id}`;
+    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'Vertex check' : object.kind.data.quantity === 'turn' ? 'Carried arrow' : 'Measurement'} ${object.id}`;
     case 'text': return `Text ${object.id}`;
     case 'parametric': return `Curve ${object.id}`;
     case 'locus': return `Locus ${object.id}`;
@@ -125,6 +125,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'steiner_chain': return `Chain of circles ${object.id}`;
     case 'gasket': return `Packing ${object.id}`;
     case 'limit_set': return `Limit set ${object.id}`;
+    case 'nearest': return `${object.kind.data.links ? 'Neighbours' : 'Nearest regions'} ${object.id}`;
     case 'flow': return `Flow ${object.id}`;
     case 'translate': return `Translated point P${object.id}`;
     case 'dilate': return `Dilated point P${object.id}`;
@@ -229,7 +230,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'angle': return `P${object.kind.data.a}, P${object.kind.data.vertex}, P${object.kind.data.b}`;
     case 'text': return object.kind.data.content.replaceAll('\n', ' ').slice(0, 48);
     case 'parametric': return `(${object.kind.data.x}, ${object.kind.data.y}) for ${object.kind.data.parameter} from ${object.kind.data.from.toFixed(2)} to ${object.kind.data.to.toFixed(2)}`;
-    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'angles and creases' : object.kind.data.quantity} of ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
+    case 'measure': return `${object.kind.data.quantity === 'corner' ? 'angles and creases of' : object.kind.data.quantity === 'turn' ? 'arrow carried round' : `${object.kind.data.quantity} of`} ${object.kind.data.targets.map((id) => `#${id}`).join(' ')}`;
     case 'locus': return `P${object.kind.data.tracer} as P${object.kind.data.mover} moves`;
     case 'envelope': return `#${object.kind.data.path} as P${object.kind.data.mover} moves`;
     case 'conic_five': return `Through ${object.kind.data.points.map((id) => `P${id}`).join(' ')}`;
@@ -256,7 +257,12 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'mobius_image': return `Image of P${object.kind.data.point} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
     case 'mobius_curve': return `Image of #${object.kind.data.curve} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
     case 'steiner_chain': return `${object.kind.data.count} circles between #${object.kind.data.circle} and one round P${object.kind.data.point}`;
-    case 'limit_set': return `Mirrors ${object.kind.data.mirrors.map((id) => `#${id}`).join(', ')} · ${object.kind.data.depth} ${object.kind.data.depth === 1 ? 'step' : 'steps'}`;
+    case 'nearest': return `${object.kind.data.points.length} points · ${object.kind.data.links ? 'Delaunay' : 'Voronoi'}`;
+    case 'limit_set': {
+      const { mirrors, maps = [], figure = [], depth } = object.kind.data, list = (ids: number[]) => ids.map((id) => `#${id}`).join(', ');
+      const group = [...(mirrors.length ? [`Mirrors ${list(mirrors)}`] : []), ...maps.map((m) => `P${m.slice(0, 3).join(' P')} → P${m.slice(3).join(' P')}`)];
+      return `${group.join(' · ')}${figure.some((id) => !mirrors.includes(id)) ? ` · repeat ${list(figure)}` : ''} · ${depth} ${depth === 1 ? 'step' : 'steps'}`;
+    }
     case 'gasket': return `Touching at P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c} · ${object.kind.data.depth} deep`;
     case 'flow': return `From P${object.kind.data.from} to P${object.kind.data.to}`;
     case 'translate': return `P${object.kind.data.point} moved by P${object.kind.data.from}→P${object.kind.data.to}`;

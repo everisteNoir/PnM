@@ -660,8 +660,8 @@ pub(crate) fn answers(
         .map(|ask| {
             let value = match ask {
                 Ask::Measured(id) => measured.get(id).copied(),
-                Ask::X(id) => positions.get(id).map(|p| p.x),
-                Ask::Y(id) => positions.get(id).map(|p| p.y),
+                Ask::X(id) => positions.get(id).map(|p| asked.counted(*p).x),
+                Ask::Y(id) => positions.get(id).map(|p| asked.counted(*p).y),
                 Ask::Angle(id) => turned.get(id).copied(),
                 Ask::Known(value, angle) => return (*value, *angle),
             };
@@ -736,6 +736,12 @@ impl GeometryObject {
         self.label
             .clone()
             .or_else(|| self.kind.is_point().then(|| format!("P{}", self.id.0)))
+    }
+
+    /// The name that stands beside a point: none when it is hidden.
+    pub(crate) fn drawn_name(&self) -> Option<String> {
+        let hidden = self.style.as_ref().is_some_and(|s| s.name_hidden);
+        self.written_name().filter(|_| !hidden)
     }
 }
 

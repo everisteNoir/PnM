@@ -9,6 +9,7 @@
 use crate::geometry::GeometryFamily;
 use crate::hconstruct::polygon_values;
 use crate::hyperbolic::{DiskPoint, HPoint};
+use crate::planes::Built;
 use crate::{
     Construction, GeometryError, GeometryObject, ObjectId, ObjectKind, Vec2, RELATIVE_TOLERANCE,
 };
@@ -44,6 +45,11 @@ pub enum Quantity {
     Ratio,
     /// Origami only: the sum of every other angle round a corner of the crease pattern, in degrees.
     Corner,
+    /// By how much an arrow carried once round a polygon, without being turned on the way, has turned when it is back, in
+    /// degrees: the curvature inside (see `carry`).
+    Turn,
+    /// Signals between two clocks: how many times as slow as they are sent they arrive, which is `1 + z`.
+    Redshift,
 }
 
 impl Quantity {
@@ -62,7 +68,20 @@ impl Quantity {
             Self::Quadrance => "Q",
             Self::Ratio => "ratio",
             Self::Corner => "α₁+α₃",
+            Self::Turn => "turn",
+            Self::Redshift => "1+z",
         }
+    }
+
+    /// What is written of it in a picture in space: `d = 5.000`, an angle with its sign.
+    pub(crate) fn written(self, value: Option<f64>) -> String {
+        let angle = matches!(self, Self::ParallelAngle | Self::Turn) && value.is_some();
+        let number = value.map_or("undefined".into(), crate::sconstruct::measure_number);
+        format!(
+            "{} = {number}{}",
+            self.symbol(),
+            if angle { "°" } else { "" }
+        )
     }
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -79,6 +98,8 @@ impl Quantity {
             "quadrance" => Self::Quadrance,
             "ratio" => Self::Ratio,
             "corner" => Self::Corner,
+            "turn" => Self::Turn,
+            "redshift" => Self::Redshift,
             _ => return None,
         })
     }
@@ -96,6 +117,16 @@ impl Quantity {
         }
         if self == Self::Ratio {
             return family == GeometryFamily::Affine;
+        }
+        if self == Self::Turn {
+            return matches!(
+                family,
+                GeometryFamily::Euclidean
+                    | GeometryFamily::Hyperbolic
+                    | GeometryFamily::Spherical
+                    | GeometryFamily::Curvature
+                    | GeometryFamily::Riemannian
+            );
         }
         match family {
             GeometryFamily::Euclidean | GeometryFamily::Origami => {
@@ -152,6 +183,8 @@ impl Quantity {
 
 /// How far, in screen pixels, a dimension line stands off the thing it measures.
 pub const DIMENSION_OFFSET_PX: f64 = 28.0;
+/// How far, in screen pixels, the ratio in which a point parts a segment is written below that point.
+const RATIO_PX: f64 = 22.0;
 /// Most the hyperbolic offset may reach, so a dimension near the boundary stays readable.
 const MAX_HYPERBOLIC_OFFSET: f64 = 3.0;
 /// Number of straight pieces a curved dimension line is drawn with.
@@ -494,16 +527,28 @@ impl Construction {
                         | ObjectKind::PaperEdge { .. }
                         | ObjectKind::Arc { .. }
                         | ObjectKind::Semicircle { .. }
+                        | ObjectKind::Built {
+                            what: Built::Drive | Built::InReach,
+                            ..
+                        }
                 ) || first.is_circle()
             }
-            Quantity::Perimeter => matches!(first, ObjectKind::Polygon { .. }),
+            Quantity::Perimeter | Quantity::Turn => matches!(first, ObjectKind::Polygon { .. }),
             Quantity::Area => {
                 matches!(
                     first,
                     ObjectKind::Polygon { .. } | ObjectKind::Sector { .. }
                 ) || first.is_circle()
             }
-            Quantity::Radius => first.is_circle(),
+            Quantity::Radius => {
+                let horizon =
+                    |what: &Built| matches!(what, Built::ParticleHorizon | Built::EventHorizon);
+                first.is_circle()
+                    || matches!(first, ObjectKind::Built { what, .. } if horizon(what))
+            }
+            Quantity::Redshift => {
+                matches!(first, ObjectKind::Built { what, .. } if *what == Built::Signals)
+            }
             Quantity::Slope => first.is_straight(),
             Quantity::Corner => first.is_point(),
             Quantity::ParallelAngle => first.is_point() && kind_of(targets[1])?.is_straight(),
@@ -531,6 +576,7 @@ impl Construction {
         &self,
         targets: &[ObjectId],
         positions: &HashMap<ObjectId, Vec2>,
+        pixels_per_unit: f64,
     ) -> Option<(f64, Vec2)> {
         let at = |id: &ObjectId| positions.get(id).copied();
         let along = |a: Vec2, b: Vec2| {
@@ -541,7 +587,9 @@ impl Construction {
         if let [a, b, c] = targets {
             let (a, b, c) = (at(a)?, at(b)?, at(c)?);
             let part = if a == c { 0.0 } else { along(c - a, b - a)? };
-            return (part != 1.0).then_some((part / (1.0 - part), c));
+            // Below the point, which would be hidden by the number.
+            let under = Vec2::new(c.x, c.y - RATIO_PX / pixels_per_unit);
+            return (part != 1.0).then_some((part / (1.0 - part), under));
         }
         let corners = |id: &ObjectId| -> Option<Vec<Vec2>> {
             match &self.get(*id)?.kind {
@@ -606,7 +654,8 @@ impl Construction {
     /// Current value and label position of every measurement, in ID order. `pixels_per_unit` is
     /// the view's scale, which sets how far dimension lines stand off.
     pub fn measurements(&self, pixels_per_unit: f64) -> Vec<Measurement> {
-        let mut measured = self.engine_measurements(pixels_per_unit);
+        let mut measured =
+            self.with_turns(self.engine_measurements(pixels_per_unit), pixels_per_unit);
         // A bent plane is measured in its own unit, not in that of the engine that computes on it.
         let l = self.length_scale();
         if l != 1.0 {
@@ -623,7 +672,9 @@ impl Construction {
                         | Quantity::ParallelAngle
                         | Quantity::Quadrance
                         | Quantity::Ratio
-                        | Quantity::Corner => 1.0,
+                        | Quantity::Corner
+                        | Quantity::Turn
+                        | Quantity::Redshift => 1.0,
                     },
                     _ => 1.0,
                 };
@@ -866,6 +917,8 @@ impl Construction {
                         Some(s.origin + s.direction * 0.5),
                     )
                 }),
+                // Worked out for every geometry alike in `measurements`.
+                Quantity::Turn => (None, None),
                 Quantity::Corner => (
                     self.fan_at(target).map(|fan| fan.sums()[0].to_degrees()),
                     positions.get(&target).copied(),
@@ -878,9 +931,9 @@ impl Construction {
                     ),
                     _ => (None, None),
                 },
-                Quantity::Ratio => self.ratio(targets, &positions).unzip(),
-                // Only a projective document has cross-ratios, and only a finite one quadrances: they measure them.
-                Quantity::CrossRatio | Quantity::Quadrance => (None, None),
+                Quantity::Ratio => self.ratio(targets, &positions, pixels_per_unit).unzip(),
+                // Only some geometries have these, and measure them themselves.
+                Quantity::CrossRatio | Quantity::Quadrance | Quantity::Redshift => (None, None),
             };
             let ends = match (quantity, kind) {
                 (Quantity::Distance, _) => Some((targets[0], targets[1])),

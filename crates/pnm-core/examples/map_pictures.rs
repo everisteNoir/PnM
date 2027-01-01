@@ -8,7 +8,7 @@
 //! (`d`) and those that count (`e`), which are others in every frame. The window goes from -100 to 100 each way, y upwards;
 //! `box` is how far a rectangle goes that does not fill it.
 
-use pnm_core::export::build_scene;
+use pnm_core::export::{build_scene, ScenePath};
 use pnm_core::geometry::{
     DomainConfig, DomainKind, GaugeConfig, GaugeKind, GeometryFamily, GeometryModel,
     PolyhedronConfig, PolyhedronKind, SurfaceConfig, SurfaceKind,
@@ -136,6 +136,15 @@ fn alone(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryE
     Ok(())
 }
 
+/// Where lines have a direction: three of them, and the one circle that touches them all.
+fn touched(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    alone(c, plate, turn)?;
+    let sides = c.objects().iter().filter(|o| !o.kind.is_point());
+    let sides = sides.map(|o| o.id).collect();
+    let circle = c.add_built(Built::TouchingCircle, sides, Vec::new())?;
+    tag(c, circle, CIRCLE)
+}
+
 /// Where lines are circles: the sides of the triangle all go through the middle, as they go through infinity elsewhere.
 fn inverted(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
     let middle = c.add_point(plate.middle)?;
@@ -205,6 +214,55 @@ fn digits(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), Geometry
     }
     let triangle = c.add_built(Built::PadicTriangle, corners, Vec::new())?;
     tag(c, triangle, CIRCLE)
+}
+
+/// In a universe: two galaxies, and a signal that goes from one to the other and back.
+fn galaxies(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let start = 0.5 + 0.6 * (1.0 - (turn * TAU).cos());
+    for side in [-1.0, 1.0] {
+        let event = c.add_point(Vec2::new(side * plate.radius, start))?;
+        let galaxy = c.add_built(Built::Galaxy, vec![event], Vec::new())?;
+        let light = c.add_null_line(event, u8::from(side > 0.0))?;
+        tag(c, galaxy, CIRCLE)?;
+        tag(c, light, TRIANGLE)?;
+    }
+    Ok(())
+}
+
+/// About a black hole: on either side a body that falls, and the light from one event of its way.
+fn fallers(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    for side in [-1.0, 1.0] {
+        let away = plate.radius + 0.9 * (turn * TAU).cos();
+        let event = c.add_point(Vec2::new(side * away, 0.0))?;
+        let body = c.add_built(Built::Faller, vec![event], Vec::new())?;
+        tag(c, body, CIRCLE)?;
+        for index in [0, 1] {
+            let light = c.add_null_line(event, index)?;
+            tag(c, light, TRIANGLE)?;
+        }
+    }
+    Ok(())
+}
+
+/// What is in reach of a car that turns to and fro, and its ways to two others.
+fn driven(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    let mut car = |at: Vec2, heading: f64| {
+        let point = c.add_point(at)?;
+        c.add_built(Built::Car, vec![point], vec![heading])
+    };
+    let heading = TAU / 4.0 + 0.5 * (turn * TAU).sin();
+    let middle = car(plate.middle, heading)?;
+    let others = [
+        car(Vec2::new(-2.2, 1.4), TAU / 2.0)?,
+        car(Vec2::new(2.2, 1.4), 0.0)?,
+    ];
+    let region = c.add_built(Built::InReach, vec![middle], vec![plate.radius])?;
+    tag(c, region, CIRCLE)?;
+    for other in others {
+        let way = c.add_built(Built::Drive, vec![middle, other], Vec::new())?;
+        tag(c, way, TRIANGLE)?;
+    }
+    Ok(())
 }
 
 /// What a geometry with a module of its own answers, as runs; what begins them is told by `skip` numbers.
@@ -564,6 +622,17 @@ fn plates() -> Vec<Plate> {
             )
         },
         Plate {
+            build: touched,
+            ..plate(
+                "laguerre",
+                || Construction::new_plane(PlaneConfig::Laguerre(Default::default())),
+                zero,
+                1.0,
+                1.3,
+                (zero, 1.25),
+            )
+        },
+        Plate {
             ground: |c| asked(c, "sides", &[], 0),
             ..plate(
                 "double_torus",
@@ -589,7 +658,7 @@ fn plates() -> Vec<Plate> {
             build: digits,
             // The places of the last digit, and of the one before it.
             rim: 10.0 * (1.0 - 0.85 / 3.0) / 2.0 * (0.85 / 3.0) * (0.85 / 3.0),
-            ground: |c| asked(c, "grid", &[-5.0, -5.0, 5.0, 5.0, 1.0], 1),
+            ground: |c| asked(c, "grid", &[-5.0, -5.0, 5.0, 5.0, 30.0], 1),
             ..plate(
                 "padic",
                 || Construction::new_plane(PlaneConfig::Padic(Default::default())),
@@ -597,6 +666,52 @@ fn plates() -> Vec<Plate> {
                 10.0 * (1.0 - 0.85 / 3.0) / 2.0,
                 0.0,
                 (zero, 5.2),
+            )
+        },
+        Plate {
+            build: galaxies,
+            ground: |c| asked(c, "grid", &[-3.2, 0.0, 3.2, 6.4, 1.0], 1),
+            ..plate(
+                "universe",
+                || Construction::new_plane(PlaneConfig::Universe(Default::default())),
+                at(0.0, 2.2),
+                1.0,
+                0.0,
+                (at(0.0, 3.2), 3.2),
+            )
+        },
+        Plate {
+            build: fallers,
+            ground: |c| {
+                let mut lines = asked(c, "grid", &[-3.2, -3.2, 3.2, 3.2, 1.0], 1);
+                lines.push(vec![Vec2::new(0.0, -3.2), Vec2::new(0.0, 3.2)]);
+                lines
+            },
+            ..plate(
+                "horizon",
+                || {
+                    Construction::new_plane(PlaneConfig::Horizon(
+                        pnm_core::planes::horizon::Horizon {
+                            mass: 0.5,
+                            penrose: 0.0,
+                        },
+                    ))
+                },
+                zero,
+                1.5,
+                0.0,
+                (zero, 3.2),
+            )
+        },
+        Plate {
+            build: driven,
+            ..plate(
+                "car",
+                || Construction::new_plane(PlaneConfig::Car(Default::default())),
+                at(0.0, -1.6),
+                2.6,
+                0.0,
+                (zero, 2.6),
             )
         },
         Plate {
@@ -660,7 +775,9 @@ fn strokes(c: &Construction, plate: &Plate) -> Vec<Stroke> {
         _ => 'g',
     };
     let mut runs: Vec<Stroke> = Vec::new();
-    for path in &scene.paths {
+    // The regions of a car have their borders among the others.
+    let twice = |path: &&ScenePath| path.filled && plate.id == "car";
+    for path in scene.paths.iter().filter(|path| !twice(path)) {
         let mut whole: Vec<Vec<Vec2>> = Vec::new();
         for run in &path.runs {
             match whole.last_mut() {

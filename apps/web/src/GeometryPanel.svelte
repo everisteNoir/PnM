@@ -696,7 +696,7 @@
     node.classList.add('leaving');
     return { duration: 180, css: (t: number) => `position:absolute;left:50%;bottom:0;translate:-50% 0;width:${was.width}px;height:${was.height}px;opacity:${t};pointer-events:none;` };
   }
-  function pickOnMap(id: MapId): void {
+  export function pickOnMap(id: MapId): void {
     const nine = NINE.find((n) => n === id);
     if (!nine) { void choose(id as EntryId); return; }
     planeOpen = null;
@@ -1066,7 +1066,7 @@
       <Slider min={0} max={PRIMES.length - 1} value={PRIMES.indexOf(prime)} label="p: the prime that the plane counts by" said={String(prime)} begin={() => engine?.begin_action()} put={(to) => setPrime(PRIMES[to])} marks={PRIMES.map((p, at) => ({ at, text: String(p), pick: () => { engine?.begin_action(); setPrime(p); } }))} />
       <p class="bend-note"><MathText text={finiteSays(prime)} /></p>
     {:else if own && engine && isOwn(family)}
-      <OwnPlanePanel {engine} id={family} settings={own} {refresh} say={(words) => (status = words)} />
+      <OwnPlanePanel {engine} {snapshot} {mode} id={family} settings={own} {refresh} say={(words) => (status = words)} />
     {:else if inversive}
       <div class="domain-row" role="radiogroup" aria-label="Kind of flow">
         {#each FLOWS as entry (entry.kind)}

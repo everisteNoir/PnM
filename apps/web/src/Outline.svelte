@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
    * The outline of the potter's wheel, to be shaped by hand. It is drawn on both sides of its axis, as the body is seen from
-   * the side; the places to take hold of are on the right. The engine says where they are and what a drag does.
+   * the side; the places to take hold of are on the right. Or the growth of an expanding universe: its size over the time. The
+   * engine says where the places are and what a drag does.
    */
   import { onMount } from 'svelte';
   import { accent } from './lib/renderer';
@@ -15,10 +16,15 @@
   /** Whatever still grows is done before a drag begins. */
   export let settle: () => void;
   export let status: string;
+  export let growth = false;
+  /** Something else moves the curve step by step, and it is followed at once. */
+  export let led = false;
 
   /** The size of the picture, and how far it shows the outline either way from the middle. */
   const WIDTH = 232, HEIGHT = 156, WIDE = 3.8;
-  const SCALE = WIDTH / 2 / WIDE, MORPH_MS = 420, STEP = .06;
+  /** Of the growth: how long it is shown, the pixels of a unit of either, and the room under it and on its left. */
+  const LAST = 10, UNIT = 20.6, FOOT = 16;
+  const SCALE = WIDTH / 2 / WIDE, MORPH_MS = 420, STEP = growth ? .1 : .06;
 
   let canvas: HTMLCanvasElement;
   let mounted = false;
@@ -35,19 +41,20 @@
   let frame = 0, last = 0;
   const finger = window.matchMedia('(pointer: coarse)');
 
-  const screen = (at: Vec2): Vec2 => ({ x: WIDTH / 2 + at.x * SCALE, y: HEIGHT / 2 - at.y * SCALE });
-  const back = (at: Vec2): Vec2 => ({ x: (at.x - WIDTH / 2) / SCALE, y: (HEIGHT / 2 - at.y) / SCALE });
+  const middle = growth ? { x: FOOT, y: HEIGHT - FOOT } : { x: WIDTH / 2, y: HEIGHT / 2 }, scale = growth ? UNIT : SCALE;
+  const screen = (at: Vec2): Vec2 => ({ x: middle.x + at.x * scale, y: middle.y - at.y * scale });
+  const back = (at: Vec2): Vec2 => ({ x: (at.x - middle.x) / scale, y: (middle.y - at.y) / scale });
   const reach = () => (finger.matches ? 22 : 13);
 
   $: if (mounted) take(snapshot);
   function take(_: Construction): void {
-    const told = engine.outline(), count = 2 * told[0];
+    const told = growth ? engine.ask_plane('outline', new Float64Array([LAST, 100])) : engine.outline(), count = 2 * told[0];
     if (!told.length) return;
     const next = told.slice(1, 1 + count);
     if (!next.some((v, i) => v !== curve[i])) return;
     places = told.slice(1 + count);
     // By hand it follows at once; another outline is come to smoothly.
-    if (!grab && chosen === null && curve.length === next.length) { from = seen(performance.now()); t0 = performance.now(); } else from = null;
+    if (!led && !grab && chosen === null && curve.length === next.length) { from = seen(performance.now()); t0 = performance.now(); } else from = null;
     curve = next;
     if (chosen !== null) marks.held = node(chosen);
     kick();
@@ -70,8 +77,9 @@
     last = now;
     const point = (i: number, side: number) => screen({ x: side * line[2 * i], y: line[2 * i + 1] });
     context.lineWidth = 1;
-    context.setLineDash([3, 4]);
     context.strokeStyle = 'rgba(255,255,255,.2)';
+    if (growth) { drawGrowth(context, line, rgb); return follow(now, dt, context, rgb); }
+    context.setLineDash([3, 4]);
     context.beginPath();
     context.moveTo(WIDTH / 2, 0);
     context.lineTo(WIDTH / 2, HEIGHT);
@@ -112,6 +120,45 @@
         context.stroke();
       }
     }
+    follow(now, dt, context, rgb);
+  }
+  /** The size over the time, with a mark at every unit of both; after the last node it goes on as it grew there, fainter and fainter. */
+  function drawGrowth(context: CanvasRenderingContext2D, line: Float64Array, rgb: string): void {
+    const count = line.length / 2, nodes = places.filter((_, i) => i % 3 === 2 && !places[i]).length, end = screen({ x: places[3 * nodes - 3], y: 0 }).x;
+    context.beginPath();
+    context.moveTo(middle.x + .5, 4);
+    context.lineTo(middle.x + .5, middle.y + .5);
+    context.lineTo(WIDTH - 4, middle.y + .5);
+    for (let i = 1; i < LAST; i++) { context.moveTo(middle.x + i * UNIT, middle.y); context.lineTo(middle.x + i * UNIT, middle.y + 3); }
+    for (let i = 1; i * UNIT < middle.y - 8; i++) { context.moveTo(middle.x, middle.y - i * UNIT); context.lineTo(middle.x - 3, middle.y - i * UNIT); }
+    context.stroke();
+    context.font = '10.5px Inter, system-ui, sans-serif';
+    context.fillStyle = 'rgba(255,255,255,.5)';
+    context.fillText('a', 3, 12);
+    context.fillText('t', WIDTH - 9, HEIGHT - 3);
+    context.save();
+    context.beginPath();
+    context.rect(middle.x, 0, WIDTH - middle.x, middle.y);
+    context.clip();
+    const trace = () => { context.moveTo(middle.x, middle.y); for (let i = 0; i < count; i++) { const at = screen({ x: line[2 * i], y: line[2 * i + 1] }); context.lineTo(at.x, at.y); } };
+    context.beginPath();
+    trace();
+    context.lineTo(screen({ x: LAST, y: 0 }).x, middle.y);
+    context.fillStyle = `rgba(${rgb},.07)`;
+    context.fill();
+    const ink = context.createLinearGradient(end, 0, Math.max(end + 1, WIDTH), 0);
+    ink.addColorStop(0, `rgba(${rgb},.95)`);
+    ink.addColorStop(1, `rgba(${rgb},.25)`);
+    context.lineCap = context.lineJoin = 'round';
+    context.lineWidth = 2;
+    context.strokeStyle = ink;
+    context.beginPath();
+    trace();
+    context.stroke();
+    context.restore();
+  }
+  /** The places to take hold of, over the curve; another frame while anything still moves. */
+  function follow(now: number, dt: number, context: CanvasRenderingContext2D, rgb: string): void {
     const moving = !!from && now - t0 < MORPH_MS;
     if (!moving) from = null;
     const busy = marks.step(places, dt, !moving, pointer, reach(), screen, () => false);
@@ -135,8 +182,9 @@
     const place = marks.place(handle), under = back(pointer);
     engine.begin_action();
     grab = { handle, dx: place.x - under.x, dy: place.y - under.y };
+    begun = snapshot.geometry?.plane?.universe?.nodes as Vec2[] | undefined ?? [];
     marks.held = place;
-    status = marks.isSide(handle) ? 'Pull it out: the outline gets another place to be shaped by' : handle ? 'Drag it: the surface follows · onto its neighbour it is gone' : 'The middle of the surface goes up and down';
+    status = growth ? marks.isSide(handle) ? 'Pull it: the curve gets another place to be shaped by' : 'Drag it: the whole figure follows · onto its neighbour it is gone' : marks.isSide(handle) ? 'Pull it out: the outline gets another place to be shaped by' : handle ? 'Drag it: the surface follows · onto its neighbour it is gone' : 'The middle of the surface goes up and down';
     kick();
   }
   function move(event: PointerEvent): void {
@@ -156,8 +204,15 @@
     if (grab) { grab = null; marks.held = null; refresh(); }
     kick();
   }
+  /** The nodes of the growth as they were before it was changed: what is taken hold of is counted by them. */
+  let begun: Vec2[] = [];
+  function grow(handle: number, t: number, a: number): Float64Array {
+    const held = engine.ask_plane('dragged', new Float64Array([handle, t, a, ...begun.flatMap((p) => [p.x, p.y])]));
+    if (held.length) engine.set_plane(JSON.stringify({ universe: { nodes: Array.from({ length: held.length / 2 - 1 }, (_, i) => ({ x: held[2 * i + 2], y: held[2 * i + 3] })) } }));
+    return held;
+  }
   function shape(handle: number, r: number, z: number): void {
-    const held = engine.drag_outline(handle, r, z);
+    const held = growth ? grow(handle, r, z) : engine.drag_outline(handle, r, z);
     if (!held.length) return;
     marks.held = { x: held[0], y: held[1] };
     refresh(true);
@@ -175,12 +230,13 @@
     if (!next) {
       settle();
       if (!event.repeat) engine.begin_action();
+      begun = [];
       const from = node(i), to = way ? { x: from.x + STEP * way[0], y: from.y + STEP * way[1] } : node(i ? i - 1 : 1);
       if (way || i) shape(i, to.x, to.y);
       refresh();
     }
     marks.held = node(chosen);
-    status = `Place ${chosen + 1} of ${count} on the outline`;
+    status = `Place ${chosen + 1} of ${count} on the ${growth ? 'curve' : 'outline'}`;
     kick();
   }
 
@@ -193,6 +249,6 @@
 
 <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
 <canvas bind:this={canvas} class="outline" style:width="{WIDTH}px" style:height="{HEIGHT}px" role="application" tabindex="0"
-  aria-label="The outline that is turned about the dashed axis. Page up and Page down choose a place on it, the arrow keys move it, and Delete takes it away."
+  aria-label="{growth ? 'The size of space over the time.' : 'The outline that is turned about the dashed axis.'} Page up and Page down choose a place on it, the arrow keys move it, and Delete takes it away."
   onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => { if (!grab) { pointer = null; kick(); } }}
   onkeydown={key} onblur={() => { chosen = null; marks.held = null; kick(); }}></canvas>

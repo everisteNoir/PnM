@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
+  import Always from './Always.svelte';
   import MathText from './lib/MathText.svelte';
   import { creaseAngle, foldsFlat, VERDICTS, type CornerCheck } from './lib/paper';
   import { glide } from './lib/motion';
@@ -9,7 +10,6 @@
   import { fixedPoints, toneOf } from './lib/palette';
   import { groupObjects, parentMap, GROUP_MODES, type GroupMode } from './lib/objectGroups';
   import { isTransform, layerBit, objectDetails as detailsOf, objectLine as lineOf, objectSymbol, objectTitle, sidePlace } from './lib/objects';
-  import { movesPoints } from './lib/geometries';
   import { ICONS } from './lib/icons';
   import { isAngle, isNamedCurve, isPointObject, isStraight, type Construction, type DashKind, type GeometryObject, type GraphAreaObject, type ObjectStyle, type PnmEngine, type PointPositions, type SolveReport, type SumRule, type Tool } from './lib/types';
 
@@ -17,8 +17,8 @@
   export let engine: PnmEngine | null;
   export let snapshot: Construction;
   export let positions: PointPositions;
-  export let model: Parameters<typeof movesPoints>[0];
-  export let bendable: boolean;
+  /** Whether the coordinates of the points are others than those that are stored. */
+  export let restated: boolean;
   export let tool: Tool;
   export let pinnedPoints: ReturnType<typeof fixedPoints>;
   export let open: boolean;
@@ -54,7 +54,8 @@
   $: {
     snapshot;
     if (engine && selectedObject) {
-      selectedParents = Array.from(engine.parents_of(selectedObject.id));
+      // The mirrors of a limit set can be its figure as well.
+      selectedParents = [...new Set(engine.parents_of(selectedObject.id))];
       selectedChildren = Array.from(engine.children_of(selectedObject.id));
       selectedDescendantCount = engine.descendants_of(selectedObject.id).length;
     } else {
@@ -148,8 +149,8 @@
   function parentsFor(_snapshot: unknown, mode: GroupMode): Map<number, number[]> {
     return mode === 'dependency' && engine ? parentMap(engine.dependency_pairs()) : new Map<number, number[]>();
   }
-  const objectDetails = (object: GeometryObject) => detailsOf(object, movesPoints(model) || bendable ? positions : null);
-  const objectLine = (object: GeometryObject) => lineOf(object, movesPoints(model) || bendable ? positions : null);
+  const objectDetails = (object: GeometryObject) => detailsOf(object, restated ? positions : null);
+  const objectLine = (object: GeometryObject) => lineOf(object, restated ? positions : null);
   $: objectParents = parentsFor(snapshot, groupMode);
   /** Where the selected point is on a side of the paper. It is read again as the points move. */
   $: onSide = selectedObject && positions ? sidePlace(selectedObject.id) : null;
@@ -333,7 +334,7 @@
         <div class="property-row"><span>Visible</span><button class="mini-toggle" aria-pressed={!selectedObject.hidden} onclick={() => setVisible([selectedObject!.id], !!selectedObject!.hidden)}>{selectedObject.hidden ? 'hidden' : 'shown'}</button></div>
         {#if onSide}<div class="property-row" transition:slide={{ duration: 220 }}><span>Part of {onSide.side}</span><strong>{onSide.part}</strong></div>{/if}
         {#if selectedObject.kind.type === 'point'}
-          {@const shownPosition = movesPoints(model) || bendable ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
+          {@const shownPosition = restated ? positions.get(selectedObject.id) : selectedObject.kind.data.position}
           {@const still = pinnedPoints.has(selectedObject.id) || layerBit(lockedLayers, selectedObject.layer)}
           {#each ['x', 'y'] as const as axis (axis)}
             <div class="property-row"><span>{axis} coordinate</span>{#if shownPosition && !still}<input class="name-input" type="text" inputmode="decimal" aria-label="{axis} coordinate" value={shownPosition[axis].toFixed(3)} onchange={(event) => typeCoordinate(event.currentTarget, axis)} />{:else}<strong>{shownPosition ? shownPosition[axis].toFixed(3) : '—'}</strong>{/if}</div>
@@ -447,4 +448,6 @@
       <div class="inspector-empty"><strong>Nothing selected</strong><span>Pick an object on the canvas or in the list.</span></div>
     {/if}
   </section>
+
+  <Always {engine} {snapshot} bind:selectedId bind:marqueeIds {redraw} />
 </aside>

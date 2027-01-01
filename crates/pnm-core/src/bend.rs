@@ -587,6 +587,9 @@ impl Construction {
         if let Some(flat) = self.off_paper() {
             return flat.switch_blockers(target);
         }
+        if let Some(plain) = self.undirected() {
+            return plain.switch_blockers(target);
+        }
         self.unsupported_in(target)
     }
 
@@ -649,7 +652,10 @@ impl Construction {
             ));
         }
         // Without its paper, what is on a sheet is a figure of the plane.
-        let mut source = self.off_paper().unwrap_or_else(|| self.clone());
+        let left = (target != self.geometry.family).then(|| self.undirected());
+        let mut source = (self.off_paper())
+            .or(left.flatten())
+            .unwrap_or_else(|| self.clone());
         if self.is_origami() {
             // What is said of a crease pattern has no meaning without one.
             let blockers = source.unsupported_in(GeometryFamily::Euclidean);

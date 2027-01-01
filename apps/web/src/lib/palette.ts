@@ -5,6 +5,7 @@
  */
 import { legible } from './ground';
 import { isManim } from './theme';
+import { likeKind } from './types';
 
 export const TONES = {
   fixed: '#ff8a65', // a red giant: a pinned point
@@ -21,6 +22,9 @@ export const TONES = {
 } as const;
 
 type Tone = keyof typeof TONES;
+/** The colours neighbouring regions take in turn. */
+const REGION_TONES: Tone[] = ['area', 'polygon', 'derived', 'fixed', 'conic', 'trace'];
+export const regionTone = (k: number): string => (isManim() ? MANIM_TONES : TONES)[REGION_TONES[k % REGION_TONES.length]];
 
 /** The same roles in the Manim theme, in the colours of the Anphia channel's Manim videos: brick-red circles, jade
  *  lines and polygons, amber points and cream lettering. */
@@ -83,9 +87,9 @@ export function fixedPoints(constraints: readonly { type: string; data: Record<s
 
 /** The default colour of an object, or `undefined` for white. In a `finite` plane a line is the points on it, and white is left
  *  to those that were placed. */
-export function toneOf(object: { id: number; kind: { type: string } }, fixed: ReadonlySet<number>, finite = false): string | undefined {
+export function toneOf(object: { id: number; kind: { type: string; data?: unknown } }, fixed: ReadonlySet<number>, finite = false): string | undefined {
   const tones = isManim() ? MANIM_TONES : TONES;
-  return fixed.has(object.id) ? tones.fixed : toneOfKind(object.kind.type) ?? (finite && object.kind.type !== 'point' ? tones.trace : undefined);
+  return fixed.has(object.id) ? tones.fixed : toneOfKind(likeKind(object)) ?? (finite && object.kind.type !== 'point' ? tones.trace : undefined);
 }
 
 /** The arrows that show which way the paper goes. */
