@@ -1541,6 +1541,13 @@ impl PnmEngine {
             .map_err(js_error)
     }
 
+    /// Turns the direction of a circle or line of the plane of Laguerre round.
+    pub fn turn_round(&mut self, id: u32) -> Result<(), JsValue> {
+        self.history
+            .record_edit(&mut self.construction, oid(id), |c| c.turn_round(oid(id)))
+            .map_err(js_error)
+    }
+
     /// Pulls such an object by a place on it: `[fromX, fromY, toX, toY]` from where it was taken hold of at the beginning of
     /// the drag, within `reach`, to where the pointer is now. One drag is one undo step.
     pub fn pull_built(&mut self, id: u32, way: &[f64], reach: f64) -> Result<(), JsValue> {

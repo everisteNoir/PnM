@@ -66,6 +66,8 @@ pub enum GeometryFamily {
     Universe,
     /// Space and time about a black hole (see `planes::horizon`).
     Horizon,
+    /// Circles and lines with a direction, and which of them touch (see `planes::laguerre`).
+    Laguerre,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
