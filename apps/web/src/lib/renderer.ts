@@ -130,7 +130,8 @@ function spotsOf(id: number, position: Vec2): Vec2[] {
   return [position, ...(twin ? [twin] : []), ...(twins.get(id) ?? [])];
 }
 export function setHyperbolicCurves(curves: Map<number, Float64Array> | null): void { hyperbolicShapes = curves; }
-/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together. */
+/** The grid of light among black holes: polylines after a point `(NaN, 1)` for the lines that fade as they come close together,
+ *  and after `(NaN, -s)` for those that are `s` strong. */
 let lightGrid: ArrayLike<number> | null = null;
 /** `strength`: how much of the ink that bent lines need to look as strong as straight ones they get. */
 let lightGridStrength = 1;
@@ -885,7 +886,8 @@ function drawMovingGrid(on: CanvasRenderingContext2D, grid: GridPicture, fronts:
       if (Number.isFinite(grid.light[i])) { points.push(cx + grid.light[i] * scale, cy - grid.light[i + 1] * scale); continue; }
       lay(points, strength);
       points = [];
-      strength = grid.light[i + 1] === 1 ? (grid.manim ? .3 * Math.max(.4, finer) : finer) : 1;
+      const mark = grid.light[i + 1];
+      strength = mark < 0 ? -mark : mark === 1 ? (grid.manim ? .3 * Math.max(.4, finer) : finer) : 1;
     }
     lay(points, strength);
   } else if (grid.net) runs(grid.net);
@@ -1013,7 +1015,7 @@ export function drawConstruction(
       let line = pen.at(MOVING_LEVELS), down = false;
       for (let i = 0; i + 1 < laid.light.length; i += 2) {
         const x = laid.light[i], y = laid.light[i + 1];
-        if (!Number.isFinite(x)) { line = pen.at(y === 1 ? between : MOVING_LEVELS); down = false; continue; }
+        if (!Number.isFinite(x)) { line = pen.at(y < 0 ? Math.round(-y * MOVING_LEVELS) : y === 1 ? between : MOVING_LEVELS); down = false; continue; }
         if (down) line.lineTo(cx + x * scale, cy - y * scale);
         else line.moveTo(cx + x * scale, cy - y * scale);
         down = true;

@@ -11,17 +11,20 @@ All notable changes to PnM are documented here.
   one and those it is related to light up, with a line that says why. What is planned is there too, dimmed.
 - **Affine.** Euclid without ruler and angles. Drag one of the two arrows and the whole figure follows, as if it were seen at a slant: circles and
   ellipses are one, and what is parallel, a middle or a ratio on a line stays. Tools for the ratio of lengths on one line or on parallels and of areas,
-  for the affine map that takes three points to three others, and for the ellipse of Steiner in a triangle.
+  for the affine map that takes three points to three others, and for the ellipse of Steiner in a triangle. Exports that show a grid have it at the
+  same slant.
 - **Moulton.** Falling lines break at the axis. Two points still have one line, but the theorem of Desargues fails. The slider **Bend** goes from
   straight lines to ones three times as steep. See `docs/planes/moulton.md`.
 - **Two-holed torus.** An octagon whose opposite sides are glued. The slider **Flat** says how much of its curvature lies in the one corner: none, and it
   is a piece of the hyperbolic plane; all, and it is flat with an angle of 6π there. In 3D it folds into the surface with two holes. See
   `docs/planes/double_torus.md`.
 - **Tropical.** The larger of two numbers takes the place of their sum. A line is three rays from one point, two lines always meet once, and five points
-  have one conic. Conics and cubics can be pulled by an edge or a vertex, the slider **Thin** goes there from ordinary lines on logarithmic paper, and in
-  3D the curve is the edge of a roof. See `docs/planes/tropical.md`.
+  have one conic. Conics and cubics can be pulled by an edge or a vertex, and points on them go along without a jump; the slider **Thin** goes there
+  from ordinary lines on logarithmic paper, and in 3D the curve is the edge of a roof. See `docs/planes/tropical.md`.
 - **p-adic.** Two numbers are close when their last digits agree. Every triangle has two equal sides, every point of a circle is its centre, and two
-  lines can miss each other though they are not parallel. For p = 2, 3, 5 or 7, and in 3D the tree of digits. See `docs/planes/padic.md`.
+  lines can miss each other though they are not parallel. The plane is made of squares in squares, and zoomed in, up to 64 times, smaller and smaller
+  ones come in. A duplicate is as large as its original and lands beside it. For p = 2, 3, 5 or 7, and in 3D the tree of digits. See
+  `docs/planes/padic.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. See `docs/planes/limit_set.md`.
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool

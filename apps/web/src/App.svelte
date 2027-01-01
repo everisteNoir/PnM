@@ -2136,7 +2136,8 @@
   /** The grid that a geometry with a module of its own has. */
   function ownGridNow(): Float64Array {
     const shown = visibleWorld(), { step } = gridStep(WORLD_SCALE * view.zoom), key = JSON.stringify([shown, step, snapshot.geometry?.plane]);
-    if (ownGridCache?.key !== key) ownGridCache = { key, grid: engine!.ask_plane('grid', new Float64Array([...shown, step])) };
+    // The squares of the p-adic plane come in by their size on the screen, whatever the steps of a grid are.
+    if (ownGridCache?.key !== key) ownGridCache = { key, grid: engine!.ask_plane('grid', new Float64Array([...shown, family === 'padic' ? WORLD_SCALE * view.zoom : step])) };
     return ownGridCache.grid;
   }
   /** Of the circles drawn at equal steps one that is easy to reach round, whatever the zoom: the marks are on it. */
@@ -3634,10 +3635,13 @@
       // are cut to the view, again whenever the view moves. So are the rays of light among black holes, and the lines of
       // an inversive plane.
       if (inversive) idealPoints = new Set(rim.keys());
-      if (!chart && !riemann && !inversive) setHyperbolicCurves(hcCache.runs);
+      const padic = family === 'padic';
+      if (!chart && !riemann && !inversive && !padic) setHyperbolicCurves(hcCache.runs);
       else {
         const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
-        if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(hcCache.runs, view, width, height) };
+        // Of a p-adic line there are deeper squares the closer one looks.
+        const runs = () => (padic ? new Map([...hcCache!.runs, ...readHyperbolicCurves(engine!.ask_plane('squares', new Float64Array([WORLD_SCALE * view.zoom, ...visibleWorld()])))]) : hcCache!.runs);
+        if (clipCache?.runs !== hcCache.runs || clipCache.key !== key) clipCache = { runs: hcCache.runs, key, clipped: clipRunsToView(runs(), view, width, height) };
         setHyperbolicCurves(clipCache.clipped);
       }
     }
@@ -4949,7 +4953,7 @@
   }
 
   /** The nearest the plane is looked at. A domain is small, and its edge is worth coming close to. */
-  const mostZoom = (): number => (hilbert ? 16 * frameOf(model).zoom : 4);
+  const mostZoom = (): number => (hilbert ? 16 * frameOf(model).zoom : family === 'padic' ? 64 : 4);
 
   /** Zooms about a screen point, gliding there; repeated wheel ticks accumulate on the pending target. */
   function zoomAt(px: number, py: number, factor: number): void {

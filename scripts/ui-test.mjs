@@ -6227,6 +6227,18 @@ const TESTS = [
       expect(kinds(await page.objects()) === kinds(built), `the figure in ${name} came back as ${kinds(await page.objects())}`);
     }
   }],
+  ['goes deep into the p-adic plane, and lays a copy beside its original', async (page) => {
+    const zero = { x: 0, y: 0 };
+    await openDraft(page, { family: 'padic', model: 'own_plane', plane: { padic: { p: 3 } } }, [{ id: 1, kind: { type: 'point', data: { position: zero } } }]);
+    await bent(page);
+    await page.key('a', 'ctrl');
+    await page.key('d', 'ctrl');
+    const [, copy] = (await page.untilDraft((list) => list.length === 2, 'the copy')).map((o) => o.kind.data.position);
+    // By 3 and -3: the squares of the second level stand 1.01 apart.
+    expect(near([copy.x, copy.y], [1.0153, -1.0153], .001), `the copy is at ${JSON.stringify(copy)}`);
+    for (let i = 0; i < 20; i++) await page.key('+');
+    await page.until(`document.body.innerText.includes('6400%')`, 'the view 64 times as large');
+  }],
   ['pulls a tropical curve by an edge, in one undo step', async (page) => {
     await openDraft(page, { family: 'tropical', model: 'own_plane', plane: { tropical: { thin: 1 } } }, [{ id: 1, kind: { type: 'built', data: { what: 'tropical_curve', of: [], numbers: [0, 0, 0, -2, 1, -2] } } }]);
     await bent(page);
