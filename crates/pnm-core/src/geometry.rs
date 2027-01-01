@@ -56,6 +56,8 @@ pub enum GeometryFamily {
     Affine,
     /// The plane in which falling lines bend at the y-axis (see `planes::moulton`).
     Moulton,
+    /// An octagon with its opposite sides glued (see `planes::double_torus`).
+    DoubleTorus,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

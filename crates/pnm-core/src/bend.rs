@@ -610,7 +610,7 @@ impl Construction {
                     || matches!((sides, &object.kind), (Some((x, y)), ObjectKind::Point { position })
                         if position.x.abs() > x || carried(*position).y.abs() > y)
                     || matches!((probe.own_plane(), &object.kind), (Some(plane), ObjectKind::Point { position })
-                        if plane.admit(*position).is_none())
+                        if !plane.takes(*position))
             })
             .map(|object| object.id)
             .collect();

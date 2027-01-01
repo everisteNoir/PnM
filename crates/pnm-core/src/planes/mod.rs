@@ -6,7 +6,9 @@
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
 pub mod affine;
+pub mod double_torus;
 pub mod moulton;
+mod shared;
 
 use crate::export::Scene;
 use crate::geometry::{GeometryConfig, GeometryFamily};
@@ -22,6 +24,7 @@ use std::collections::HashMap;
 pub enum PlaneConfig {
     Affine(affine::Affine),
     Moulton(moulton::Moulton),
+    DoubleTorus(double_torus::DoubleTorus),
 }
 
 impl PlaneConfig {
@@ -30,6 +33,7 @@ impl PlaneConfig {
         Some(match family {
             GeometryFamily::Affine => Self::Affine(Default::default()),
             GeometryFamily::Moulton => Self::Moulton(Default::default()),
+            GeometryFamily::DoubleTorus => Self::DoubleTorus(Default::default()),
             _ => return None,
         })
     }
@@ -46,6 +50,7 @@ impl PlaneConfig {
         match self {
             Self::Affine(_) => GeometryFamily::Affine,
             Self::Moulton(_) => GeometryFamily::Moulton,
+            Self::DoubleTorus(_) => GeometryFamily::DoubleTorus,
         }
     }
 
@@ -53,6 +58,7 @@ impl PlaneConfig {
         match self {
             Self::Affine(plane) => plane,
             Self::Moulton(plane) => plane,
+            Self::DoubleTorus(plane) => plane,
         }
     }
 }
@@ -112,6 +118,11 @@ pub(crate) trait Plane {
     /// Where a point asked for at `at` goes, or `None` where there is no place for it.
     fn admit(&self, at: Vec2) -> Option<Vec2> {
         Some(at)
+    }
+
+    /// Whether a point of the flat plane has a place here when its figure is brought here.
+    fn takes(&self, at: Vec2) -> bool {
+        self.admit(at).is_some()
     }
 
     /// The points that are defined.
