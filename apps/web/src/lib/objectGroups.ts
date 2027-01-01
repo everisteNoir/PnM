@@ -18,7 +18,7 @@ const CATEGORIES: { title: string; kinds: string[] }[] = [
   { title: 'Paper', kinds: ['paper_corner', 'paper_edge', 'paper_middle', 'paper_rim'] },
   { title: 'Folds', kinds: ['fold', 'fold_layer', 'repeat', 'cut'] },
   { title: 'Points', kinds: ['point'] },
-  { title: 'Constructed points', kinds: ['point_at', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'infinity', 'mobius_image'] },
+  { title: 'Constructed points', kinds: ['point_at', 'midpoint', 'center', 'antipode', 'pole', 'offset', 'intersection', 'point_on', 'point_at_infinity', 'conic_pole', 'harmonic_conjugate', 'projective_image', 'built', 'inversion', 'triangle_centre', 'perspectivity', 'involution', 'reflect', 'rotate', 'boost', 'translate', 'dilate', 'infinity', 'mobius_image'] },
   { title: 'Lines', kinds: ['line', 'segment', 'ray', 'perpendicular', 'parallel', 'limiting_parallel', 'common_perpendicular', 'horocycle', 'hypercycle', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'tangent_at', 'polar', 'conic_polar', 'null_line'] },
   { title: 'Black holes, strings & light', kinds: ['hole', 'beam'] },
   { title: 'Circles & arcs', kinds: ['circle', 'circle_radius', 'circle_through_three', 'circle_compass', 'arc', 'sector', 'semicircle', 'orthogonal', 'apollonius', 'steiner_chain', 'gasket'] },

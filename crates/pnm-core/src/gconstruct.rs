@@ -1648,13 +1648,13 @@ mod tests {
             (SurfaceKind::Wormhole, None, Vec2::new(2.1, 1.1), 1.3),
             (SurfaceKind::Wheel, Some("vase"), Vec2::new(1.2, 0.8), 1.5),
         ] {
-            let config = SurfaceConfig {
+            let config = crate::geometry::SurfaceConfig {
                 kind,
                 size: 1.0,
                 outline: outline.and_then(crate::wheel::outline).unwrap_or_default(),
             };
             let mut c = Construction::new();
-            History::default()
+            crate::History::default()
                 .enter_surface(&mut c, Some(config), false, true)
                 .unwrap();
             let center = c.add_point(middle).unwrap();

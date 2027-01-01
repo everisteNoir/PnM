@@ -5,7 +5,7 @@
  */
 export interface Idea { title: string; body: string }
 export interface Knowledge {
-  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami';
+  id: 'hyperbolic' | 'spherical' | 'curvature' | 'symmetry' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'elliptic' | 'projective' | 'finite' | 'origami' | 'affine' | 'moulton';
   name: string;
   /** One line: the model the canvas shows. */
   model: string;
@@ -269,6 +269,36 @@ export const KNOWLEDGE: Knowledge[] = [
     ],
     missing: 'No order, so no segments, rays, polygons, angles, lengths, areas or arcs. No transformations, constraints or functions, and a point goes from place to place in whole steps. GeoGebra export is not offered.',
     code: 'crates/pnm-core: finite.rs. Every number in it is a whole one, so nothing is rounded.',
+  },
+  {
+    id: 'affine',
+    name: 'Affine',
+    model: 'The plane counted along two arrows, $P = xu + yv$',
+    tools: 'The tools of the Euclidean plane, less whatever needs a length or an angle: circles, perpendiculars, bisectors, distances, turns other than the half turn; and less constraints and functions. More the ratio in which a point parts two others, the ratio of parallel segments and of polygons, the affine map that takes three points to three others, and the ellipse that touches a triangle at its midpoints.',
+    summary: 'Look at a drawing at a slant, or at its shadow in the sun: squares become parallelograms and circles ellipses. Yet lines stay lines, parallels stay parallel and a midpoint stays in the middle. Affine geometry is the part of the school plane that no slant can change. The two arrows at the origin are its frame. Drag one, and the whole figure follows.',
+    ideas: [
+      { title: 'A frame instead of a ruler', body: 'Every point is $xu + yv$ for two numbers $x$ and $y$. The arrows $u$ and $v$ may have any lengths and any angle, as long as they are not parallel, and none of the choices is the right one. So nothing that depends on them belongs to this geometry: no distance and no right angle.' },
+      { title: 'Ratios stay', body: 'On one line, or on parallel ones, lengths can still be compared: $AC : CB$ is the same in every frame. A midpoint has the ratio 1, and the centroid parts each median as $2 : 1$. Areas can be compared as well, for every area changes by the same factor $\\det(u, v)$.' },
+      { title: 'One triangle, one ellipse', body: 'Any three points go to any other three by exactly one affine map. So all triangles are alike, and what is true of the equilateral one and speaks only of lines, midpoints and ratios is true of each. Its inscribed circle becomes the ellipse that touches the sides at their midpoints, the largest one that fits in.' },
+      { title: 'Conics', body: 'A circle and an ellipse are one thing here, but an ellipse, a parabola and a hyperbola are three: they go to infinity in none, one or two directions, and no slant changes that.' },
+      { title: 'Ceva and Menelaus', body: 'Lines from the corners of a triangle meet in one point exactly when the three ratios in which they part the sides have the product 1. Both theorems use nothing but ratios on a line, so they belong here.' },
+    ],
+    missing: 'No circles, lengths, angles, perpendiculars or functions, and no 3D view. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/affine.rs. Figures are computed as in the Euclidean plane.',
+  },
+  {
+    id: 'moulton',
+    name: 'Moulton',
+    model: 'The flat plane with a fold in some of its lines at the $y$-axis',
+    tools: 'Points, lines, segments, rays, parallels, intersections and polygons: what needs only which points lie on which line.',
+    summary: 'A line that rises or is level is an ordinary straight line. One that falls to the right changes its slope where it crosses the axis, like light entering water. Two points still have one line through them, and through a point there is still exactly one parallel to a line. But there is a theorem about nothing but points and lines that fails here, the one of Desargues. Forest Ray Moulton found this plane in 1902.',
+    ideas: [
+      { title: 'Bend', body: 'The slider says how many times as steep a falling line is on the right of the axis. At 1 nothing bends, and it is the affine plane.' },
+      { title: 'Desargues', body: 'Let two triangles have their corners on three lines through one point. In the plane of Euclid their sides meet, pair by pair, in three points of one line. Here this fails as soon as one of the lines bends between the points that matter. The example shows it; slide Bend to 1 to see it heal.' },
+      { title: 'Why it matters', body: 'In space the theorem of Desargues is easy to prove, so it holds in every plane that lies in a space. This plane therefore lies in none. And when a plane has coordinates from some field, $ax + by = c$, the theorem follows too: so no numbers fit this one.' },
+    ],
+    missing: 'No midpoints, circles, lengths or angles, and no 3D view: the plane is not part of any space. GeoGebra export is not offered.',
+    code: 'crates/pnm-core: planes/moulton.rs. Falling lines are straight once the right half is stretched, and that is how they are computed.',
   },
   {
     id: 'origami',

@@ -7,7 +7,7 @@
  */
 import type { DomainKind, PaperKind, PolyhedronKind } from './types';
 
-export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami';
+export type GeometryId = 'euclidean' | 'hyperbolic' | 'spherical' | 'elliptic' | 'minkowski' | 'cayley_klein' | 'normed' | 'hilbert' | 'riemannian' | 'inversive' | 'projective' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton';
 
 export type CurvatureRule =
   | { kind: 'fixed'; k: number }
@@ -43,6 +43,8 @@ export const GEOMETRIES: GeometryInfo[] = [
   { id: 'inversive', name: 'Inversive', model: 'Circles, lines and Möbius maps', curvature: { kind: 'none' }, available: true, icon: '<circle cx="12" cy="12" r="9" /><circle cx="7.7" cy="12" r="4.7" /><circle cx="16.7" cy="12" r="4.3" /><circle cx="12.6" cy="5.600" r="2.6" /><circle cx="12.6" cy="18.400" r="2.6" />' },
   { id: 'projective', name: 'Projective', model: 'Incidence geometry', curvature: { kind: 'none' }, available: true, icon: '<path d="M3 20 12 4l9 16M7.5 12h9M3 20h18" />' },
   { id: 'finite', name: 'Finite', model: 'Whole numbers mod a prime', curvature: { kind: 'none' }, available: true, icon: `<rect x="3.5" y="3.5" width="17" height="17" rx="2" opacity=".5" />${[7.5, 12, 16.5].flatMap((x) => [7.5, 12, 16.5].map((y) => `<circle cx="${x}" cy="${y}" r="1.2" fill="currentColor" stroke="none" />`)).join('')}` },
+  { id: 'affine', name: 'Affine', model: 'No ruler, no angles', curvature: { kind: 'none' }, available: true, icon: '<path d="M7 5h14l-4 14H3Z" /><ellipse cx="12" cy="12" rx="6" ry="4" transform="rotate(-32 12 12)" />' },
+  { id: 'moulton', name: 'Moulton', model: 'Lines that bend at an axis', curvature: { kind: 'none' }, available: true, icon: '<path d="M12 3v18" stroke-dasharray="2 2.200" /><path d="M3 8l9 3 7 9M3 16l18-9" />' },
   { id: 'origami', name: 'Origami', model: 'A sheet of paper', curvature: { kind: 'fixed', k: 0 }, available: true, icon: '<path d="M4 4h16v9.500L13.500 20H4Z" /><path d="M20 13.500h-6.500V20" /><path d="M4 12.500 12.500 4" stroke-dasharray="2 2.200" />' },
 ];
 
@@ -53,12 +55,12 @@ export const bends = (id: string): boolean => id === 'euclidean' || id === 'hype
 /** Whether it is that plane, or the flat one with another metric or with its sides glued. */
 /** The nine Cayley–Klein planes, however they are kept: the K and Time sliders lead from each to every other. */
 export const ofNine = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein';
-export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral' || id === 'finite' || id === 'origami';
+export const isPlane = (id: string): boolean => bends(id) || id === 'minkowski' || id === 'cayley_klein' || id === 'normed' || id === 'riemannian' || id === 'inversive' || id === 'torus' || id === 'mobius' || id === 'klein_bottle' || id === 'polyhedral' || id === 'finite' || id === 'origami' || id === 'affine' || id === 'moulton';
 /** Whether its lines are the straight lines of the picture and only its metric is its own: a Cayley–Klein chart, a normed plane or a Hilbert geometry. */
 export const isChart = (id: string): boolean => id === 'cayley_klein' || id === 'normed' || id === 'hilbert';
 
 /** The flat planes the slider offers at K = 0, and the Cayley–Klein plane that the 3×3 table reaches. */
-export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami';
+export type PlaneId = 'euclidean' | 'minkowski' | 'cayley_klein' | 'normed' | 'riemannian' | 'inversive' | 'torus' | 'mobius' | 'klein_bottle' | 'polyhedral' | 'finite' | 'origami' | 'affine' | 'moulton';
 /** The norm of a normed plane, as the document keeps it: ℓp with `q = 1/p`, the regular hexagon, or a drawn polygon. */
 export interface GaugeInfo { kind: 'lp' | 'hexagon' | 'polygon'; q?: number; corners?: { x: number; y: number }[]; wind?: { x: number; y: number } }
 /** The name of a norm, its formulas marked for KaTeX: `$\ell_1$ · Taxicab`, `$\ell_3$`, `Hexagonal norm`, `$\ell_2$ · wind`. */
@@ -119,7 +121,7 @@ export const cellOf = (k1: number, k2: number): CkCell => CK_CELLS.find((c) => c
  * torus is both: flat, or round as it stands in space. */
 export type SpaceId = 'holes' | 'wormhole' | 'saddle' | 'wheel' | 'strings' | 'polyhedral' | 'torus' | 'mobius' | 'klein_bottle';
 /** The geometries that are listed beside the table of the nine. */
-export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami';
+export type EntryId = SpaceId | 'lp' | 'hexagonal' | 'hilbert' | 'projective' | 'inversive' | 'finite' | 'origami' | 'affine' | 'moulton';
 export interface Entry { id: EntryId; name: string; says: string; icon: string }
 /** They stand in folders, each for the larger geometry that they are cases of: the measure changes from place to place
  * (Riemann) or from one direction to another too (Finsler), there is none, or the coordinates are numbers of another kind. In the
@@ -153,7 +155,9 @@ export const FOLDERS: { id: string; name: string; says: string; parts: { name: s
   ] },
   { id: 'unmeasured', name: 'Without lengths', says: 'what meets what', parts: [
     { name: 'Lines', rows: [
+      { id: 'affine', name: 'Affine', says: 'No ruler, but still parallels', icon: geometryOf('affine').icon },
       { id: 'projective', name: 'Projective', says: 'Points and lines, no lengths', icon: geometryOf('projective').icon },
+      { id: 'moulton', name: 'Moulton', says: 'Lines that bend at an axis', icon: geometryOf('moulton').icon },
     ] },
     { name: 'Circles', rows: [
       { id: 'inversive', name: 'Inversive', says: 'Circles, lines and Möbius maps', icon: geometryOf('inversive').icon },
@@ -186,8 +190,8 @@ export interface Traits {
   /** Whether the engine draws straight things as polylines in the flat view: a curved space, or a disk standing for one. */
   curved: (model: string) => boolean;
   /** The grid of the flat view: the square one, the one that bends with the curvature and turns with the model, rays of
-   * light, or none. */
-  grid: 'square' | 'bent' | 'light' | null;
+   * light, the one that a module of its own tells, or none. */
+  grid: 'square' | 'bent' | 'light' | 'own' | null;
   /** Whether there is a 3D view. */
   space?: false;
   /** Whether the surface is a rectangle with sides glued, shown with its copies round it. */
@@ -304,6 +308,16 @@ export const TRAITS: Record<GeometryId, Traits> = {
     welcome: 'A finite plane — whole numbers mod a prime, so these dots are all the points there are: a line that leaves the square comes back on the other side, and two lines that are not parallel meet exactly once',
     framed: () => 'The square with every point of the plane',
     inSpace: 'The same points on a torus: opposite sides of the square are one · this picture stretches it · drag to orbit · pick a tool to build on it, or drag a point',
+  },
+  affine: {
+    curved: () => false, grid: 'own', axes: true, globe: false, space: false, edge: () => null, step: null,
+    welcome: 'Affine geometry — no lengths and no angles, but parallels, middles and ratios on a line: drag an arrow, and everything that means something stays',
+    framed: () => '', inSpace: '',
+  },
+  moulton: {
+    curved: () => true, grid: 'square', axes: true, globe: false, space: false, edge: () => null, step: null,
+    welcome: 'The Moulton plane — a line that falls to the right changes its slope at the y-axis; two points still have one line, and yet Desargues’ theorem fails',
+    framed: () => 'The whole figure', inSpace: '',
   },
   origami: {
     curved: () => false, grid: null, axes: false, globe: false, paper: true, sheet: true, edge: () => null, step: null,
@@ -447,7 +461,17 @@ const GLUED = [
   ...EVERYWHERE, ...POLARITY, ...CENTRES, ...less(CONICS, 'tangent_at', 'locus'), 'measure_slope', 'regular_polygon', 'regular_polygon_center',
   'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic',
 ];
-const WITHOUT: Record<GeometryId, ReadonlySet<string>> = {
+/** Where less is left than is taken away: all the tools there are. */
+const HAS = {
+  // What every slanted view of a figure keeps: lines, parallels, middles, conics as such, and sums of arrows.
+  affine: new Set([
+    'select', 'point', 'point_on', 'intersection', 'midpoint', 'center', 'centroid', 'line', 'segment', 'ray', 'median', 'parallel', 'vector', 'vector_sum', 'vector_chain', 'vector_multiple',
+    'polygon', 'quadrangle', 'conic_five', 'conic_polar', 'conic_pole', 'tangent_at', 'locus', 'reflect_point', 'translate', 'dilate', 'text',
+  ]),
+  // Which points are on which lines, which lines are parallel, and what lies between two points.
+  moulton: new Set(['select', 'point', 'point_on', 'intersection', 'line', 'segment', 'ray', 'parallel', 'polygon', 'text']),
+} satisfies Partial<Record<GeometryId, ReadonlySet<string>>>;
+const WITHOUT: Record<Exclude<GeometryId, keyof typeof HAS>, ReadonlySet<string>> = {
   euclidean: new Set(),
   // Many lines miss a given one, and no figure has a larger copy of itself.
   hyperbolic: new Set([...EVERYWHERE, ...POLARITY, ...AXIAL, 'parallel', 'dilate']),
@@ -511,6 +535,7 @@ const ONLY_IN: Record<string, GeometryId[]> = {
   mobius_map: ['inversive'], flow: ['inversive'],
   infinity_point: ['projective'], conic_tangents: ['projective'], harmonic: ['projective'], projective_map: ['projective'], perspectivity: ['projective'], involution: ['projective'], measure_cross_ratio: ['projective'],
   measure_quadrance: ['finite'],
+  measure_ratio: ['affine'], measure_compare: ['affine'], affine_map: ['affine'], steiner_ellipse: ['affine'],
   fold: ['origami'], fold_2: ['origami'], fold_3: ['origami'], fold_4: ['origami'], fold_5: ['origami'], fold_6: ['origami'], fold_7: ['origami'], lands: ['origami'], mark: ['origami'], vertex_check: ['origami'], repeat: ['origami'], cut: ['origami'],
 };
 /** Whether a tool is one the Euclidean plane does not have. */
@@ -518,7 +543,7 @@ export const isExtra = (tool: string): boolean => tool in ONLY_IN;
 export const toolAvailable = (geometry: string | undefined, tool: string, place?: PlaceKind | null): boolean => {
   if (tool === 'hole' && place || tool === 'string' && place !== 'strings') return false;
   const { id } = geometryOf(geometry);
-  return ONLY_IN[tool]?.includes(id) ?? !WITHOUT[id].has(tool);
+  return ONLY_IN[tool]?.includes(id) ?? (id in HAS ? HAS[id as keyof typeof HAS].has(tool) : !WITHOUT[id as keyof typeof WITHOUT].has(tool));
 };
 
 /** Within this many screen pixels of the boundary circle a point snaps onto it and becomes a point at infinity. */

@@ -872,7 +872,7 @@ impl Construction {
             GeometryFamily::Torus | GeometryFamily::Mobius | GeometryFamily::KleinBottle => {
                 Self::glued_kind_supported(kind)
             }
-            _ => (self.own_plane()).is_some_and(|plane| plane.supports(kind)),
+            _ => (self.plane_rules()).is_some_and(|plane| plane.supports(kind)),
         }
     }
 

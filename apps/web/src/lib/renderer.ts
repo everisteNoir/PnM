@@ -600,6 +600,9 @@ export const AXIS_ALPHA = .28;
 /** What the grid and the axes become before the plane is seen in space: `share` of the way there, how far the axes go from the origin
  * in that picture, in pixels (0 where it has none yet), and its floor, where it has one. */
 export interface SpaceGround { share: number; reach: number; floor: ((context: CanvasRenderingContext2D) => void) | null }
+/** The ways that the axes go when they are not level and upright: those of an affine plane. */
+let axisWays: [Vec2, Vec2] | null = null;
+export function setAxisWays(ways: [Vec2, Vec2] | null): void { axisWays = ways; }
 /** `gridProgress` / `axesProgress` (0..1) animate toggling: the grid and axes spread out from the origin while fading in or out. */
 export interface DisplayOptions { showGrid: boolean; showAxes: boolean; /** Without the words beside what is glued. */ bare?: boolean; gridProgress?: number; axesProgress?: number; /** What the grid is a grid of: another one takes the place of the last. */ gridOf?: string; ground?: SpaceGround | null; }
 /** A rubber-band guide shown while the second point of a two-click tool is still to be chosen. */
@@ -1046,14 +1049,24 @@ export function drawConstruction(
     // Manim's axes are plain white and as strong as any line.
     const style = plainStroke(inkRgb(), (isManim() ? 1.6 : 1.2) * left + share, (isManim() ? .8 : .3) * Math.min(1, axesP * 1.6) * left + AXIS_ALPHA * share);
     // In space they go one way only, and not as far: from the sides of the picture each end is drawn in to there.
-    pen.beginPath();
-    pen.moveTo(cx + (Math.max(0, cx - endX) - cx) * left, cy);
-    pen.lineTo(cx + (Math.min(width, cx + endX) - cx) * left + reach * share, cy);
-    pen.stroke(style);
-    pen.beginPath();
-    pen.moveTo(cx, cy + (Math.min(height, cy + endY) - cy) * left);
-    pen.lineTo(cx, cy + (Math.max(0, cy - endY) - cy) * left - reach * share);
-    pen.stroke(style);
+    for (const way of axisWays ?? []) {
+      // Far enough to cross the picture from wherever the origin is.
+      const far = (Math.hypot(width, height) + Math.hypot(cx - width / 2, cy - height / 2)) * axesP / Math.hypot(way.x, way.y);
+      pen.beginPath();
+      pen.moveTo(cx - way.x * far, cy + way.y * far);
+      pen.lineTo(cx + way.x * far, cy - way.y * far);
+      pen.stroke(style);
+    }
+    if (!axisWays) {
+      pen.beginPath();
+      pen.moveTo(cx + (Math.max(0, cx - endX) - cx) * left, cy);
+      pen.lineTo(cx + (Math.min(width, cx + endX) - cx) * left + reach * share, cy);
+      pen.stroke(style);
+      pen.beginPath();
+      pen.moveTo(cx, cy + (Math.min(height, cy + endY) - cy) * left);
+      pen.lineTo(cx, cy + (Math.max(0, cy - endY) - cy) * left - reach * share);
+      pen.stroke(style);
+    }
   }
 
   if (spacetime) {

@@ -5,6 +5,7 @@
 //! module, its name in [`crate::geometry::GeometryFamily`] and its lines in this file. What only one of them can build is an
 //! [`ObjectKind::Built`], and what only it can tell the app goes through [`Plane::ask`].
 
+pub mod affine;
 pub mod moulton;
 
 use crate::export::Scene;
@@ -19,6 +20,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaneConfig {
+    Affine(affine::Affine),
     Moulton(moulton::Moulton),
 }
 
@@ -26,6 +28,7 @@ impl PlaneConfig {
     /// What a new document of `family` has; `None` for the families that are computed elsewhere.
     pub fn usual(family: GeometryFamily) -> Option<Self> {
         Some(match family {
+            GeometryFamily::Affine => Self::Affine(Default::default()),
             GeometryFamily::Moulton => Self::Moulton(Default::default()),
             _ => return None,
         })
@@ -41,12 +44,14 @@ impl PlaneConfig {
 
     pub fn family(&self) -> GeometryFamily {
         match self {
+            Self::Affine(_) => GeometryFamily::Affine,
             Self::Moulton(_) => GeometryFamily::Moulton,
         }
     }
 
     pub(crate) fn plane(&self) -> &dyn Plane {
         match self {
+            Self::Affine(plane) => plane,
             Self::Moulton(plane) => plane,
         }
     }
@@ -55,7 +60,10 @@ impl PlaneConfig {
 /// What is built in one of these geometries alone. `of` of the object is what it is made of, in the order said here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Built {}
+pub enum Built {
+    /// Where a point goes by the affine map that takes three points to three others: the point, the three, the others.
+    AffineImage,
+}
 
 /// What an object can be used as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +76,9 @@ pub enum Role {
 
 impl Built {
     pub fn role(self) -> Role {
-        match self {}
+        match self {
+            Self::AffineImage => Role::Point,
+        }
     }
 }
 
@@ -77,6 +87,12 @@ pub(crate) type Drawn = (ObjectId, Vec<f64>);
 
 /// What a geometry has to answer. What has a usual answer here is left out by those that have nothing to say of it.
 pub(crate) trait Plane {
+    /// Whether its figures are those of the Euclidean plane, computed and drawn there. What this trait asks of points and
+    /// curves is then never asked.
+    fn flat(&self) -> bool {
+        false
+    }
+
     /// Whether the numbers in the file make sense.
     fn is_valid(&self) -> bool;
 
@@ -173,14 +189,19 @@ impl Construction {
         }
     }
 
-    /// The geometry of this document, when it has a module here.
-    pub(crate) fn own_plane(&self) -> Option<&dyn Plane> {
+    /// The geometry of this document, when it has a module here: what may be built, measured and asked in it.
+    pub(crate) fn plane_rules(&self) -> Option<&dyn Plane> {
         self.geometry.plane.as_ref().map(PlaneConfig::plane)
+    }
+
+    /// The same, when it also computes its figures itself.
+    pub(crate) fn own_plane(&self) -> Option<&dyn Plane> {
+        self.plane_rules().filter(|plane| !plane.flat())
     }
 
     pub(crate) fn validate_plane(&self) -> Result<(), GeometryError> {
         let wrong = |what: &str| Err(GeometryError::InvalidProject(what.into()));
-        let Some(plane) = self.own_plane() else {
+        let Some(plane) = self.plane_rules() else {
             return wrong("this geometry needs its settings");
         };
         if !self.solids.is_empty() || !self.constraints.is_empty() {
@@ -221,7 +242,9 @@ impl Construction {
         for id in kind.dependencies() {
             self.get(id).ok_or(GeometryError::UnknownObject(id))?;
         }
-        let known = self.own_plane().is_some_and(|plane| plane.supports(&kind));
+        let known = self
+            .plane_rules()
+            .is_some_and(|plane| plane.supports(&kind));
         if !known {
             return Err(GeometryError::InvalidProject(
                 "this object exists only in another geometry".into(),
@@ -236,9 +259,9 @@ impl Construction {
         Ok(id)
     }
 
-    /// Whether the geometry of this document has a module here.
+    /// Whether the geometry of this document has a module here that computes its figures.
     pub fn has_own_plane(&self) -> bool {
-        self.geometry.plane.is_some()
+        self.own_plane().is_some()
     }
 
     /// The figure of such a geometry in space, `rise` of the way from the flat picture.
@@ -254,7 +277,7 @@ impl Construction {
 
     /// What the app asks of this geometry alone; nothing in the others.
     pub fn ask_plane(&self, what: &str, with: &[f64]) -> Vec<f64> {
-        self.own_plane()
+        self.plane_rules()
             .map_or_else(Vec::new, |plane| plane.ask(self, what, with))
     }
 }

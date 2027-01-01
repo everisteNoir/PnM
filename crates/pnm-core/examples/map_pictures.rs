@@ -14,7 +14,7 @@ use pnm_core::geometry::{
     PolyhedronConfig, PolyhedronKind, SurfaceConfig, SurfaceKind,
 };
 use pnm_core::origami::FoldCondition;
-use pnm_core::planes::{moulton::Moulton, PlaneConfig};
+use pnm_core::planes::{affine::Affine, moulton::Moulton, PlaneConfig};
 use pnm_core::style::Style;
 use pnm_core::{Construction, GeometryError, History, ObjectId, Vec2};
 use std::f64::consts::TAU;
@@ -470,6 +470,17 @@ fn plates() -> Vec<Plate> {
                 0.8,
                 up,
                 (zero, 1.3),
+            )
+        },
+        Plate {
+            build: in_conic,
+            ..plate(
+                "affine",
+                || Construction::new_plane(PlaneConfig::Affine(Affine::default())),
+                zero,
+                1.0,
+                1.3,
+                (zero, 1.45),
             )
         },
         Plate {

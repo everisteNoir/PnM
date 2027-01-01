@@ -406,6 +406,63 @@ export const EXAMPLES: readonly Example[] = [
     },
   },
   {
+    id: 'slant',
+    title: 'One ellipse for every triangle',
+    blurb: 'The ellipse touches the sides at their midpoints, and its centre is the centroid. Drag an arrow of the frame: the triangle becomes any other, and all of this stays true. That is what affine geometry is about.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('affine');
+      const [a, b, c] = [[-3, -2], [3, -2], [1, 3]].map(([x, y]) => engine.add_point(x, y));
+      [a, b, c].forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      const sides = [[a, b], [b, c], [c, a]].map(([from, to]) => engine.add_segment(from, to));
+      const middles = [[a, b], [b, c], [c, a]].map(([from, to]) => engine.add_midpoint(from, to));
+      const medians = [[a, 1], [b, 2], [c, 0]].map(([corner, side]) => engine.add_segment(corner, middles[side]));
+      const centre = engine.add_triangle_centre(a, b, c, 'centroid');
+      engine.set_label(centre, 'G');
+      const turned = middles.slice(0, 2).map((point) => engine.add_rotation(point, centre, 180));
+      for (const point of turned) engine.set_hidden(point, true);
+      const ellipse = engine.add_conic_five([...middles, ...turned]);
+      engine.set_style(medians, JSON.stringify({ dash: 'dashed', width: 1.5 }));
+      engine.set_style([ellipse], JSON.stringify({ color: '#f2b25e' }));
+      engine.add_measure('ratio', [a, middles[1], centre]);
+      steps(engine, [
+        { action: 'draw', targets: sides, duration_ms: 1800, caption: 'Any triangle' },
+        { action: 'draw', targets: medians, duration_ms: 1800, caption: 'Its medians meet two thirds of the way down' },
+        { action: 'draw', targets: [ellipse], duration_ms: 2200, caption: 'One ellipse touches all three sides at their midpoints' },
+      ]);
+    },
+  },
+  {
+    id: 'desargues',
+    title: 'Desargues fails',
+    blurb: 'Two triangles are seen from O one behind the other. In the plane of Euclid their sides meet on one line, whatever they look like. Here the third point is off it, because lines bend at the axis. Slide Bend down to 1 and it falls into place.',
+    kind: '2D',
+    build: (engine) => {
+      engine.new_document('moulton');
+      const eye = engine.add_point(1, -1);
+      engine.set_label(eye, 'O');
+      const near = [[-2, -2.5], [3.5, 0.5], [-3, 0]].map(([x, y]) => engine.add_point(x, y));
+      const sight = near.map((corner) => engine.add_line(eye, corner));
+      const far = [[-0.2, -1.6], [5.375, 1.625], [-1.4, -0.32]].map(([x, y], i) => engine.add_point_on(sight[i], x, y));
+      near.forEach((corner, i) => engine.set_label(corner, 'ABC'[i]));
+      far.forEach((corner, i) => engine.set_label(corner, `${'ABC'[i]}′`));
+      const sides = [near, far].map((corners) => [0, 1, 2].map((i) => engine.add_line(corners[i], corners[(i + 1) % 3])));
+      const meets = sides[0].map((side, i) => engine.add_intersection(side, sides[1][i], 0));
+      meets.forEach((point, i) => engine.set_label(point, 'PQR'[i]));
+      const axis = engine.add_line(meets[0], meets[1]);
+      engine.set_style(sight, JSON.stringify({ dash: 'dotted', width: 1 }));
+      engine.set_style(sides[0], JSON.stringify({ color: '#7aa2ff' }));
+      engine.set_style(sides[1], JSON.stringify({ color: '#6fd39a' }));
+      engine.set_style([axis, ...meets], JSON.stringify({ color: '#f2b25e' }));
+      steps(engine, [
+        { action: 'draw', targets: sight, duration_ms: 1800, caption: 'Three lines of sight from O' },
+        { action: 'draw', targets: [...sides[0], ...sides[1]], duration_ms: 2600, caption: 'Two triangles with their corners on them' },
+        { action: 'draw', targets: [axis], duration_ms: 1600, caption: 'Two pairs of sides meet on this line' },
+        { action: 'indicate', targets: [meets[2]], duration_ms: 1300, caption: 'The third pair does not' },
+      ]);
+    },
+  },
+  {
     id: 'steiner',
     title: 'A chain that always closes',
     blurb: 'Eight circles between two others, each touching the next. Drag the point inside, choose the chain and move its Start: it stays closed. Slide Flow, or press 3D and turn the ball, and it still does.',

@@ -39,6 +39,9 @@ pub enum Quantity {
     Dot,
     /// Finite planes only: `(Δx)² + (Δy)²` between two points, from 0 to `p - 1`.
     Quadrance,
+    /// Affine only: how a point parts the way from one to another, `AC : CB` for the points A, B and C of a line; or how two
+    /// parallel segments or two polygons compare.
+    Ratio,
     /// Origami only: the sum of every other angle round a corner of the crease pattern, in degrees.
     Corner,
 }
@@ -57,6 +60,7 @@ impl Quantity {
             Self::ParallelAngle => "Π",
             Self::Dot => "·",
             Self::Quadrance => "Q",
+            Self::Ratio => "ratio",
             Self::Corner => "α₁+α₃",
         }
     }
@@ -73,6 +77,7 @@ impl Quantity {
             "parallel_angle" => Self::ParallelAngle,
             "dot" => Self::Dot,
             "quadrance" => Self::Quadrance,
+            "ratio" => Self::Ratio,
             "corner" => Self::Corner,
             _ => return None,
         })
@@ -88,6 +93,9 @@ impl Quantity {
         }
         if self == Self::Corner {
             return family == GeometryFamily::Origami;
+        }
+        if self == Self::Ratio {
+            return family == GeometryFamily::Affine;
         }
         match family {
             GeometryFamily::Euclidean | GeometryFamily::Origami => {
@@ -363,9 +371,10 @@ impl Construction {
             quantity,
             targets: targets.clone(),
         })?;
+        // A ratio is there only on one line or on parallel ones, and is refused in the same way.
         // A cross-ratio of points that are not on one line means nothing; points may leave the line later
         // (the label then reads "undefined"), but one is not made that way.
-        if quantity == Quantity::CrossRatio
+        if matches!(quantity, Quantity::CrossRatio | Quantity::Ratio)
             && self
                 .measurements(1.0)
                 .iter()
@@ -375,12 +384,16 @@ impl Construction {
         {
             self.objects.pop();
             self.next_id -= 1;
-            return Err(GeometryError::InvalidProject(if self.is_inversive() {
-                "the third point must be another place than the second, and the fourth than the first".into()
-            } else {
-                "the four points must lie on one line, with the third different from the second and the fourth from the first"
+            return Err(GeometryError::InvalidProject(
+                if quantity == Quantity::Ratio {
+                    "only on one line, or on parallel ones, can lengths be compared here".into()
+                } else if self.is_inversive() {
+                    "the third point must be another place than the second, and the fourth than the first".into()
+                } else {
+                    "the four points must lie on one line, with the third different from the second and the fourth from the first"
                     .into()
-            }));
+                },
+            ));
         }
         Ok(id)
     }
@@ -396,6 +409,17 @@ impl Construction {
                 .map(|v| self.vector_name(*v))
                 .collect::<Vec<_>>()
                 .join("·"),
+            Some(ObjectKind::Measure {
+                quantity: Quantity::Ratio,
+                targets,
+            }) => match targets[..] {
+                [a, b, c] => {
+                    let [a, b, c] = [a, b, c].map(|p| self.vector_name(p));
+                    format!("{a}{c} : {c}{b}")
+                }
+                [a, b] => format!("{} : {}", self.vector_name(a), self.vector_name(b)),
+                _ => String::new(),
+            },
             Some(ObjectKind::Measure { quantity, .. }) => quantity.symbol().into(),
             Some(ObjectKind::GraphArea(area)) => self.graph_area_name(id, area),
             _ => String::new(),
@@ -421,6 +445,8 @@ impl Construction {
         let wanted = match quantity {
             Quantity::Distance | Quantity::ParallelAngle | Quantity::Dot | Quantity::Quadrance => 2,
             Quantity::CrossRatio => 4,
+            Quantity::Ratio if targets.len() != 2 => 3,
+            Quantity::Ratio => 2,
             _ => 1,
         };
         if targets.len() != wanted {
@@ -438,7 +464,18 @@ impl Construction {
                 }
                 first.is_point() && second.is_point()
             }
-            Quantity::CrossRatio => {
+            Quantity::Ratio if targets.len() == 2 => {
+                let second = kind_of(targets[1])?;
+                if targets[0] == targets[1] {
+                    return Err(GeometryError::IdenticalPoints);
+                }
+                matches!(
+                    (first, second),
+                    (ObjectKind::Segment { .. }, ObjectKind::Segment { .. })
+                        | (ObjectKind::Polygon { .. }, ObjectKind::Polygon { .. })
+                )
+            }
+            Quantity::CrossRatio | Quantity::Ratio => {
                 let mut seen = Vec::new();
                 for id in targets {
                     if seen.contains(id) {
@@ -486,6 +523,48 @@ impl Construction {
         } else {
             Err(mismatch(targets[0]))
         }
+    }
+
+    /// How a point parts the way between two others, or how two parallel segments or two polygons compare, and where that is
+    /// written.
+    fn ratio(
+        &self,
+        targets: &[ObjectId],
+        positions: &HashMap<ObjectId, Vec2>,
+    ) -> Option<(f64, Vec2)> {
+        let at = |id: &ObjectId| positions.get(id).copied();
+        let along = |a: Vec2, b: Vec2| {
+            let size = a.length() * b.length();
+            (size > 0.0 && crate::cross(a, b).abs() <= crate::PARAMETER_TOLERANCE * size)
+                .then(|| crate::dot(a, b) / crate::dot(b, b))
+        };
+        if let [a, b, c] = targets {
+            let (a, b, c) = (at(a)?, at(b)?, at(c)?);
+            let part = if a == c { 0.0 } else { along(c - a, b - a)? };
+            return (part != 1.0).then_some((part / (1.0 - part), c));
+        }
+        let corners = |id: &ObjectId| -> Option<Vec<Vec2>> {
+            match &self.get(*id)?.kind {
+                ObjectKind::Segment { start, end } => [start, end].into_iter().map(at).collect(),
+                ObjectKind::Polygon { vertices } => vertices.iter().map(at).collect(),
+                _ => None,
+            }
+        };
+        let [first, second] = targets else {
+            return None;
+        };
+        let (first, second) = (corners(first)?, corners(second)?);
+        let middle = first.iter().fold(Vec2::ZERO, |sum, p| sum + *p) * (1.0 / first.len() as f64);
+        if let ([a, b], [c, d]) = (&first[..], &second[..]) {
+            return Some((along(*b - *a, *d - *c)?.abs(), middle));
+        }
+        let area = |of: &[Vec2]| {
+            let next = of.iter().cycle().skip(1);
+            let twice: f64 = of.iter().zip(next).map(|(a, b)| crate::cross(*a, *b)).sum();
+            twice.abs()
+        };
+        let whole = area(&second);
+        (whole > 0.0).then(|| (area(&first) / whole, middle))
     }
 
     /// The dimension line of a straight segment, drawn as in the Euclidean plane; where the way back is another it stands on
@@ -543,6 +622,7 @@ impl Construction {
                         | Quantity::CrossRatio
                         | Quantity::ParallelAngle
                         | Quantity::Quadrance
+                        | Quantity::Ratio
                         | Quantity::Corner => 1.0,
                     },
                     _ => 1.0,
@@ -798,6 +878,7 @@ impl Construction {
                     ),
                     _ => (None, None),
                 },
+                Quantity::Ratio => self.ratio(&targets, &positions).unzip(),
                 // Only a projective document has cross-ratios, and only a finite one quadrances: they measure them.
                 Quantity::CrossRatio | Quantity::Quadrance => (None, None),
             };

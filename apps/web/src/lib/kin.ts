@@ -26,8 +26,6 @@ export const PLANNED: Planned[] = [
   { id: 'rotating', name: 'Rotating black hole', says: 'Quicker with the spin than against it', icon: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><path d="M12 4.500a7.500 7.500 0 1 1-6.500 3.700M12 4.500 9.500 3M12 4.500 9.800 6.500" />' },
   { id: 'car', name: 'Car', says: 'You cannot park sideways', icon: '<rect x="6" y="9" width="12" height="6" rx="2" transform="rotate(-20 12 12)" /><path d="M4 20.500c4 0 4-4 8-4.500" stroke-dasharray="2 2" />' },
   { id: 'heisenberg', name: 'Heisenberg', says: 'A loop lifts you by the area in it', icon: '<path d="M12 20.500c-10-2-7-7 0-6.500s8 5 1 5.500" /><path d="M13 19.500c7-3 8-8 3-11.500S10 4 12 3.500" />' },
-  { id: 'affine', name: 'Affine', says: 'Euclid without a ruler', icon: '<path d="M7 5h14l-4 14H3Z" /><ellipse cx="12" cy="12" rx="6" ry="4" transform="rotate(-32 12 12)" />' },
-  { id: 'moulton', name: 'Moulton', says: 'Lines that bend at an axis', icon: '<path d="M12 3v18" stroke-dasharray="2 2.200" /><path d="M3 8l9 3 7 9M3 16l18-9" />' },
   { id: 'tropical', name: 'Tropical', says: 'Adding is taking the larger', icon: '<path d="M3 13h8M11 13v8M11 13l8.500-8.500" /><path d="M3 8.500h3.500M6.500 8.500v12.500M6.500 8.500 11 4" opacity=".5" />' },
   { id: 'laguerre', name: 'Laguerre', says: 'Circles and lines with a direction', icon: '<circle cx="8.500" cy="13" r="5" /><circle cx="17.500" cy="9" r="3" /><path d="M8.500 8 6.800 6.600M8.500 8 6.900 9.400" /><path d="M3 19.500 21 15" opacity=".6" />' },
   { id: 'padic', name: 'p-adic', says: 'Near means: the same last digits', icon: '<circle cx="12" cy="12" r="8.800" /><circle cx="12" cy="7.300" r="3" /><circle cx="7.900" cy="14.500" r="3" /><circle cx="16.100" cy="14.500" r="3" />' },

@@ -12,9 +12,11 @@
   import GeometryList from './GeometryList.svelte';
   import GeometryMap, { loadPictures } from './GeometryMap.svelte';
   import Outline from './Outline.svelte';
+  import OwnPlanePanel from './OwnPlanePanel.svelte';
   import Slider from './Slider.svelte';
   import { cellNamed, type MapId, NINE, nineOf } from './lib/kin';
   import MathText from './lib/MathText.svelte';
+  import { isOwn, OWN, ownSettings } from './lib/planes';
   import { scrolls } from './lib/scroll';
   import { PRIMES, finiteSays, DOMAINS, gaugeName, CK_CELLS, CK_ROWS, movesPoints, type CkCell, type EntryId, entryOf, type SpaceId, spaceOf, bends, ofNine, type GeometryId, SLIDER_MASS, snapMass, SLIDER_PART, snapPart, degreesOf, placeOf, type PlaceKind, snapSize, surfaceNamed, OUTLINES, SOLIDS, BOX_EDGES, type SphereId, formatK, snapK, snapT } from './lib/geometries';
   import type { CanvasView } from './lib/renderer';
@@ -426,11 +428,11 @@
     if (!(space && IN_SPACE.has(next)) && !(await toFlat())) return;
     if (symmetry) changeSymmetry(null);
     if (next === 'hilbert' || next === 'projective') { chooseGeometry(next); return; }
-    const home = next === 'inversive' || next === 'finite' || next === 'origami' ? next : 'riemannian', among = !!space;
+    const home = next === 'inversive' || next === 'finite' || next === 'origami' || isOwn(next) ? next : 'riemannian', among = !!space;
     if (!bendable) { chooseGeometry(home); if (family !== home) return; }
     else if (!(await flatten())) return;
     if (next === 'inversive') enterInversive();
-    else if (next === 'finite') switchPlane('finite');
+    else if (next === 'finite' || isOwn(next)) switchPlane(next);
     else if (next === 'origami') enterPaper('square');
     else if (next === 'holes' && !among) enterRiemann();
     else chooseSpace(next);
@@ -541,6 +543,8 @@
   // --- The finite plane ---
   /** What it counts by; 0 in every other plane. */
   $: prime = snapshot.geometry?.finite?.p ?? 0;
+  /** The settings of a geometry that has a module of its own. */
+  $: own = ownSettings(snapshot.geometry);
   function setPrime(next: number): void {
     if (!engine || next === prime) return;
     engine.set_modulus(next);
@@ -922,7 +926,7 @@
     <!-- Embedded, there is no other geometry, sheet or solid to choose. -->
     {#if !(embedded && paper)}
     <div class="bend-head">
-      {#if away}<strong>Geometry of the plane</strong>{:else if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if paper}<button class="plane-pick paper-pick" aria-expanded={paperOpen} aria-controls="paper-sheet" aria-label="Paper: {sheet?.name ?? 'Rectangle'}" data-tip="Another sheet, its size and its colours" onclick={() => (paperOpen = !paperOpen)}><b style:background={halves(paper.colours ?? 'blue')}></b>{#key sheet}<span>{sheet?.name ?? 'Rectangle'}</span>{/key}<i class:up={paperOpen}></i></button>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid && embedded}<strong>{solidName}</strong>{:else if solid}<button class="plane-pick solid-pick" aria-expanded={solidOpen} aria-controls="solid-sheet" aria-label="Solid: {solidName}" data-tip="Another solid{solid.size ? ', or other edges of the box' : ''}" onclick={() => (solidOpen = !solidOpen)}>{#key solidName}<span>{solidName}</span>{/key}<i class:up={solidOpen}></i></button>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
+      {#if away}<strong>Geometry of the plane</strong>{:else if inSpace}<strong>The 3-sphere</strong>{:else if proj}<strong>Projective · no K</strong>{:else if paper}<button class="plane-pick paper-pick" aria-expanded={paperOpen} aria-controls="paper-sheet" aria-label="Paper: {sheet?.name ?? 'Rectangle'}" data-tip="Another sheet, its size and its colours" onclick={() => (paperOpen = !paperOpen)}><b style:background={halves(paper.colours ?? 'blue')}></b>{#key sheet}<span>{sheet?.name ?? 'Rectangle'}</span>{/key}<i class:up={paperOpen}></i></button>{:else if prime}<strong>Finite · <MathText text={`$p = ${prime}$`} /></strong>{:else if own && isOwn(family)}<strong>{#each OWN[family].sliders.slice(0, 1) as slider (slider.key)}{slider.name} {formatK(Number(own[slider.key].toFixed(2)))}{/each}</strong>{:else if inversive}<strong>Flow {formatK(Number((goals.flow ?? motion?.flow ?? 0).toFixed(2)))}{#if Math.abs(motion?.ball?.[0] ?? 1) < 1}<span in:glide={{ y: 0, duration: 220 }}> · ball turned</span>{/if}</strong>{:else if symmetry}<strong>{`{${(orders ?? [symmetry.p])[0]}, ${(orders ?? [0, symmetry.q])[1]}}`}</strong>{:else if normed}<strong><MathText text={pText(snapshot.geometry?.gauge)} /></strong>{:else if hilbert}<strong>{snapshot.geometry?.domain?.funk ? 'Funk' : 'Hilbert'}</strong>{:else if riemann}<strong><MathText text={curvedSurface ? `$${curvedSurface.sign} = ${curvedSurface.id === 'wheel' ? `${Math.round(100 * surfaceSize)}\\%` : surfaceSize.toFixed(2)}$` : massHoles.length ? (strings ? `$\\delta = ${degreesOf(goals.mass ?? massHoles[0].mass).replace('°', '^\\circ')}$` : `$m = ${(goals.mass ?? massHoles[0].mass).toFixed(2)}$`) : strings ? 'No string' : 'No hole'} /></strong>{:else if solid && embedded}<strong>{solidName}</strong>{:else if solid}<button class="plane-pick solid-pick" aria-expanded={solidOpen} aria-controls="solid-sheet" aria-label="Solid: {solidName}" data-tip="Another solid{solid.size ? ', or other edges of the box' : ''}" onclick={() => (solidOpen = !solidOpen)}>{#key solidName}<span>{solidName}</span>{/key}<i class:up={solidOpen}></i></button>{:else}<strong><MathText text={`$K = ${formatK(Number(documentK.toFixed(2))).replace('−', '-')}$`} /></strong>{/if}
       {#if symmetry && !away}
         <button class="bend-switch" role="switch" aria-checked={!!symmetry.turns} aria-label="Turns only" data-tip="With the mirrors, every other copy is a mirror image; with the turns alone, none is" onclick={() => changeSymmetry({ turns: !symmetry?.turns })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.turns}>Mirrors</span><i class:on={!!symmetry.turns}></i><span class:on={!!symmetry.turns}>Turns</span></button>
         <button class="bend-switch" role="switch" aria-checked={!symmetry.plain} aria-label="Tiles" onclick={() => changeSymmetry({ plain: !symmetry?.plain })} transition:unfold={{ gap: 14 }}><span class:on={!symmetry.plain}>Tiles</span><i class:on={!symmetry.plain}></i></button>
@@ -1056,6 +1060,8 @@
     {:else if prime}
       <Slider min={0} max={PRIMES.length - 1} value={PRIMES.indexOf(prime)} label="p: the prime that the plane counts by" said={String(prime)} begin={() => engine?.begin_action()} put={(to) => setPrime(PRIMES[to])} marks={PRIMES.map((p, at) => ({ at, text: String(p), pick: () => { engine?.begin_action(); setPrime(p); } }))} />
       <p class="bend-note"><MathText text={finiteSays(prime)} /></p>
+    {:else if own && engine && isOwn(family)}
+      <OwnPlanePanel {engine} id={family} settings={own} {refresh} say={(words) => (status = words)} />
     {:else if inversive}
       <div class="domain-row" role="radiogroup" aria-label="Kind of flow">
         {#each FLOWS as entry (entry.kind)}

@@ -1,6 +1,7 @@
 import { degreesOf } from './geometries';
 import { WAY_NAMES } from './paper';
-import { isInequality, type FoldCondition, type GeometryObject, type PaperFacts, type PointPositions } from './types';
+import { BUILT } from './planes';
+import { isInequality, isPointObject, type FoldCondition, type GeometryObject, type PaperFacts, type PointPositions } from './types';
 
 // What an object is called and how it is described, wherever the interface lists or names one.
 
@@ -60,6 +61,7 @@ export function objectTitle(object: GeometryObject): string {
     case 'point_at_infinity': return `Point at infinity P${object.id}`;
     case 'harmonic_conjugate': return `Harmonic conjugate P${object.id}`;
     case 'projective_image': return `Image P${object.id}`;
+    case 'built': return `${BUILT[object.kind.data.what].name} ${isPointObject(object) ? 'P' : ''}${object.id}`;
     case 'offset': return `Point P${object.id}`;
     case 'intersection': return `Intersection P${object.id}`;
     case 'line': return `Line ${object.id}`;
@@ -146,6 +148,7 @@ export function objectSymbol(object: GeometryObject): string {
     case 'flow': return '↝';
     case 'harmonic_conjugate': return '◦';
     case 'projective_image': return '◦';
+    case 'built': return BUILT[object.kind.data.what].sign;
     case 'offset': return '◦';
     case 'intersection': return '×';
     case 'line': return '／';
@@ -192,6 +195,7 @@ export function objectDetails(object: GeometryObject, shown: PointPositions | nu
     case 'triangle_centre': return `Of the triangle P${object.kind.data.a}, P${object.kind.data.b}, P${object.kind.data.c}`;
     case 'point_at_infinity': return `Direction of #${object.kind.data.of}`;
     case 'harmonic_conjugate': return `Conjugate of P${object.kind.data.c} for P${object.kind.data.a}, P${object.kind.data.b}`;
+    case 'built': return BUILT[object.kind.data.what].says(object.kind.data.of.map((id) => `P${id}`), object.kind.data.numbers ?? []);
     case 'projective_image': return `Image of P${object.kind.data.point} under P${object.kind.data.from.join(' P')} → P${object.kind.data.to.join(' P')}`;
     case 'offset': return `${object.kind.data.length} from P${object.kind.data.from} at ${+object.kind.data.degrees.toFixed(2)}°`;
     case 'intersection': return `Intersection of #${object.kind.data.first} and #${object.kind.data.second}`;
