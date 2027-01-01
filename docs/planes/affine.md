@@ -23,7 +23,7 @@ Those of the Euclidean plane, less distance, length, angle, area, circle and per
 
 ## What is not there
 
-- The grid is not in exports.
+- The axes are not in exports. The grid is, along the arrows, where an export shows one.
 - There is no 3D view.
 - The coordinates in the panel are those of the usual frame.
 

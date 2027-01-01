@@ -7,6 +7,7 @@
 use crate::export_folded::FoldedPaper;
 use crate::fold_arrows::FoldArrows;
 use crate::geometry::GeometryFamily;
+use crate::planes::PlaneConfig;
 use crate::tex::latex_line;
 use crate::typeset::{SceneShape, Stroke, Typeset};
 use crate::{Construction, GeometryError, ObjectId, ObjectKind, Style, Vec2};
@@ -820,6 +821,20 @@ fn scene_for(construction: &Construction, options: &ExportOptions) -> Result<Sce
         if let Some(arrows) = &options.arrows {
             crate::fold_arrows::add(c, arrows, options.theme, &mut scene);
         }
+        if let (true, Some(PlaneConfig::Affine(plane))) = (options.grid, c.geometry.plane) {
+            // The grid of an affine plane goes along its arrows: it is strokes of the picture, under all the others.
+            let span = scene.width().max(scene.height());
+            let step = grid_step(span / plane.u.length().min(plane.v.length()));
+            let ruling = SceneTexture {
+                strokes: plane.ruling(scene.min, scene.max, step),
+                style: Style {
+                    color: Some(palette(options.theme).grid.into()),
+                    width: Some(1.0),
+                    ..Style::default()
+                },
+            };
+            scene.textures.insert(0, ruling);
+        }
         Ok(scene)
     };
     if options.theme != Theme::Manim {
@@ -906,7 +921,7 @@ fn escape_xml(text: &str) -> String {
     out
 }
 
-/// Only the Euclidean plane and spacetime have a coordinate grid and axes, on screen and on paper.
+/// Only the Euclidean plane and spacetime have a square grid and axes, on screen and on paper.
 fn options_for(construction: &Construction, options: &ExportOptions) -> ExportOptions {
     let flat = matches!(
         construction.geometry.family,
