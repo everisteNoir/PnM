@@ -400,6 +400,8 @@ pub fn build_scene(construction: &Construction) -> Result<Scene, GeometryError> 
             | ObjectKind::CircleThroughThree { .. }
             | ObjectKind::Hyperbola { .. }
             | ObjectKind::Parabola { .. }
+            | ObjectKind::ConicFive { .. }
+            | ObjectKind::ConicMatrix { .. }
             | ObjectKind::Locus { .. }
             | ObjectKind::Envelope { .. }
             | ObjectKind::Parametric { .. } => {
@@ -1943,6 +1945,25 @@ mod tests {
         assert!(svg.contains("A&lt;&amp;&gt;"));
         assert!(!svg.contains("A<&>"));
         assert!(svg.contains("<polygon") && svg.contains("<line") && svg.contains("<circle"));
+    }
+
+    #[test]
+    fn a_conic_is_exported_however_it_was_made() {
+        let mut c = Construction::new();
+        let places = [(3.0, 0.0), (0.0, 2.0), (-3.0, 0.0), (0.0, -2.0), (1.8, 1.6)];
+        let points = places.map(|(x, y)| c.add_point(Vec2::new(x, y)).unwrap());
+        // Both are x² / 9 + y² / 4 = 1.
+        c.add_conic_through(&points).unwrap();
+        c.add_conic_equation([4.0, 0.0, 9.0, 0.0, 0.0, -36.0])
+            .unwrap();
+        let paths = build_scene(&c).unwrap().paths;
+        assert_eq!(paths.len(), 2);
+        for p in paths.iter().flat_map(|path| path.runs.iter().flatten()) {
+            assert!(
+                (p.x * p.x / 9.0 + p.y * p.y / 4.0 - 1.0).abs() < 1e-6,
+                "{p:?}"
+            );
+        }
     }
 
     #[test]

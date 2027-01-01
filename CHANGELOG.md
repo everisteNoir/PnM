@@ -386,6 +386,9 @@ All notable changes to PnM are documented here.
 - The area of a circle that goes round a black hole was a number far too large. It is now that of the ring between the circle and the hole, whose inner edge
   is drawn too.
 - With a panel open, the surfaces of the 3D view lay lower than the lines on them.
+- In the Manim theme the prime of a name such as A′ is small and raised; it was as large as a letter.
+- A name hidden in the plane is hidden on the Riemann sphere too.
+- Conics through five points or given by an equation were missing in exports.
 - Menus give the key that fits the view, **0**: **F** takes a tool. It works in 3D too.
 - On a sheet of paper the menu no longer offers **Functions & equations**, which are not drawn there.
 - The row **Examples** of the menu had a switch beside its number, which switched nothing.
