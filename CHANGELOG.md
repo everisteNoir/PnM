@@ -26,7 +26,7 @@ All notable changes to PnM are documented here.
   ones come in. A duplicate is as large as its original and lands beside it. For p = 2, 3, 5 or 7, and in 3D the tree of digits. See
   `docs/planes/padic.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
-  pile up. See `docs/planes/limit_set.md`.
+  pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. See `docs/planes/limit_set.md`.
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool
   for each of the seven axioms, **O1** to **O7**, on the keys F and 2 to 7: drag what is to land to where it lands, or tap the one and then the other,
   and the paper is folded under the hand. Every fold there is gets found, up to three; each can be tried before it is taken. So paper can cut an

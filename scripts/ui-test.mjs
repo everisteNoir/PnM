@@ -3572,6 +3572,37 @@ const TESTS = [
     await page.click(640, 128);
     await page.untilDraft((list) => { const last = list.at(-1).kind; return last.type === 'circle_through_three' && JSON.stringify(Object.values(last.data).flat()) === '[1,3,10]'; }, 'a circle through two points and infinity');
   }],
+  ['repeats the mirrors of a limit set, or a figure chosen after them', async (page) => {
+    const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } }), circle = (id, center, through) => ({ id, kind: { type: 'circle', data: { center, through } } });
+    await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [point(1, -3, 1), point(2, -3, 2), point(3, 3, 1), point(4, 3, 2), point(5, 0, -2), point(6, 0, -1), circle(7, 1, 2), circle(8, 3, 4), circle(9, 5, 6),
+      point(10, 0, .5), point(11, .4, .5), circle(12, 10, 11)]);
+    await still(page);
+    const mirrors = async () => {
+      await page.key('k', 'ctrl');
+      await page.until(`document.activeElement?.getAttribute('aria-label') === 'Search commands'`, 'the palette');
+      await page.type('Limit set of mirrors');
+      await page.key('Enter');
+      await page.until(`!document.querySelector('[aria-label="Search commands"]')`, 'the palette to close');
+      for (const at of [[-4, 1], [4, 1], [.352, -1.064]]) await page.click(...await onScreen(page, ...at));
+    };
+    const button = (name) => `[...document.querySelectorAll('.finish-chip button')].find((b) => b.textContent === '${name}')`;
+    const made = async (figure, what) => { const list = await page.untilDraft((list) => list.at(-1).kind.type === 'limit_set', what), { data } = list.at(-1).kind; expect(JSON.stringify([data.mirrors, data.figure]) === JSON.stringify([[7, 8, 9], figure]), `${what} is ${JSON.stringify(data)}`); };
+    await mirrors();
+    await page.until(`!!${button('Repeat a figure')}`, 'the choice of a figure');
+    await page.key('Enter');
+    await made([7, 8, 9], 'the limit set of mirrors that repeat themselves');
+    await page.key('z', 'ctrl');
+    await page.untilDraft((list) => list.length === 12, 'undo');
+    await mirrors();
+    await page.until(`!!${button('Repeat a figure')}`, 'the choice of a figure again');
+    await page.evaluate(`${button('Repeat a figure')}.click()`);
+    await page.until(`!${button('Repeat a figure')} && !!${button('Done')}`, 'the figure to be chosen');
+    // A mirror can be part of it too.
+    await page.click(...await onScreen(page, .4, .5));
+    await page.click(...await onScreen(page, 4, 1));
+    await page.evaluate(`${button('Done')}.click()`);
+    await made([11, 8], 'the limit set with a figure of its own');
+  }],
   ['turns the Riemann sphere, and the picture in the plane with it', async (page) => {
     const point = (id, x, y) => ({ id, kind: { type: 'point', data: { position: { x, y } } } });
     await openDraft(page, { family: 'inversive', model: 'inversive_plane' }, [point(1, 0, 0), point(2, 1.5, 0), { id: 3, kind: { type: 'circle', data: { center: 1, through: 2 } } }]);
