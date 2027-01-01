@@ -982,7 +982,7 @@ impl ObjectKind {
                 | Self::Fold { .. }
                 | Self::FoldLayer { .. }
                 | Self::Completion { .. }
-        )
+        ) || matches!(self, Self::Built { what, .. } if what.is_line())
     }
 
     /// True for ellipses, hyperbolas and parabolas.
@@ -1011,7 +1011,7 @@ impl ObjectKind {
                 | Self::CurveInversion { .. }
                 | Self::MobiusCurve { .. }
                 | Self::PaperRim
-        )
+        ) || matches!(self, Self::Built { what, .. } if what.is_circle())
     }
 
     /// True for objects that are points (free or derived).

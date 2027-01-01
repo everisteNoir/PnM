@@ -8,6 +8,7 @@
 pub mod affine;
 pub mod double_torus;
 pub mod horizon;
+pub mod laguerre;
 mod laid;
 mod lorentz;
 pub mod moulton;
@@ -38,6 +39,7 @@ pub enum PlaneConfig {
     Tropical(tropical::Tropical),
     Universe(universe::Universe),
     Horizon(horizon::Horizon),
+    Laguerre(laguerre::Laguerre),
 }
 
 impl PlaneConfig {
@@ -51,6 +53,7 @@ impl PlaneConfig {
             GeometryFamily::Tropical => Self::Tropical(Default::default()),
             GeometryFamily::Universe => Self::Universe(Default::default()),
             GeometryFamily::Horizon => Self::Horizon(Default::default()),
+            GeometryFamily::Laguerre => Self::Laguerre(Default::default()),
             _ => return None,
         })
     }
@@ -72,6 +75,7 @@ impl PlaneConfig {
             Self::Tropical(_) => GeometryFamily::Tropical,
             Self::Universe(_) => GeometryFamily::Universe,
             Self::Horizon(_) => GeometryFamily::Horizon,
+            Self::Laguerre(_) => GeometryFamily::Laguerre,
         }
     }
 
@@ -84,6 +88,7 @@ impl PlaneConfig {
             Self::Tropical(plane) => plane,
             Self::Universe(plane) => plane,
             Self::Horizon(plane) => plane,
+            Self::Laguerre(plane) => plane,
         }
     }
 }
@@ -110,6 +115,14 @@ pub enum Built {
     Faller,
     /// What stays at its distance from a black hole, by one event of it.
     Hovering,
+    /// The line through two points that goes from the second to the first.
+    TurnedLine,
+    /// The circle about a point through another that goes round clockwise.
+    TurnedCircle,
+    /// The circle that touches three lines, in the directions they go.
+    TouchingCircle,
+    /// A line that touches two circles, either of which can be a point: from the first to the second (0) or back (1).
+    CommonTangent,
 }
 
 /// What an object can be used as.
@@ -122,10 +135,20 @@ pub enum Role {
 }
 
 impl Built {
+    pub fn is_line(self) -> bool {
+        matches!(self, Self::TurnedLine | Self::CommonTangent)
+    }
+
+    pub fn is_circle(self) -> bool {
+        matches!(self, Self::TurnedCircle | Self::TouchingCircle)
+    }
+
     pub fn role(self) -> Role {
         match self {
             Self::AffineImage => Role::Point,
             Self::TropicalCurve | Self::Galaxy | Self::Faller | Self::Hovering => Role::Curve,
+            Self::TurnedLine | Self::TurnedCircle => Role::Curve,
+            Self::TouchingCircle | Self::CommonTangent => Role::Curve,
             Self::PadicTriangle | Self::ParticleHorizon | Self::EventHorizon | Self::Signals => {
                 Role::Picture
             }

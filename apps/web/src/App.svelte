@@ -49,7 +49,7 @@
   import { asked, embedCode, embedded, forgetLink, linked, linkedFigure, scrollsPage } from './lib/embed';
   import { theme, setTheme, onTheme, isManim, smooth, type Theme } from './lib/theme';
   import { loadToolbar, saveToolbar, arrange, ordered, toggled, moved, ALWAYS_SHOWN, DEFAULT_TOOLBAR, type ToolbarPrefs } from './lib/toolbar';
-  import { NAME_REACH, isInequality, isNamedCurve, isPointObject, isVector, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type KeptPaper, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
+  import { NAME_REACH, isInequality, isNamedCurve, isPointObject, isStraight, isVector, likeKind, type CircleGeometries, type ExportFormat, type ImportReport, type SolveReport, type Construction, type KeptPaper, type GeometryObject, type InversiveObject, type ParameterInfo, type PnmEngine, type PnmWasmModule, type PointPositions, type StraightGeometries, type Tool, type Vec2 } from './lib/types';
 
   const EMPTY_CONSTRUCTION: Construction = { schema_version: 2, next_id: 1, objects: [] };
   const WORLD_SCALE = 52;
@@ -103,6 +103,9 @@
     { id: 'measure_compare', label: 'Ratio of two parallel segments or two polygons', shortcut: '' },
     { id: 'affine_map', label: 'Affine map from three pairs of points', shortcut: '' },
     { id: 'steiner_ellipse', label: 'Ellipse touching a triangle at its midpoints', shortcut: '' },
+    { id: 'turn_round', label: 'Turn the direction of a circle or line round', shortcut: '' },
+    { id: 'touching_circle', label: 'Circle touching three lines', shortcut: '' },
+    { id: 'common_tangents', label: 'Common tangents of two circles or points', shortcut: '' },
     { id: 'segment_length', label: 'Segment with given length', shortcut: '' },
     { id: 'angle_size', label: 'Angle with given size', shortcut: '' },
     { id: 'intersection', label: 'Intersect', shortcut: 'X' },
@@ -253,12 +256,12 @@
     { id: 'pattern', label: 'Crease pattern', tools: ['mark', 'vertex_check', 'repeat', 'cut'] },
     { id: 'lines', label: 'Lines', tools: ['line', 'segment', 'segment_length', 'ray', 'median', 'galaxy', 'faller', 'hovering', 'light_cone'] },
     { id: 'vectors', label: 'Vectors', tools: ['vector', 'vector_sum', 'vector_chain', 'vector_multiple', 'vector_projection', 'measure_dot'] },
-    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'limiting_parallel', 'common_perpendicular', 'polar'] },
-    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set'] },
+    { id: 'relations', label: 'Relations', tools: ['perpendicular', 'parallel', 'conic_polar', 'perpendicular_bisector', 'angle_bisector', 'tangent', 'angle_size', 'limiting_parallel', 'common_perpendicular', 'polar', 'common_tangents'] },
+    { id: 'circles', label: 'Circle', tools: ['circle', 'circle_three', 'circle_radius', 'compass', 'semicircle', 'arc', 'sector', 'horocycle', 'hypercycle', 'orthogonal', 'apollonius', 'steiner', 'gasket', 'limit_set', 'touching_circle'] },
     { id: 'conics', label: 'Conic', tools: ['ellipse', 'hyperbola', 'parabola', 'conic_five', 'tangent_at', 'locus', 'envelope', 'conic_tangents', 'steiner_ellipse', 'tropical_conic', 'tropical_cubic'] },
     { id: 'polygons', label: 'Polygon', tools: ['polygon', 'regular_polygon', 'regular_polygon_center', 'quadrangle', 'padic_triangle', 'nearest_regions', 'neighbours'] },
     { id: 'measure', label: 'Measure', tools: ['measure_distance', 'angle', 'angle_lines', 'measure_length', 'measure_perimeter', 'measure_area', 'measure_radius', 'measure_slope', 'text', 'measure_turn', 'measure_cross_ratio', 'cross_ratio', 'measure_parallel_angle', 'measure_quadrance', 'measure_ratio', 'measure_compare'] },
-    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'inversion', 'boost', 'invert', 'mobius_map', 'flow', 'centre_on', 'affine_map', 'projective_map', 'perspectivity', 'involution'] },
+    { id: 'transforms', label: 'Transform', tools: ['reflect', 'reflect_point', 'rotate', 'translate', 'dilate', 'inversion', 'boost', 'invert', 'mobius_map', 'flow', 'centre_on', 'affine_map', 'projective_map', 'perspectivity', 'involution', 'turn_round'] },
     { id: 'constraints', label: 'Constraints', tools: ['constrain_fixed', 'constrain_horizontal', 'constrain_vertical', 'constrain_distance', 'constrain_parallel', 'constrain_perpendicular', 'constrain_equal', 'constrain_on_ellipse', 'constrain_on_hyperbola', 'constrain_on_parabola', 'constrain_on_conic'] },
     { id: 'functions', label: 'Function', tools: ['function', 'graph_area', 'region_corners'] },
     { id: 'light', label: 'Light', tools: ['hole', 'string', 'beam', 'signals', 'particle_horizon', 'event_horizon'] },
@@ -978,7 +981,7 @@
 
   // Tools that take two clicks. `picks` says whether each click targets a point or a curve.
   /** `any`: a point, or a whole figure (segment, line, ray, polygon, circle) that a transformation carries over. */
-  type Pick = 'point' | 'curve' | 'vector' | 'any';
+  type Pick = 'point' | 'curve' | 'line' | 'vector' | 'any';
   const TWO_STEP_TOOLS: Record<string, { picks: [Pick, Pick]; first: string; second: string; noun: string }> = {
     line: { picks: ['point', 'point'], first: 'Choose two points to create a line', second: 'choose the second point', noun: 'line' },
     circle: { picks: ['point', 'point'], first: 'Choose a centre and a point on the circle', second: 'choose a point on the circle', noun: 'circle' },
@@ -1095,6 +1098,17 @@
     vector_multiple: { picks: ['vector', 'point'], prompts: ['Choose the vector', 'choose where the result starts'], noun: 'vector', param: 'factor', build: (e, i) => e.add_vector_multiple(i[0], i[1], dilationFactor) },
     vector_projection: { picks: ['vector', 'vector'], prompts: ['Choose the vector to project', 'choose the vector to project it onto'], noun: 'projection', build: (e, i) => e.add_vector_projection(i[0], i[1]) },
     padic_triangle: { picks: ['point', 'point', 'point'], prompts: ['Choose the first corner', 'choose the second corner', 'choose the third corner'], noun: 'triangle', build: (e, i) => e.add_built(JSON.stringify([{ type: 'built', data: { what: 'padic_triangle', of: i, numbers: [] } }]))[0] },
+    turn_round: { picks: ['curve'], prompts: ['Choose a circle or a line to turn round'], noun: 'turn', done: ([id]) => `#${id} goes the other way now`, build: (e, [id]) => turnRound(e, id) },
+    touching_circle: { picks: ['line', 'line', 'line'], prompts: ['Choose three lines that are to be touched', 'choose the second line', 'choose the third line'], noun: 'circle', done: () => 'The one circle that goes along all three lines', build: (e, i) => {
+      try { return addOwn(e, 'touching_circle', i); } catch { throw new Error('No circle touches all three: two of the lines go in the same direction'); }
+    } },
+    common_tangents: { picks: ['any', 'any'], prompts: ['Choose two circles or points', 'choose the second'], noun: 'common tangent', build: (e, i) => {
+      if (i.some((id) => !positions.has(id) && isStraight(snapshot.objects.find((o) => o.id === id)!))) throw new Error('Choose two circles or points, not a line');
+      let first: number;
+      try { first = addOwn(e, 'common_tangent', i, [0]); } catch { throw new Error('No line touches both: they are closer to each other than their radii differ, counted with their directions'); }
+      createdByTool.push(first);
+      try { return addOwn(e, 'common_tangent', i, [1]); } catch { return first; }
+    } },
     faller: { picks: ['point'], prompts: ['Choose an event on its way'], noun: 'falling body', done: ([event]) => fallsFor(event), build: (e, i) => addOwn(e, 'faller', i) },
     hovering: { picks: ['point'], prompts: ['Choose an event at the distance it keeps'], noun: 'clock', done: () => 'It stays there, and needs a rocket for that', build: (e, i) => {
       const at = positions.get(i[0]);
@@ -1638,6 +1652,16 @@
   }
 
   const addOwn = (e: PnmEngine, what: BuiltKind, of: number[], numbers: number[] = []): number => e.add_built(JSON.stringify([{ type: 'built', data: { what, of, numbers } }]))[0];
+  /** What has a direction of its own, and not that of something it touches. */
+  const canTurn = (object: GeometryObject): boolean => ['line', 'circle'].includes(likeKind(object));
+  /** Turns a circle or line round. What depends on it fades out where it was while it comes where it is now. */
+  function turnRound(e: PnmEngine, id: number): number {
+    e.turn_round(id);
+    const all = withDescendants([id]), t0 = performance.now();
+    captureGhost(all);
+    for (const object of snapshot.objects) if (object.id !== id && !object.hidden && all.includes(object.id)) fades.set(object.id, { t0, show: true });
+    return id;
+  }
   /** Whether an event is on the horizon of a black hole or inside. */
   const distanceInside = (e: PnmEngine, at: Vec2): boolean => e.ask_plane('left', new Float64Array([at.x, at.y]))[2] === 1;
   /** What is said of a body that falls through an event: how much time it still has. */
@@ -3328,11 +3352,11 @@
     if (tool === 'tangent_at') { tangentAtClick(position, pointId); return; }
     const expected = mapPoints ? 'point' : spec.picks[picked.length] ?? (tool === 'limit_set' ? (mirrorCount === null ? 'curve' : 'any') : 'point');
     const hitCurve = () => curveAt(position);
-    let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : hitCurve();
+    let target = expected === 'point' ? pointId : expected === 'any' ? (pointId ?? hitCurve()) : expected === 'vector' ? curveAt(position, 8, isVector) : expected === 'line' ? curveAt(position, 8, isStraight) : tool === 'turn_round' ? curveAt(position, 8, canTurn) ?? hitCurve() : hitCurve();
     try {
       // A polygon is closed by clicking its first vertex again.
       if (enough && tool !== 'limit_set' && target !== null && target === picked[0]) { finishMulti(); return; }
-      if (target === null && expected !== 'curve' && expected !== 'vector') {
+      if (target === null && expected !== 'curve' && expected !== 'line' && expected !== 'vector') {
         if (outsideDisk(position.world)) { status = DISK_HINT; return; }
         const [x, y] = snapWorld(position.world.x, position.world.y, null);
         target = engine.add_point(x, y);
@@ -3341,7 +3365,7 @@
         pulseAt({ x, y });
       }
       if (target === null && expected === 'vector') { status = 'Click a vector: draw one with the Vector tool'; return; }
-      if (target === null) { status = spec.noun === 'measurement' ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'Click a line, segment or ray'; return; }
+      if (target === null) { status = spec.noun === 'measurement' || tool === 'turn_round' ? spec.prompts[Math.min(picked.length, spec.prompts.length - 1)] : 'Click a line, segment or ray'; return; }
       // The image of a point can be one of the points themselves.
       if (mapPoints ? mapPoints.includes(target, mapPoints.length < 3 ? 0 : 3) : picked.includes(target, mirrorCount ?? 0)) { status = 'Choose a different object'; return; }
       if (mapPoints?.length === 5) { maps = [...maps, [...mapPoints, target]]; mapPoints = null; }
@@ -3740,7 +3764,7 @@
       // an inversive plane.
       if (inversive) idealPoints = new Set(rim.keys());
       const padic = family === 'padic';
-      if (!chart && !riemann && !inversive && !padic) setHyperbolicCurves(hcCache.runs);
+      if (!chart && !riemann && !inversive && !padic && family !== 'laguerre') setHyperbolicCurves(hcCache.runs);
       else {
         const width = canvas.clientWidth, height = canvas.clientHeight, key = `${view.x}|${view.y}|${view.zoom}|${width}|${height}`;
         // Of a p-adic line there are deeper squares the closer one looks.
@@ -4137,8 +4161,10 @@
     const seen = seenPlaces();
     for (const object of objects) {
       // In the Manim theme a point grows in (its Create) instead of sending out rings.
-      if (isPointObject(object) && look === 'space') pulseAt(seen.get(object.id));
-      else if (!reveals.has(object.id)) startReveal(object.id);
+      const pulses = isPointObject(object) && look === 'space';
+      if (pulses) pulseAt(seen.get(object.id));
+      // The circle that a point has grown to is drawn in like any other.
+      if ((!pulses || family === 'laguerre') && !reveals.has(object.id)) startReveal(object.id);
     }
   }
 
@@ -5126,11 +5152,11 @@
     const equator = embedded && family === 'spherical' ? engine!.curvature_rim() : 0;
     if (traits.paper || (curved && !equator && family !== 'cayley_klein' && !normed && !inversive && (!isOwn(family) || traits.ends) && (!riemann || traits.glued))) { glideToFrame(); status = traits.framed(model); return; }
     const points = [...positions].filter(([id, p]) => !isAtInfinity(p) && !rim.has(id)).map(([, p]) => p);
-    if (inversive) {
-      // The circles of a chain, a packing or a limit set go far beyond its points. One that hardly bends any more is left out.
+    if (inversive || family === 'laguerre') {
+      // The circles of a chain, a packing or a limit set go far beyond its points, and so do those with a direction. One that hardly bends any more is left out.
       const reach = rect.width / (WORLD_SCALE * .5);
       for (const { id, hidden, kind } of snapshot.objects) {
-        const run = !hidden && ['gasket', 'steiner_chain', 'limit_set'].includes(kind.type) ? hcCache?.runs.get(id) : undefined;
+        const run = !hidden && (family === 'laguerre' || ['gasket', 'steiner_chain', 'limit_set'].includes(kind.type)) ? hcCache?.runs.get(id) : undefined;
         if (!run?.length || run.some((v) => Math.abs(v) > reach)) continue;
         const low = { x: Infinity, y: Infinity }, high = { x: -Infinity, y: -Infinity };
         for (let i = 0; i < run.length; i += 2) {

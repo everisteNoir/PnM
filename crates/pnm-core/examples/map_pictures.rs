@@ -136,6 +136,15 @@ fn alone(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryE
     Ok(())
 }
 
+/// Where lines have a direction: three of them, and the one circle that touches them all.
+fn touched(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
+    alone(c, plate, turn)?;
+    let sides = c.objects().iter().filter(|o| !o.kind.is_point());
+    let sides = sides.map(|o| o.id).collect();
+    let circle = c.add_built(Built::TouchingCircle, sides, Vec::new())?;
+    tag(c, circle, CIRCLE)
+}
+
 /// Where lines are circles: the sides of the triangle all go through the middle, as they go through infinity elsewhere.
 fn inverted(c: &mut Construction, plate: &Plate, turn: f64) -> Result<(), GeometryError> {
     let middle = c.add_point(plate.middle)?;
@@ -589,6 +598,17 @@ fn plates() -> Vec<Plate> {
                 1.0,
                 1.3,
                 (zero, 1.5),
+            )
+        },
+        Plate {
+            build: touched,
+            ..plate(
+                "laguerre",
+                || Construction::new_plane(PlaneConfig::Laguerre(Default::default())),
+                zero,
+                1.0,
+                1.3,
+                (zero, 1.25),
             )
         },
         Plate {

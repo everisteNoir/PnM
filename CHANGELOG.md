@@ -40,6 +40,9 @@ All notable changes to PnM are documented here.
   body falls in, a clock hovers outside, and the signals between them come ever more slowly until they stop. The slider **Mass** goes down to 0, which is
   Minkowski's plane, and **Penrose** turns the picture into the diagram in which light goes at 45° everywhere. In 3D the cones stand round the hole. See
   `docs/planes/horizon.md`.
+- **Laguerre.** Circles and lines go in a direction, and a point is a circle of radius 0. The slider **Grow** lets all radii grow together, and what touches
+  goes on touching. Three lines have exactly one circle that goes along all of them, two circles have at most two common tangents, and a tool turns a
+  direction round. In 3D a circle is a point as high as its radius. See `docs/planes/laguerre.md`.
 - **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
   pile up. **Repeat a figure** has the mirrors repeat points, circles, lines or polygons of your own instead. **Add a map** puts a
   Möbius map among the mirrors, or takes maps alone. See `docs/planes/limit_set.md`.

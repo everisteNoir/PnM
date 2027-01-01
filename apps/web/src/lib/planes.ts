@@ -6,7 +6,7 @@ import type { GeometryId } from './geometries';
 import { measureNumber } from './measure';
 import type { BuiltKind, Vec2 } from './types';
 
-export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon'>;
+export type OwnId = Extract<GeometryId, 'affine' | 'moulton' | 'double_torus' | 'tropical' | 'padic' | 'universe' | 'horizon' | 'laguerre'>;
 export type OwnSettings = Record<string, number>;
 
 export interface OwnSlider {
@@ -70,6 +70,13 @@ export const OWN: Record<OwnId, OwnPlane> = {
     }],
     says: ({ mass }) => (mass === 0 ? 'No mass and no hole: the plane of Minkowski' : `The horizon is at $r = 2M = ${Number((2 * mass).toFixed(2))}$`),
   },
+  laguerre: {
+    sliders: [{
+      key: 'grow', name: 'Grow', label: 'Grow: what is added to every radius', min: -3, max: 3, step: .01, from: 0,
+      marks: [{ at: -3, text: '−3', name: '' }, { at: 0, text: '0', name: 'as drawn' }, { at: 3, text: '3', name: '' }],
+    }],
+    says: ({ grow }) => (grow === 0 ? 'A point is a circle of radius $0$' : `Every radius $r$ is now $r ${grow > 0 ? '+' : '-'} ${Number(Math.abs(grow).toFixed(2))}$, and what touches goes on touching`),
+  },
   moulton: {
     sliders: [{
       key: 'bend', name: 'Bend', label: 'Bend: how much a falling line changes its slope at the axis', min: 1, max: 3, step: .01,
@@ -98,5 +105,9 @@ export const BUILT: Record<BuiltKind, { name: string; /** The sign in front of i
   signals: { name: 'Signals', sign: '⇝', says: ([from, to], [every, count]) => `${count} from ${from.replace('P', '#')} to ${to.replace('P', '#')}, one in ${measureNumber(every)}` },
   faller: { name: 'Falling body', sign: '↯', says: ([event]) => `From rest far away, through ${event}` },
   hovering: { name: 'Hovering clock', sign: '⌷', says: ([event]) => `Stays at the distance of ${event}` },
+  turned_line: { name: 'Line', sign: '／', says: ([start, end]) => `Through ${end} and ${start}, turned round` },
+  turned_circle: { name: 'Circle', sign: '◯', says: ([center, through]) => `About ${center} through ${through}, turned round` },
+  touching_circle: { name: 'Touching circle', sign: '◯', says: (lines) => `Touches ${lines.join(', ').replaceAll('P', '#')}` },
+  common_tangent: { name: 'Common tangent', sign: '／', says: ([a, b], [back]) => `Touches ${(back ? [b, a] : [a, b]).join(' and ').replaceAll('P', '#')}` },
   affine_image: { name: 'Image', sign: '◦', says: ([point, a, b, c, d, e, f]) => `Image of ${point} under ${a} ${b} ${c} → ${d} ${e} ${f}` },
 };
