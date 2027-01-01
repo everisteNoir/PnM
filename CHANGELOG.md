@@ -6,6 +6,24 @@ All notable changes to PnM are documented here.
 
 ### Added
 
+- **A map of the geometries.** Beside the list there is now a **Map**: the nine planes stand in the middle, and a frame round each larger kind, Riemann,
+  Finsler and Lorentz, shows what belongs to what. In every tile the same triangle stands in its circle, built by the engine in that geometry. Point at
+  one and those it is related to light up, with a line that says why. What is planned is there too, dimmed.
+- **Affine.** Euclid without ruler and angles. Drag one of the two arrows and the whole figure follows, as if it were seen at a slant: circles and
+  ellipses are one, and what is parallel, a middle or a ratio on a line stays. Tools for the ratio of lengths on one line or on parallels and of areas,
+  for the affine map that takes three points to three others, and for the ellipse of Steiner in a triangle.
+- **Moulton.** Falling lines break at the axis. Two points still have one line, but the theorem of Desargues fails. The slider **Bend** goes from
+  straight lines to ones three times as steep. See `docs/planes/moulton.md`.
+- **Two-holed torus.** An octagon whose opposite sides are glued. The slider **Flat** says how much of its curvature lies in the one corner: none, and it
+  is a piece of the hyperbolic plane; all, and it is flat with an angle of 6π there. In 3D it folds into the surface with two holes. See
+  `docs/planes/double_torus.md`.
+- **Tropical.** The larger of two numbers takes the place of their sum. A line is three rays from one point, two lines always meet once, and five points
+  have one conic. Conics and cubics can be pulled by an edge or a vertex, the slider **Thin** goes there from ordinary lines on logarithmic paper, and in
+  3D the curve is the edge of a roof. See `docs/planes/tropical.md`.
+- **p-adic.** Two numbers are close when their last digits agree. Every triangle has two equal sides, every point of a circle is its centre, and two
+  lines can miss each other though they are not parallel. For p = 2, 3, 5 or 7, and in 3D the tree of digits. See `docs/planes/padic.md`.
+- **Limit sets.** In the inversive plane choose some circles and lines as mirrors: their images in one another, again and again, and the set where these
+  pile up. See `docs/planes/limit_set.md`.
 - **Origami.** A new geometry, in the folder **Constructions**: the plane is a sheet of paper, and every line is a crease. Its button **Fold** has a tool
   for each of the seven axioms, **O1** to **O7**, on the keys F and 2 to 7: drag what is to land to where it lands, or tap the one and then the other,
   and the paper is folded under the hand. Every fold there is gets found, up to three; each can be tried before it is taken. So paper can cut an
@@ -258,6 +276,9 @@ All notable changes to PnM are documented here.
 
 ### Changed
 
+- **The list of geometries is in new folders:** Riemann goes from place to place and Finsler from direction to direction, then come those
+  without lengths, those of other numbers, and the constructions. In each folder they go from the nearest to Euclid outwards. What was called
+  Hexagonal is now **Shaped norm**. Old drawings open as before.
 - **An embedded figure hides its buttons and sliders** until the mouse comes to the foot of the frame, or a finger taps there. They fade in, stay while
   they are used, and fade away. This goes for the frames that are on web pages already.
 - **The geometry button is always there,** in 3D and in the curved planes too, and so is the list of all geometries behind it. From space the

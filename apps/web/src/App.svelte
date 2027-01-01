@@ -342,7 +342,7 @@
 
   /** Whether the panel at the bottom is on screen. */
   /** The surfaces of Riemann's entry are chosen and changed in space too; the other planes are bent in the flat view. */
-  $: bendHere = mode === '2d' || closed || !!surfaceKind || !!traits.glued || !!traits.net || !!traits.finite || !!traits.paper || inversive || proj;
+  $: bendHere = mode === '2d' || closed || !!surfaceKind || !!traits.glued || !!traits.net || !!traits.finite || !!traits.paper || inversive || proj || isOwn(family);
   /** In space the others have nothing to set, and the panel is there only while a geometry is chosen. */
   /** Embedded, the panel is there when the address asks for it, and for paper that has a crease. */
   $: framed = embedded && original !== null && (asked.controls ?? !!traits.paper);
